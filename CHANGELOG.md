@@ -10,7 +10,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - New: the host only lets in players who run the same mods. Anyone else is told which ones are missing, turned off,
   different or too many.
 
-- New: **Options** in the Multiplayer panel, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
+- New: **Easy, Normal or Hard** in one go, or your own mix of the gameplay options below.
+- New: **Options**, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
   earned, prices (upgrades, robots, sell points), tool damage, mandragora toughness, player speed and robot speed. In
   multiplayer the host's values count for everyone. Coins won or saved this way stay in the host's saved world.
 - New: emotes. Press **B** and a number to wave, dance, clap, laugh, sit, look sad or give a thumbs up. With a player in

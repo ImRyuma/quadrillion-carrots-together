@@ -224,7 +224,7 @@ internal static unsafe partial class Menu
             Il2Cpp.Free(widgets[i].Go); Il2Cpp.Free(widgets[i].Control); Il2Cpp.Free(widgets[i].Label);
             widgets.RemoveAt(i);
         }
-        for (int i = same; i < _rows.Count; i++) widgets.Add(NewWidget(_rows[i].Kind, content));
+        for (int i = same; i < _rows.Count; i++) widgets.Add(NewWidget(_rows[i].Kind, i, content));
 
         for (int i = 0; i < _rows.Count; i++)
         {
@@ -244,13 +244,18 @@ internal static unsafe partial class Menu
                     Il2Cpp.Invoke(_optionDataCtor, data, Il2Cpp.NewString(choice));
                     Call(list, "Add", data);
                 }
+                Size(Call(control, "get_template"), new Vec2(0, 67 * Math.Min(row.Choices.Length, 5))); // made for two
                 w.Value = -1;
             }
             if (w.Value == row.Value) continue;
             w.Value = row.Value; // first: what we set isn't something the player did
             int value = row.Value;
             Call(control, row.Kind == Kind.Switch ? "set_isOn" : "set_value", (nint)(&value));
-            if (row.Kind == Kind.Choice) Call(control, "RefreshShownValue");
+            if (row.Kind == Kind.Choice)
+            {
+                Call(control, "RefreshShownValue");
+                Call(Component(Unity.ComponentGameObject(control), "DropdownNavigationChanger"), "RefreshArrows"); // for a list that changed
+            }
         }
         if (taller || changed)
         {
@@ -411,10 +416,10 @@ internal static unsafe partial class Menu
         Replace(ref _screen, screen);
     }
 
-    private static Widget NewWidget(Kind kind, nint content)
+    private static Widget NewWidget(Kind kind, int line, nint content)
     {
         var sample = Il2Cpp.Target(kind switch { Kind.Switch => _switchSample, Kind.Choice => _choiceSample, _ => _buttonSample });
-        var go = Copy(sample, "QCMP_" + kind);
+        var go = Copy(sample, $"QCMP_{kind}{line}");
         Unity.SetActive(go, true);
         var t = Unity.GameObjectTransform(go);
         var label = OwnText(Child(t, "Label"));
@@ -423,14 +428,14 @@ internal static unsafe partial class Menu
         {
             NoClicks(control);
             // The list makes its lines as wide as it is: a button goes in the middle of an empty line.
-            var line = NewGo("QCMP_Line");
-            var empty = Add(line, _imageType);
+            var row = NewGo("QCMP_Line");
+            var empty = Add(row, _imageType);
             SetColor(empty, new Unity.Color(0, 0, 0, 0));
             SetRaycast(empty, false);
-            var lineT = Unity.GameObjectTransform(line);
-            Unity.SetParent(lineT, content, false);
-            Size(lineT, new Vec2(0, 116));
-            Unity.SetParent(t, lineT, false);
+            var rowT = Unity.GameObjectTransform(row);
+            Unity.SetParent(rowT, content, false);
+            Size(rowT, new Vec2(0, 116));
+            Unity.SetParent(t, rowT, false);
             var middle = new Vec2(0.5f, 0.5f);
             var zero = new Vec2(0, 0);
             Il2Cpp.Invoke(_rtAnchorMin, t, (nint)(&middle));
@@ -438,9 +443,12 @@ internal static unsafe partial class Menu
             Il2Cpp.Invoke(_rtPivot, t, (nint)(&middle));
             Il2Cpp.Invoke(_rtPos, t, (nint)(&zero));
             Size(t, new Vec2(1000, 100));
-            go = line;
+            go = row;
         }
         else Unity.SetParent(t, content, false);
+        if (kind == Kind.Choice) // the list's own font is a placeholder
+            Il2Cpp.Invoke(_tmpSetFont, Component(Unity.ComponentGameObject(Child(Call(control, "get_template"), "Viewport/Content/Item/Item Label")), "TextMeshProUGUI"),
+                Il2Cpp.Invoke(_tmpGetFont, label));
         return new Widget { Kind = kind, Go = Il2Cpp.Pin(go), Control = Il2Cpp.Pin(control), Label = Il2Cpp.Pin(label) };
     }
 

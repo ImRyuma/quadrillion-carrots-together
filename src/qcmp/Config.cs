@@ -12,7 +12,7 @@ internal sealed record Option(string Key, string Label, bool Multiplier, float M
     /// <summary>The options that follow the host, and only count while Tweaks is on.</summary>
     public const int FirstGameplay = Coins, LastGameplay = RobotSpeed;
 
-    private static readonly float[] Amounts = [0.5f, 1, 1.5f, 2, 3, 5], Speeds = [0.5f, 0.75f, 1, 1.25f, 1.5f, 2, 3], OffOn = [0, 1];
+    private static readonly float[] Amounts = [0.5f, 0.75f, 1, 1.5f, 2, 3, 5], Speeds = [0.5f, 0.75f, 1, 1.25f, 1.5f, 2, 3], OffOn = [0, 1];
 
     public static readonly Option[] All =
     [
@@ -27,6 +27,14 @@ internal sealed record Option(string Key, string Label, bool Multiplier, float M
         new("name_tags", "Names above players", false, 0, 1, 1, OffOn),
         new("chat", "Chat", false, 0, 1, 1, OffOn),
         new("emotes", "Emotes and interactions", false, 0, 1, 1, OffOn),
+    ];
+
+    /// <summary>Values for Tweaks to LastGameplay, in that order. Normal is the game as it is.</summary>
+    public static readonly (string Name, float[] Values)[] Presets =
+    [
+        ("Easy", [1, 1.5f, 0.75f, 1.5f, 0.75f, 1.25f, 1.25f]),
+        ("Normal", Defaults()[..(LastGameplay + 1)]),
+        ("Hard", [1, 0.75f, 1.5f, 0.75f, 1.5f, 1, 0.75f]),
     ];
 
     public static float[] Defaults() => All.Select(o => o.Default).ToArray();

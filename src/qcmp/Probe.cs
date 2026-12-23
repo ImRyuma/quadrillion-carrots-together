@@ -78,6 +78,50 @@ internal static unsafe class Probe
         w.WriteEndObject();
     }
 
+    /// <summary>
+    /// {"cmd":"ui_input","do":"up"}: what the keyboard or a controller does in a menu (left, up, right, down, submit),
+    /// without needing the window in front; "" only reads. Answers what's selected then and what's above and below it.
+    /// </summary>
+    private static void UiInput(string what, Utf8JsonWriter w)
+    {
+        const string ui = "UnityEngine.UI", events = "UnityEngine.EventSystems";
+        Init();
+        var systemClass = Il2Cpp.Class(ui, events, "EventSystem");
+        var system = Il2Cpp.Invoke(Il2Cpp.Method(systemClass, "get_current", 0), 0);
+        nint Selected() => Il2Cpp.Invoke(Il2Cpp.Method(systemClass, "get_currentSelectedGameObject", 0), system);
+        var go = Selected();
+        if (go != 0 && what.Length > 0)
+        {
+            int dir = Array.IndexOf(["left", "up", "right", "down"], what);
+            var (kind, handler) = dir >= 0 ? ("AxisEventData", "OnMove") : ("BaseEventData", "OnSubmit");
+            var dataClass = Il2Cpp.Class(ui, events, kind);
+            var data = Il2Cpp.New(dataClass);
+            Il2Cpp.Invoke(Il2Cpp.Method(dataClass, ".ctor", 1), data, system);
+            if (dir >= 0) Il2Cpp.Invoke(Il2Cpp.Method(dataClass, "set_moveDir", 1), data, (nint)(&dir));
+            foreach (var c in Il2Cpp.ArrayItems(GetComponents(go, _componentType)))
+            {
+                nint method;
+                try { method = Il2Cpp.Method(Il2Cpp.ObjectClass(c), handler, 1); }
+                catch (InvalidOperationException) { continue; }
+                Il2Cpp.Invoke(Il2Cpp.Virtual(c, method), c, data);
+            }
+            go = Selected();
+        }
+        w.WriteString("selected", go == 0 ? "" : Path(Unity.GameObjectTransform(go)));
+        if (go == 0) return;
+        var selectable = Il2Cpp.Class(ui, "UnityEngine.UI", "Selectable");
+        foreach (var c in Il2Cpp.ArrayItems(GetComponents(go, _componentType)))
+        {
+            if (!Il2Cpp.IsSubclass(Il2Cpp.ObjectClass(c), selectable)) continue;
+            foreach (var side in (string[])["Up", "Down"])
+            {
+                var next = Il2Cpp.Invoke(Il2Cpp.Method(selectable, "FindSelectableOn" + side, 0), c);
+                w.WriteString(side, next == 0 ? "" : Path(Unity.ComponentTransform(next)));
+            }
+            w.WriteNumber("mode", *(int*)(c + Il2Cpp.FieldOffset(selectable, "m_Navigation")));
+        }
+    }
+
     /// <summary>{"cmd":"scan","ui":"QuadrillionCarrots.UI.MenuScreen"}: how a screen is built, one line per object.</summary>
     private static void UiTree(Utf8JsonWriter w, nint t, int depth)
     {
@@ -138,6 +182,7 @@ internal static unsafe class Probe
             else Il2Cpp.Invoke(Il2Cpp.Method(manager, "Back", 0), 0);
             return true;
         }
+        if (cmd == "ui_input") { UiInput(req.GetProperty("do").GetString()!, w); return true; }
         if (cmd != "scan") return false;
         Init();
         if (req.TryGetProperty("ui", out var ui))

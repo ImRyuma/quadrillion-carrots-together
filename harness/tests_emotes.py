@@ -161,7 +161,7 @@ def test_emotes(keep: bool = False) -> bool:
         h.call("emote", id=GIVE, target=1)
         ok &= same("the host gives")
         ok &= _check(_inv(c)["carrots"] == want["c"] + moved and _shown(c, 0) == GIVE, f"the client got {moved} and saw it")
-        ok &= _check(_has_line(c, "host gives you "), "the client reads it")
+        ok &= _check(_has_line(c, f"host gives you {'a carrot' if moved == 1 else f'{moved} carrots'}."), "the client reads it")
         count()
         moved = min(10, want["c"], cap - want["h"])
         c.call("emote", id=GIVE, target=0)

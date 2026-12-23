@@ -105,8 +105,11 @@ internal static unsafe partial class Menu
             return Tweaks.FromHost is not { } host ? "The host decides these; their values haven't arrived yet."
                 : "The host decides these:" + string.Concat(Enumerable.Range(Option.FirstGameplay, Option.LastGameplay)
                     .Select(i => $"\n{Option.All[i].Label}: {(Tweaks.Problem[i].Length > 0 ? "not available" : Option.All[i].Show(host[i]))}"));
+        int preset = Array.FindIndex(Option.Presets, p => p.Values.Select((v, i) => v == Tweaks.Own(i)).All(same => same));
+        var names = Option.Presets.Select(p => p.Name);
+        _rows.Add(new(Kind.Choice, "Difficulty", (preset < 0 ? names.Append("Custom") : names).ToArray(),
+            preset < 0 ? Option.Presets.Length : preset, i => { if (i < Option.Presets.Length) Tweaks.Use(Option.Presets[i].Values); }));
         for (int i = Option.Tweaks; i <= Option.LastGameplay; i++) AddOption(i);
-        AddButton("Reset to default", () => Tweaks.Reset(Option.Tweaks, Option.LastGameplay));
         return Saved(Tweaks.Own(Option.Tweaks) == 0 ? "Off: the game plays as usual, whatever is set below."
             : "They count for everyone in your game. Coins won or saved this way stay in your saved world.");
     }

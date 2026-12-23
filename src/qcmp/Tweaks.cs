@@ -106,6 +106,8 @@ internal static class Tweaks
     /// <summary>The player chose a value for an option.</summary>
     public static void Choose(int option, float value) => Set([(option, value)]);
 
+    public static void Use(float[] preset) => Set(preset.Select((v, i) => (i, v)).ToArray());
+
     public static void Reset(int first, int last) =>
         Set(Enumerable.Range(first, last - first + 1).Select(i => (i, Option.All[i].Default)).ToArray());
 

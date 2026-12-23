@@ -92,9 +92,16 @@ The same works from settings alone, without the panel:
 
 ## Options
 
-The panel's **Options** button (main menu, pause menu) has two pages. Each click on a setting moves it to its next
-value, **Reset to default** puts the page back, and everything is saved in `QCMP\qcmp.ini`, where you can also type
-values in between (with a point: `1.5`).
+The Multiplayer screen has them on two tabs, **Difficulty** and **Options**. Everything is saved in `QCMP\qcmp.ini`,
+where you can also type values in between (with a point: `1.5`).
+
+**Difficulty** sets the six gameplay options at once; change one yourself and it says Custom:
+
+| | Coins earned | Prices | Tool damage | Mandragora toughness | Player speed | Robot speed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Easy | x1.5 | x0.75 | x1.5 | x0.75 | x1.25 | x1.25 |
+| Normal (the game as it is) | x1 | x1 | x1 | x1 | x1 | x1 |
+| Hard | x0.75 | x1.5 | x0.75 | x1.5 | x1 | x0.75 |
 
 | Setting in `qcmp.ini` | Values | Default | What it does |
 | --- | --- | --- | --- |

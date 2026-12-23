@@ -568,6 +568,11 @@ public static unsafe class Mod
                 w.WriteBoolean("equipped", ok);
                 return true;
             }
+            case "avatar_model":
+                // {"cmd":"avatar_model","player":1,"model":4}: see another player as another animal, on this copy only.
+                if (!Avatars.TryGetValue(req.GetProperty("player").GetByte(), out var figure)) { w.WriteString("error", "not here"); return false; }
+                figure.SetModel(req.GetProperty("model").GetByte());
+                return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);
             case "quit":
