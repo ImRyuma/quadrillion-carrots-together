@@ -35,7 +35,7 @@ def test_mods(keep: bool = False) -> bool:
         qc.kill_all()
         # 21:9, where the panel has the least height.
         p, c = start("steam", HOST_CTRL, "mods-panel", width=1720, height=720)
-        c.wait_for(lambda s: "Mods" in ((s.get("mp") or {}).get("panel_buttons") or []), "panel with Mods", timeout=60)
+        c.wait_for(lambda s: "Host a game" in ((s.get("mp") or {}).get("panel_buttons") or []), "the Multiplayer screen", timeout=60)
         win = winshot.main_window(p.pid)
 
         def page(label, name):
@@ -47,17 +47,16 @@ def test_mods(keep: bool = False) -> bool:
             return mp["panel_buttons"]
 
         mp = c.call("state")["mp"]
-        ok &= _check(mp["panel_in_menu"] and not mp["panel_open"], "our button is in the game's menu, the card is closed")
+        ok &= _check(not mp["panel_open"], "the screen is closed until it's asked for")
         time.sleep(1)
         winshot.capture_png(win, str(qc.RUNS / "mods-panel" / "menu.png"))
-        c.call("mp_button", label="Mods")  # opens the card
-        time.sleep(1)
-        winshot.capture_png(win, str(qc.RUNS / "mods-panel" / "main.png"))
+        c.call("mp_button", label="Host a game")  # opens the screen
+        ok &= _check(c.call("state")["mp"]["panel_open"], "the game's screen manager opened it")
+        page("Play", "play")
+        page("Difficulty", "difficulty")
         page("Options", "options")
-        page("Multiplayer options", "options-multiplayer")
-        page("Back", "back")
         buttons = page("Mods", "mods-off")
-        off = next((b for b in buttons if b.startswith("[OFF] HelloCarrots")), None)
+        off = next((b for b in buttons if b.startswith("HelloCarrots") and b.endswith(": off")), None)
         ok &= _check(off is not None, "a new mod is listed, and off")
         page(off or "", "mods-on")
         s = c.call("state")

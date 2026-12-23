@@ -101,6 +101,7 @@ internal static unsafe class Probe
                     line.Append($" {property}=").Append(name switch
                     {
                         "Single" => Il2Cpp.UnboxValue<float>(v).ToString("0.###"),
+                        "Int32" => Il2Cpp.UnboxValue<int>(v).ToString(),
                         "Boolean" => Il2Cpp.UnboxValue<byte>(v).ToString(),
                         "Vector2" => string.Join(",", new ReadOnlySpan<float>(Il2Cpp.Unbox(v), 2).ToArray().Select(f => f.ToString("0.##"))),
                         "Color" or "Vector4" or "Rect" => string.Join(",", new ReadOnlySpan<float>(Il2Cpp.Unbox(v), 4).ToArray().Select(f => f.ToString("0.###"))),
@@ -115,7 +116,7 @@ internal static unsafe class Probe
             foreach (var property in (string[])["anchorMin", "anchorMax", "pivot", "anchoredPosition", "sizeDelta", "rect", "sprite",
                          "overrideSprite", "type", "pixelsPerUnitMultiplier", "color", "material", "text", "font", "fontSize", "fontStyle",
                          "characterSpacing", "alignment", "transition", "spacing", "childControlHeight", "childControlWidth",
-                         "preferredHeight", "preferredWidth", "referenceResolution", "matchWidthOrHeight", "sortingOrder", "alpha"])
+                         "preferredHeight", "preferredWidth", "ID", "Order", "DrawMode", "StackMode", "referenceResolution", "matchWidthOrHeight", "sortingOrder", "alpha"])
                 Show(property);
         }
         w.WriteStringValue(line.ToString());
@@ -129,6 +130,14 @@ internal static unsafe class Probe
     /// </summary>
     public static bool Handle(string cmd, JsonElement req, Utf8JsonWriter w, nint player)
     {
+        if (cmd == "ui_show") // {"cmd":"ui_show","id":"Settings"}: open one of the game's screens ("" goes back)
+        {
+            var manager = Il2Cpp.Class("TryMyGames.UIManager", "TryMyGames.UI", "UIManager");
+            var id = req.GetProperty("id").GetString()!;
+            if (id.Length > 0) Il2Cpp.Invoke(Il2Cpp.Method(manager, "Show", "System.String"), 0, Il2Cpp.NewString(id));
+            else Il2Cpp.Invoke(Il2Cpp.Method(manager, "Back", 0), 0);
+            return true;
+        }
         if (cmd != "scan") return false;
         Init();
         if (req.TryGetProperty("ui", out var ui))

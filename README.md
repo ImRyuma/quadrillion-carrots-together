@@ -52,8 +52,8 @@ and hooks game methods with [MinHook](https://github.com/TsudaKageyu/minhook) (t
 
 ### With Steam friends (default)
 
-Start the game through Steam as usual. The main menu and the pause menu (Esc) have a **Multiplayer** button that
-opens the panel.
+Start the game through Steam as usual. The main menu and the pause menu (Esc) have a **Multiplayer** button. Its screen
+works like the game's Settings: Q and E change the tab, Esc goes back.
 
 - **Host:** press **Host a game** (from the main menu or while playing), then **Host on Steam (invite friends)**
   and **Invite friends** to open

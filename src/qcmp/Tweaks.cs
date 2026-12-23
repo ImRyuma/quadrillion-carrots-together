@@ -103,8 +103,8 @@ internal static class Tweaks
 
     // ---------------------------------------------------------------- changing them
 
-    /// <summary>The panel's click: the option's next value.</summary>
-    public static void Step(int option) => Set([(option, Option.All[option].Next(_own[option]))]);
+    /// <summary>The player chose a value for an option.</summary>
+    public static void Choose(int option, float value) => Set([(option, value)]);
 
     public static void Reset(int first, int last) =>
         Set(Enumerable.Range(first, last - first + 1).Select(i => (i, Option.All[i].Default)).ToArray());

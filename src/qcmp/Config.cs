@@ -33,7 +33,6 @@ internal sealed record Option(string Key, string Label, bool Multiplier, float M
 
     public bool InRange(float v) => v >= Min && v <= Max && (Multiplier || v == MathF.Floor(v));
     public bool TryParse(string s, out float v) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && InRange(v);
-    public float Next(float v) => Steps.Where(s => s > v).DefaultIfEmpty(Steps[0]).First();
     /// <summary>As written in qcmp.ini: always with a point, whatever the PC's language.</summary>
     public static string Text(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
     public string Show(float v) => Multiplier ? "x" + Text(v) : Max == 1 ? v != 0 ? "on" : "off" : Text(v);
