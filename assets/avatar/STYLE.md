@@ -9,7 +9,7 @@ meshes and materials opened read-only) was only looked at, to match the followin
 | Hand-painted, very saturated colours, warm light, blue-violet shadows; greens, earth browns, carrot orange | Each colour is a painted ramp from a hue-shifted shadow to a warm light; the shading (occlusion, height, light edges) picks the spot on it |
 | Chunky, toy-like shapes with wide bevels; the dressed-up carrots wear oversized hats and scarves | Big round head (a third of the height), pot belly, thick cuffs, collars and hems, oversized hats |
 | Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map |
-| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 13,000 to 15,700 triangles, much of it fur and hair |
+| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 14,000 to 19,000 triangles with everything on, much of it fur and hair |
 | Smooth shading with crisp creases, no outlines | Smooth, edges over 48 degrees kept sharp |
 
 Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin
@@ -20,9 +20,13 @@ but the daisies. It is a different piece on each: dungarees, pinafore, waistcoat
 tail tell the species apart from afar; the lynx by its black ear brushes, forked cheek ruff, spots, big paws and bobbed,
 ink-dipped tail.
 
-Players dress their animal (`src/qcmp/Look.cs`): coat, outfit, accent, eyes and headgear. A colour is a row of the
-model's little texture, so another colour is another row and the meshes stay. Every hat is made to measure for each of
-the eight heads, over the hair; the cap takes the place of a short fringe, the headscarf that of a short nape.
+Players dress their animal (`src/qcmp/Look.cs`), each from its own lists: hair, coat, clothes, accessory, and the colours of
+all these. A colour is a row of the model's little texture, so another colour is another row and the meshes stay. A coat's
+pattern gives every place of the fur (ears, bands, paws, tail tip, patches on the back...) one of the coat's colours, and
+adds its own patches to the face. Fur grows only where the chosen hair leaves it free.
+
+Hats are made to measure for each of the eight heads. They hide the top of the hair, the cap also a short fringe and the
+headscarf the nape; what still shows is pressed down to fit inside (`tuck_in`), and avatarcheck tries every hat on every hair.
 
 Faces that nothing can see from outside are left out of the meshes, and a right limb is its left one mirrored.
 

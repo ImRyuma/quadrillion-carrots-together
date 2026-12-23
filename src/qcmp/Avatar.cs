@@ -87,8 +87,8 @@ internal sealed unsafe class RemoteAvatar
                 Apply(_pose, _emote != 0 || _blend < 1);
                 return;
             }
-            if (look with { Accessory = was.Accessory } != was) _model!.Paint(look, PlayerColors.For(_id));
-            if (look.Accessory != was.Accessory) _model!.Dress(look);
+            _model!.Paint(look, PlayerColors.For(_id));
+            _model.Dress(look);
         }
         catch (Exception e) { Log.Error("avatar look", e); }
     }

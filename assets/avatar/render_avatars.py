@@ -4,8 +4,8 @@ Look.cs).
     dotnet run --project harness/avatarcheck -- --poses poses.json
     blender -b assets/avatar/avatars.blend -P assets/avatar/render_avatars.py -- <output folder> <poses.json> <sheet>...
 
-Sheets: lineup, faces, close:<model 0-7>, colors, looks, furs, hats:<model>, moves:<model>, emotes:<model>,
-pairs:<model><model>.
+Sheets: lineup, faces, close:<model 0-7>, colors, looks:, hairs:, coats:, furs:, outfits:, accessories:, hats:, moves:<model>,
+emotes:<model>[.<outfit>[.<hair>]], pairs:<model><model>.
 """
 import base64
 import json
@@ -20,12 +20,13 @@ args = sys.argv[sys.argv.index("--") + 1:]
 OUT, POSES, SHEETS = os.path.abspath(args[0]), args[1], args[2:]
 os.makedirs(OUT, exist_ok=True)
 poses = json.load(open(POSES))
-looks = poses.pop("looks")  # by "model fur outfit accent eyes accessory player"
+looks = poses.pop("looks")  # by the ten fields of Look, then the player
 
 FLIP = Matrix(((-1, 0, 0), (0, 0, 1), (0, -1, 0)))  # Blender -> Unity axes
-WEAR = ["Bare", "Fringe", "Nape", "Straw", "Cap", "Knit", "Scarf", "Daisies", "Glasses"]
 GROUPS = [c for c in bpy.context.scene.collection.children]
 NAMES = [c.name for c in GROUPS]
+# By model, the hair and the accessory that leave the most of the head to see.
+BALD, NONE = json.loads(poses.pop("bald")), json.loads(poses.pop("none"))
 
 
 def euler(x, y, z):
@@ -68,10 +69,16 @@ def stand_in_fork(parent):
         o.data.materials.append(flat(k, (0.42, 0.22, 0.09) if k == "wood" else (0.35, 0.37, 0.42)))
 
 
+def look_of(model, player=None, **fields):
+    """The name of a look: all defaults but the given fields."""
+    names = ["model", "hair", "hair_colour", "coat", "coat_colour", "outfit", "outfit_colour", "accent", "accessory", "eyes"]
+    return " ".join(str({"model": model, **fields}.get(n, 0)) for n in names) + f" {model if player is None else player}"
+
+
 def place(model, at=(0, 0, 0), turn=0, color=None, pose=None, look=None):
     """A copy of a model in a player's colour or a whole look; pose: a name in poses.json, or None to stand straight."""
     p = poses[pose] if pose else {}
-    look = look or f"{model} 0 0 0 0 0 {model if color is None else color}"
+    look = look or look_of(model, color)
     new = {}
     for o in GROUPS[model].objects:
         n = new[o.name] = o.copy()
@@ -81,8 +88,10 @@ def place(model, at=(0, 0, 0), turn=0, color=None, pose=None, look=None):
         n.parent = new[o.parent.name] if o.parent else None
         n.matrix_parent_inverse = Matrix()
         if o.type == "MESH":
+            k = int(o.name.split(".")[1])
             n.hide_render = pivot in ("Eyes", "HappyEyes", "SadEyes") and pivot != p.get("eyes", "Eyes") or pivot == "Thumb" and not p.get("thumb") \
-                or pivot in WEAR and pivot not in looks[look]["worn"]
+                or k not in looks[look]["shown"]
+            n.hide_set(False)
             n.material_slots[0].link = "OBJECT"
             n.material_slots[0].material = painted(o.material_slots[0].material, look)
         elif pivot in p:
@@ -153,7 +162,9 @@ def grid(name, cells, columns, gap, size):
 
 for sheet in SHEETS:
     kind, _, who = sheet.partition(":")
+    who, *dress = who.split(".")
     ids = [int(c) for c in who]
+    worn = look_of(ids[0], **dict(zip(("outfit", "hair"), dress))) if dress else None
     if kind == "lineup":
         grid("lineup", [lambda at, m=m, t=t: place(m, at, t) for t in (0, 40, 180) for m in range(8)], 8, 1.25, (2400, 1550))
     elif kind == "faces":
@@ -176,27 +187,36 @@ for sheet in SHEETS:
         for i in range(16):
             place(i % 8, ((i % 8 - 3.5) * 2.5, 5 + i // 8 * 20, 0), i * 50, (i * 3) % 8)
         shoot("far", (0, 0, 1.2), 15, 0.7, 14, (1900, 600))
-    elif kind in ("looks", "furs"):
-        pick = {"looks": lambda k: int(k[2]) and int(k[3]), "furs": lambda k: k[2:6] == ["0"] * 4 and k[6] == k[0]}[kind]
-        cells = [lambda at, k=k: place(int(k[0]), at, -20, look=k) for k in looks if pick(k.split())]
-        columns = len(cells) // 8
-        grid(kind, cells, columns, 1.15, (200 * columns, 3000))
-    elif kind == "hats":  # from the front, the side and the back
+    elif kind == "looks":
+        cells = [lambda at, k=k, t=t: place(int(k[0]), at, t, look=k) for t in (-25, 150) for k in looks if k.split()[-1] == str(7 - ids[0]) and int(k[0]) == ids[0] and any(c != "0" for c in k.split()[1:-1])]
+        grid(f"looks_{who}", cells, len(cells) // 2, 1.15, (2400, 1200))
+    elif kind in ("hairs", "coats", "outfits", "accessories"):  # each from the front, the side and the back
+        field = {"accessories": "accessory"}.get(kind, kind[:-1])
+        more = {"hairs": {"accessory": NONE[ids[0]]}, "coats": {"hair": BALD[ids[0]], "accessory": NONE[ids[0]]}}.get(kind, {})
+        mine = [l for l in (look_of(ids[0], **{**more, field: v}) for v in range(16)) if l in looks]
+        turns = {"outfits": (25, 180), "coats": (0, 40, 180)}.get(kind, (25, -65, 180))
+        grid(f"{kind}_{who}", [lambda at, l=l, t=t: place(ids[0], at, t, look=l) for t in turns for l in mine], len(mine), 1.1, (330 * len(mine), 640 * len(turns)))
+    elif kind == "furs":  # every colour of every pattern
+        cells = [lambda at, l=l: place(ids[0], at, 20, look=l) for l in (look_of(ids[0], hair=BALD[ids[0]], accessory=NONE[ids[0]], coat=c, coat_colour=v) for c in range(8) for v in range(16)) if l in looks]
+        columns = sum(l in looks for l in (look_of(ids[0], hair=BALD[ids[0]], accessory=NONE[ids[0]], coat_colour=v) for v in range(16)))
+        grid(f"furs_{who}", cells, columns, 1.1, (2400, 2400 * 195 * -(-len(cells) // columns) // (110 * columns)))
+    elif kind == "hats":  # every hair with every accessory, heads only
         stage()
-        mine = [k for k in looks if k.startswith(f"{ids[0]} 0 0 0 0 ") and k.endswith(f" {ids[0]}")]
-        for r, turn in enumerate((30, -60, 170)):
-            for i, k in enumerate(mine):
-                place(ids[0], ((i - (len(mine) - 1) / 2) * 0.88, 0, -r * 1.05), turn, look=k)
-        for o in bpy.context.scene.collection.objects:  # heads only
-            if o.type == "MESH" and o.parent and o.parent.name.split(".")[0] not in WEAR + ["Head", "EarL", "EarR", "Eyes"]:
+        mine = {(h, a): l for h in range(8) for a in range(10) if (l := look_of(ids[0], hair=h, accessory=a)) in looks}
+        wide, high = max(a for _, a in mine) + 1, max(h for h, _ in mine) + 1
+        for (h, a), l in mine.items():
+            for k, turn in enumerate((30, 200)):
+                place(ids[0], ((a + k * wide - wide + 0.5) * 0.92, 0, -h * 1.0), turn, look=l)
+        for o in bpy.context.scene.collection.objects:
+            if o.type == "MESH" and o.parent and o.parent.name.split(".")[0] not in ("Head", "EarL", "EarR", "Eyes"):
                 o.hide_render = True
-        shoot(f"hats_{who}", (0, 0, 1.27 - 1.05), 20, 1.6, 0.88 * len(mine) + 0.1, (2400, 1100))
+        shoot(f"hats_{who}", (0, 0, 1.27 - (high - 1) * 0.5), 26, 1.6, 0.92 * wide * 2, (2800, 2800 * high * 108 // (184 * wide)))
     elif kind == "moves":
-        cells = [lambda at, p=p: place(ids[0], at, -50, pose=p) for p in poses if p.startswith("move ")]
-        grid(f"moves_{ids[0]}", cells, 6, 1.9, (1900, 750))
+        cells = [lambda at, p=p: place(ids[0], at, -50, pose=p, look=worn) for p in poses if p.startswith("move ")]
+        grid("_".join(["moves", who, *dress]), cells, 6, 1.9, (1900, 750))
     elif kind == "emotes":
-        cells = [lambda at, p=p: place(ids[0], at, -28, pose=p) for p in poses if p.startswith("emote ")]
-        grid(f"emotes_{ids[0]}", cells, 8, 1.45, (1900, 50 + 352 * -(-len(cells) // 8)))
+        cells = [lambda at, p=p: place(ids[0], at, -28, pose=p, look=worn) for p in poses if p.startswith("emote ")]
+        grid("_".join(["emotes", who, *dress]), cells, 8, 1.45, (1900, 50 + 352 * -(-len(cells) // 8)))
     elif kind == "pairs":
         cells = []
         for turn in (0, 60):  # from the side, then more from behind the first

@@ -11,10 +11,13 @@ internal sealed class AvatarData
 {
     public sealed record Mesh(float[] Vertices, float[] Normals, float[] Uvs, int[] Triangles);
     /// <summary>
-    /// Joints parents first; Parts are (joint, mesh) indices, Mirrored: to be shown as in a mirror. OwnHat: the joint of the headgear it was designed with.
-    /// Crown: how high above the neck a hand lies on that joint's mesh, 0 for those that aren't on top of the head.
+    /// One mesh on a joint. Slot, Options and Under say when it shows (Look.Shows): 0 always, or for the options (a bit each) of
+    /// 1 hair, 2 coat, 3 outfit, 4 accessory, unless the accessory covers something in Under. Mirrored: as in a mirror.
+    /// Crown: how high above the neck a hand lies on it, 0 for what isn't on top of the head.
     /// </summary>
-    public sealed record Animal(byte[] Pixels, float Height, string OwnHat, (string Name, string Parent, Vec3 At, float Crown)[] Joints, (byte Joint, byte Mesh, bool Mirrored)[] Parts);
+    public readonly record struct Piece(byte Joint, ushort Mesh, bool Mirrored, byte Slot, ushort Options, byte Under, float Crown);
+    /// <summary>Joints parents first. Covers: by accessory, what it hides.</summary>
+    public sealed record Animal(byte[] Pixels, float Height, (string Name, string Parent, Vec3 At)[] Joints, byte[] Covers, Piece[] Pieces);
 
     public readonly int TextureWidth, TextureHeight;
     public readonly Mesh[] Meshes;
@@ -29,7 +32,7 @@ internal sealed class AvatarData
         TextureWidth = r.ReadByte();
         TextureHeight = r.ReadByte();
         Animals = new Animal[r.ReadByte()];
-        Meshes = new Mesh[r.ReadByte()];
+        Meshes = new Mesh[r.ReadUInt16()];
         Rows = new string[r.ReadByte()];
         for (int i = 0; i < Rows.Length; i++) Rows[i] = r.ReadString();
         for (int n = 0; n < Meshes.Length; n++)
@@ -64,15 +67,17 @@ internal sealed class AvatarData
             var pixels = new byte[TextureWidth * TextureHeight * 4]; // RGBA, bottom row first
             for (int i = 0; i < pixels.Length; i++) pixels[i] = i % 4 == 3 ? (byte)255 : r.ReadByte();
             float height = r.ReadSingle();
-            string ownHat = r.ReadString();
-            var joints = new (string, string, Vec3, float)[r.ReadByte()];
+            var joints = new (string, string, Vec3)[r.ReadByte()];
             for (int i = 0; i < joints.Length; i++)
-                joints[i] = (r.ReadString(), r.ReadString(), new Vec3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle());
-            var parts = new (byte, byte, bool)[r.ReadByte()];
-            for (int i = 0; i < parts.Length; i++) parts[i] = (r.ReadByte(), r.ReadByte(), r.ReadBoolean());
-            Animals[n] = new Animal(pixels, height, ownHat, joints, parts);
+                joints[i] = (r.ReadString(), r.ReadString(), new Vec3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()));
+            var covers = r.ReadBytes(r.ReadByte());
+            var pieces = new Piece[r.ReadByte()];
+            for (int i = 0; i < pieces.Length; i++)
+                pieces[i] = new Piece(r.ReadByte(), r.ReadUInt16(), r.ReadBoolean(), r.ReadByte(), r.ReadUInt16(), r.ReadByte(), r.ReadSingle());
+            Animals[n] = new Animal(pixels, height, joints, covers, pieces);
         }
     }
+
     private static int[] Column(BinaryReader r, int count, bool wide)
     {
         var low = r.ReadBytes(count);
