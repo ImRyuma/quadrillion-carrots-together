@@ -446,6 +446,9 @@ public static unsafe class Mod
                     w.WriteNumber("yaw", *(float*)(p + _yawOffset));
                     w.WriteNumber("pitch", *(float*)(p + _pitchOffset));
                     w.WriteBoolean("sitting", Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_playerIsSitting, p)) != 0);
+                    var going = Il2Cpp.UnboxValue<Vec3>(Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "GetVelocity", 0), p));
+                    w.WriteNumber("speed", MathF.Sqrt(going.X * going.X + going.Z * going.Z));
+                    w.WriteNumber("max_speed", Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "GetMaxSpeed", 0), p)));
                     var (lf, lt) = LocalFlags(p);
                     w.WriteNumber("flags", lf);
                     w.WriteNumber("tool", lt);

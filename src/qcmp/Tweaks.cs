@@ -165,6 +165,10 @@ internal static class Tweaks
             w.WriteEndObject();
         }
         w.WriteBoolean("from_host", _host != null);
+        w.WriteNumber("robot_price_raw", Sync.RobotPriceRaw);
+        w.WriteNumber("sell_point_price_raw", Sync.SellPointPriceRaw);
+        w.WriteNumber("tool_damage_raw", Sync.ToolDamageRaw);
+        w.WriteNumber("tool_damage_calls", Sync.ToolDamageCalls);
         w.WriteEndObject();
     }
 }
@@ -174,7 +178,7 @@ internal static class Tweaks
 internal static unsafe partial class Sync
 {
     private static nint _robotPriceOrig, _sellPointPriceOrig, _toolDamageOrig,
-        _mandraDamage1Orig, _mandraDamageNext, _maxSpeedOrig, _setTravelSpeed, _setTravelSpeedOrig, _upgradeGetCurrency;
+        _mandraDamage1Next, _mandraDamageNext, _maxSpeedOrig, _setTravelSpeed, _setTravelSpeedOrig, _upgradeGetCurrency;
     private static List<(nint klass, nint method)>? _gameMethods;
 
     private static void InitTweaks()
@@ -189,9 +193,14 @@ internal static unsafe partial class Sync
                 (nint)(delegate* unmanaged<nint, float, nint, float>)&SellPointPriceHook, "WorldService.GetSellPointPurchasePrice")),
             (Option.ToolDamage, _toolClass, "GetDamage", [], $"{F}()", m => _toolDamageOrig = Hooks.Install(m,
                 (nint)(delegate* unmanaged<nint, nint, float>)&ToolDamageHook, "Tool.GetDamage")),
-            (Option.Toughness, _mandragoraClass, "ReceiveDamage", [F], $"{F}({F})", m => _mandraDamage1Orig = Hooks.Install(m,
-                (nint)(delegate* unmanaged<nint, float, nint, float>)&MandraDamage1Hook, "Mandragora.ReceiveDamage(float)")),
-            // Creatures.cs has the hook on this one (it sends hits to the host): go between it and the game's code.
+            // Creatures.cs has the hooks on these two (they send hits to the host): go between them and the game's code.
+            (Option.Toughness, _mandragoraClass, "ReceiveDamage", [F], $"{F}({F})", _ =>
+            {
+                _mandraDamage1Next = _mandraDamage1Orig;
+                _mandraDamage1Orig = (nint)(delegate* unmanaged<nint, float, nint, float>)&ToughMandragora1;
+                _mandraHealthOff = Il2Cpp.FieldOffset(_mandragoraClass, "Health");
+                _healthNowOff = Il2Cpp.FieldOffset(Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.AI", "Health"), "<Current>k__BackingField");
+            }),
             (Option.Toughness, _mandragoraClass, "ReceiveDamage", [F, "System.Boolean"], $"{F}({F}, System.Boolean)", _ =>
             {
                 _mandraDamageNext = _mandraDamageOrig;
@@ -356,6 +365,10 @@ internal static unsafe partial class Sync
         Il2Cpp.Invoke(_statFloatSetExact, *(nint*)(inv + _invCoinsOff), (nint)(&v));
     }
 
+    // For the tests: what the game last said, before the multiplier.
+    public static float RobotPriceRaw, SellPointPriceRaw, ToolDamageRaw;
+    public static int ToolDamageCalls;
+
     private static int _priceDepth; // a price worked out from other prices is only scaled as a whole
 
     private static float Priced(float price) => --_priceDepth > 0 || !(price > 0) ? price : price * Tweaks.Active(Option.Prices);
@@ -387,44 +400,58 @@ internal static unsafe partial class Sync
     private static float RobotPriceHook(nint self, int type, float x, nint method)
     {
         _priceDepth++;
-        return Priced(((delegate* unmanaged<nint, int, float, nint, float>)_robotPriceOrig)(self, type, x, method));
+        return Priced(RobotPriceRaw = ((delegate* unmanaged<nint, int, float, nint, float>)_robotPriceOrig)(self, type, x, method));
     }
 
     [UnmanagedCallersOnly]
     private static float SellPointPriceHook(nint self, float x, nint method)
     {
         _priceDepth++;
-        return Priced(((delegate* unmanaged<nint, float, nint, float>)_sellPointPriceOrig)(self, x, method));
+        return Priced(SellPointPriceRaw = ((delegate* unmanaged<nint, float, nint, float>)_sellPointPriceOrig)(self, x, method));
     }
 
     // ---------------------------------------------------------------- damage
 
-    private static bool _damageScaled; // inside one ReceiveDamage that has done it: the other one mustn't again
-
     [UnmanagedCallersOnly]
-    private static float ToolDamageHook(nint self, nint method) =>
-        ((delegate* unmanaged<nint, nint, float>)_toolDamageOrig)(self, method) * Tweaks.Active(Option.ToolDamage);
-
-    [UnmanagedCallersOnly]
-    private static float MandraDamage1Hook(nint self, float damage, nint method)
+    private static float ToolDamageHook(nint self, nint method)
     {
-        var orig = (delegate* unmanaged<nint, float, nint, float>)_mandraDamage1Orig;
-        // A client's hit on the host's creature goes to the host as it is, and is scaled there.
-        if (_damageScaled || IsMandraPuppet(self)) return orig(self, damage, method);
-        _damageScaled = true;
-        float r = orig(self, damage / Tweaks.Active(Option.Toughness), method);
-        _damageScaled = false;
+        ToolDamageCalls++;
+        return (ToolDamageRaw = ((delegate* unmanaged<nint, nint, float>)_toolDamageOrig)(self, method)) * Tweaks.Active(Option.ToolDamage);
+    }
+
+    private static int _mandraHealthOff, _healthNowOff;
+
+    // The game takes 1 from a mandragora's health for every hit, whatever the damage. So its health is raised before the
+    // hit by what a tougher (or lowered by what a weaker) one keeps (or loses) more, and put back if the hit didn't count.
+    private static float* Toughen(nint mandragora, out float before, out float raised)
+    {
+        before = raised = 0;
+        float toughness = Tweaks.Active(Option.Toughness);
+        nint health = *(nint*)(mandragora + _mandraHealthOff);
+        if (toughness == 1 || health == 0) return null;
+        var now = (float*)(health + _healthNowOff);
+        before = *now;
+        float left = before - 1 / toughness;
+        *now = raised = (left < 0.01f ? 0 : left) + 1;
+        return now;
+    }
+
+    [UnmanagedCallersOnly]
+    private static float ToughMandragora1(nint self, float damage, nint method)
+    {
+        var health = Toughen(self, out float before, out float raised);
+        float r = ((delegate* unmanaged<nint, float, nint, float>)_mandraDamage1Next)(self, damage, method);
+        if (health != null && *health == raised) *health = before;
         return r;
     }
 
     [UnmanagedCallersOnly]
     private static float ToughMandragora(nint self, float damage, byte lethal, nint method)
     {
-        var orig = (delegate* unmanaged<nint, float, byte, nint, float>)_mandraDamageNext;
-        if (_damageScaled) return orig(self, damage, lethal, method);
-        _damageScaled = true;
-        float r = orig(self, damage / Tweaks.Active(Option.Toughness), lethal, method);
-        _damageScaled = false;
+        float before = 0, raised = 0;
+        var health = lethal != 0 ? null : Toughen(self, out before, out raised);
+        float r = ((delegate* unmanaged<nint, float, byte, nint, float>)_mandraDamageNext)(self, damage, lethal, method);
+        if (health != null && *health == raised) *health = before;
         return r;
     }
 

@@ -24,6 +24,7 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
 - Changed: a **Multiplayer** button in the main menu and the pause menu opens a screen that works like the game's own
   Settings, with tabs to play, for the difficulty, options and mods. It replaces the panel in the corner.
+- Fixed: a friend's hits on a mandragora only counted with grenades. Now every tool's hits reach the host.
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
 - Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.
 - Fixed: going back to the main menu after a friend's game could crash if you had a save of your own.

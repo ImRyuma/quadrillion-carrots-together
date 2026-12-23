@@ -115,7 +115,7 @@ where you can also type values in between (with a point: `1.5`).
 | `coin_multiplier` | 0.1 to 10 | 1 | Coins earned |
 | `price_multiplier` | 0.1 to 10 | 1 | Prices of upgrades paid in coins, robots and sell points (not tools) |
 | `tool_damage` | 0.1 to 10 | 1 | Damage dealt by tools |
-| `creature_toughness` | 0.1 to 10 | 1 | 2 = mandragoras take half the damage |
+| `creature_toughness` | 0.1 to 10 | 1 | 2 = mandragoras take twice as many hits |
 | `player_speed` | 0.5 to 3 | 1 | Walking and sprinting |
 | `robot_speed` | 0.5 to 3 | 1 | How fast robots travel |
 | `max_players` | 2 to 17 | 17 | Players in a game you host, you included. On Steam a higher number counts from the next time you host |
