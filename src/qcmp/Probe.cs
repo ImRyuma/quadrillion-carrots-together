@@ -39,6 +39,13 @@ internal static unsafe class Probe
         return string.Join("/", parts);
     }
 
+    /// <summary>Every loaded object of a class, also inactive ones and assets.</summary>
+    public static List<nint> AllLoaded(nint klass)
+    {
+        Init();
+        return Il2Cpp.ArrayItems(Il2Cpp.Invoke(_findAllOfType, 0, Il2Cpp.TypeObject(klass)));
+    }
+
     public static nint GetComponents(nint go, nint type, bool recursive = false)
     {
         Init();

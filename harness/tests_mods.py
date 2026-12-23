@@ -46,6 +46,11 @@ def test_mods(keep: bool = False) -> bool:
             _log(f"{name}: {mp['panel_status']!r} {mp['panel_buttons']}")
             return mp["panel_buttons"]
 
+        mp = c.call("state")["mp"]
+        ok &= _check(mp["panel_in_menu"] and not mp["panel_open"], "our button is in the game's menu, the card is closed")
+        time.sleep(1)
+        winshot.capture_png(win, str(qc.RUNS / "mods-panel" / "menu.png"))
+        c.call("mp_button", label="Mods")  # opens the card
         time.sleep(1)
         winshot.capture_png(win, str(qc.RUNS / "mods-panel" / "main.png"))
         page("Options", "options")

@@ -13,8 +13,8 @@ By hand, from the zip:
 1. In Steam, right-click Quadrillion Carrots > Manage > Browse local files. That opens the game folder
    (the one with Quadrillion_Carrots.exe).
 2. Copy everything from this zip into that folder: version.dll next to the exe, and the QCMP folder beside it.
-3. Start the game from Steam as usual. A "Multiplayer" panel appears in the top-right corner of the main menu
-   and of the pause menu (Esc).
+3. Start the game from Steam as usual. The main menu and the pause menu (Esc) have a new
+   "Multiplayer" button.
 
 Play
 ----

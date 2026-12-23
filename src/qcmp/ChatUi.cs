@@ -101,7 +101,7 @@ internal static unsafe partial class Menu
         {
             // Above the middle: clear of the crosshair, the chat and the game's own things at the bottom.
             float x = (Unity.ScreenWidth / CanvasScale() - EmoteW) / 2, y = Unity.ScreenHeight / CanvasScale() * 0.7f, h = 30 * (1 + _emoteText.Count(c => c == '\n')) + 2 * ChatPad;
-            Place(ComponentRt(Il2Cpp.Target(_emoteBg)), x, y, EmoteW, h);
+            Place(ComponentRt(Il2Cpp.Target(_emoteBg)), x - CardEdge, y - CardEdge, EmoteW + 2 * CardEdge, h + 2 * CardEdge);
             Place(ComponentRt(Il2Cpp.Target(_emoteBox)), x + ChatPad, y + ChatPad, EmoteW - 2 * ChatPad, h - 2 * ChatPad);
         }
     }
@@ -132,6 +132,12 @@ internal static unsafe partial class Menu
         var pos = new Vec2(x, y);
         Il2Cpp.Invoke(_rtPos, rt, (nint)(&pos));
         Size(rt, new Vec2(w, h));
+    }
+
+    private static float CanvasScale()
+    {
+        float sw = Unity.ScreenWidth, sh = Unity.ScreenHeight;
+        return MathF.Pow(2, (MathF.Log2(sw / 1920f) + MathF.Log2(sh / 1080f)) / 2);
     }
 
     private static void BuildChat()
@@ -178,7 +184,10 @@ internal static unsafe partial class Menu
         _chatLog = Il2Cpp.Pin(Text("Log", rootT, 24, false, 1025 /* BottomLeft */));
         _chatInput = Il2Cpp.Pin(Text("Input", rootT, 24, false, 4097 /* MidlineLeft */));
         _emoteBg = Panel("EmoteBg", new Unity.Color(0.08f, 0.06f, 0.05f, 0.86f));
-        _emoteBox = Il2Cpp.Pin(Text("Emotes", rootT, 24, false, 514 /* Center */));
+        MakeCard(Il2Cpp.Target(_emoteBg));
+        var emotes = Text("Emotes", rootT, 24, false, 514 /* Center */);
+        SetColor(emotes, Dark);
+        _emoteBox = Il2Cpp.Pin(emotes);
         _chatLogText = _chatInputText = _emoteDrawn = "";
         _chatRevision = -1;
         Il2Cpp.Free(_chatRoot);

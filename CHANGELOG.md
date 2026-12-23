@@ -19,6 +19,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - Fixed: hosting a world that had been saved since the game started could forget the other players' stored inventories,
   and hosting two worlds in a row could mix them up.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
+- Changed: the panel is part of the game's menus now. A **Multiplayer** button in the main menu and the pause menu opens
+  it, and it's drawn with the game's own popup, buttons and font.
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
 - Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.
 - Fixed: going back to the main menu after a friend's game could crash if you had a save of your own.

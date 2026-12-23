@@ -537,6 +537,7 @@ public static unsafe class Mod
             case "mp_button":
             {
                 // Where a panel button is on screen (client-area pixels, origin top-left), for real mouse clicks.
+                Menu.Open();
                 var c = Menu.ButtonCenter(req.GetProperty("label").GetString()!);
                 if (c == null) { w.WriteString("error", "no such button"); return false; }
                 w.WriteNumber("x", c.Value.x);
