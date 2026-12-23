@@ -256,6 +256,7 @@ public static unsafe class Mod
 
         _control?.Pump();
         Mods.Tick();
+        Content.Tick();
         if (_cfg.Role != "off")
         {
             Session.Tick(_scene);
@@ -513,6 +514,7 @@ public static unsafe class Mod
                 OwnBody.WriteState(w);
                 Tweaks.WriteState(w);
                 Mods.WriteState(w);
+                Content.WriteState(w);
                 if (LivePlayer() != 0) Sync.WriteState(w);
                 if (_cfg.Role != "off") { Session.WriteState(w); Chat.WriteState(w); }
                 return true;
@@ -602,6 +604,11 @@ public static unsafe class Mod
             case "wear": // {"cmd":"wear","look":"4 0 0 0 0 0"}: as if chosen on the Character tab
                 if (Wardrobe.Parse(req.GetProperty("look").GetString()!) is not { } look) { w.WriteString("error", "not a look"); return false; }
                 Wardrobe.Wear(look);
+                return true;
+            case "content_sound":
+                return Content.WriteSound(req.GetProperty("name").GetString()!, w);
+            case "content_names":
+                Content.WriteNames(w);
                 return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);

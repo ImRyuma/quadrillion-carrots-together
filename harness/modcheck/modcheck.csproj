@@ -16,6 +16,6 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\src\qcmp\Mods.cs;..\..\src\qcmp\ModsApi.cs;..\..\src\qcmp\Hooks.cs;..\..\src\qcmp\Log.cs;..\..\src\qcmp\Reliable.cs" />
+    <Compile Include="..\..\src\qcmp\Mods.cs;..\..\src\qcmp\ModsApi.cs;..\..\src\qcmp\ContentFiles.cs;..\..\src\qcmp\Hooks.cs;..\..\src\qcmp\Log.cs;..\..\src\qcmp\Reliable.cs" />
   </ItemGroup>
 </Project>

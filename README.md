@@ -133,8 +133,9 @@ where you can also type values in between (with a point: `1.5`).
 ## Mods
 
 The **Mods** page of the Multiplayer panel lists the .zip files in `QCMP\mods` (its **Open mods folder** button opens
-it). Turn a mod on or off there and restart the game. Only turn on mods you trust: a mod can do anything on your PC.
-Mods must be made for this loader ([docs/MODS.md](docs/MODS.md) says how); BepInEx and MelonLoader mods don't work.
+it). Turn a mod on or off there and restart the game. Only turn on mods you trust: a mod with code can do anything on your PC.
+A mod can also just replace the game's pictures, models and sounds, which takes no programming.
+[docs/MODS.md](docs/MODS.md) says how to make both kinds; BepInEx and MelonLoader mods don't work.
 
 Everyone in a game needs the same mods as the host. Whoever has others is turned away, and the panel says which ones
 are missing, turned off, different or not on the host. Mods are never downloaded or sent to anyone.

@@ -7,6 +7,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - New: **Mods** in the Multiplayer panel, a small mod loader. Put .zip mods in `QCMP\mods`, turn them on or off in the
   game and restart it. They must be made for this loader (docs/MODS.md); BepInEx mods don't work. A new or changed mod
   is always off until you turn it on.
+- New: mods can replace the game's pictures, models and sounds with ordinary PNG, OBJ and WAV files, without any code
+  (docs/MODS.md).
 - New: the host only lets in players who run the same mods. Anyone else is told which ones are missing, turned off,
   different or too many.
 

@@ -9,7 +9,7 @@ namespace Qcmp;
 /// <summary>
 /// The mod loader (docs/MODS.md). Players put .zip mods in QCMP\mods and turn them on in the panel. A mod is a native
 /// DLL with the player's full rights, so it stays off until the player turns on that exact file (by its SHA-256), and
-/// it's loaded at the next game start. Mods are never downloaded, received or sent: the host only compares lists.
+/// it's loaded at the next game start. A zip can also, or only, bring content (ContentFiles). Mods are never downloaded, received or sent: the host only compares lists.
 /// </summary>
 internal static unsafe partial class Mods
 {
@@ -22,6 +22,7 @@ internal static unsafe partial class Mods
         public string File = "", Sha = "", Name = "", Version = "";
         public string Problem = ""; // why it can't be used
         public string Note = "";
+        public bool Code;           // has a DLL, rather than only pictures, models and sounds
     }
 
     /// <summary>A problem to show to the player.</summary>
@@ -98,6 +99,14 @@ internal static unsafe partial class Mods
         _newHooks.Clear();
         try
         {
+            var note = AddContent(z);
+            if (note.Length > 0) { z.Note = note; Log.Warn($"mods: {z.Name}: {note}"); }
+            if (!z.Code)
+            {
+                Loaded.Add(z);
+                Log.Info($"mods: {z.Name} {z.Version} loaded ({z.File}, {z.Sha}, no code)");
+                return;
+            }
             using var hold = Extract(z); // held open: nobody can swap the file between the check and the load
             var marker = new FileStream(Marker, FileMode.Create, FileAccess.Write, FileShare.None);
             try
@@ -120,6 +129,15 @@ internal static unsafe partial class Mods
             foreach (var target in _newHooks) Hooks.Api.DisableHook(target);
         }
         _current = null;
+    }
+
+    private static string AddContent(Zip z)
+    {
+        using var s = Open(Path.Combine(_dir, z.File));
+        if (Hash(s) != z.Sha) throw new ModException("the zip changed while the game was starting");
+        using var zip = new ZipArchive(s, ZipArchiveMode.Read);
+        try { return ContentFiles.Add(zip, ReadCapped); }
+        catch (ContentFiles.BadFile e) { throw new ModException(e.Message); }
     }
 
     private static void Start(string dll)
@@ -150,7 +168,7 @@ internal static unsafe partial class Mods
         if (Hash(s) != z.Sha) throw new ModException("the zip changed while the game was starting");
         using var zip = new ZipArchive(s, ZipArchiveMode.Read);
         var (manifest, dll) = Contents(zip);
-        var code = ReadCapped(dll, MaxDll);
+        var code = ReadCapped(dll!, MaxDll); // only for a zip with one
         var wanted = SHA256.HashData(code);
         var dir = Path.Combine(_dir, ".cache", z.Sha);
         // Our own file names, never the zip's.
@@ -227,7 +245,8 @@ internal static unsafe partial class Mods
             if (s.Length > MaxZip) throw new ModException("larger than 64 MB");
             z.Sha = Hash(s);
             using var zip = new ZipArchive(s, ZipArchiveMode.Read);
-            var (manifest, _) = Contents(zip);
+            var (manifest, dll) = Contents(zip);
+            z.Code = dll != null;
             (z.Name, z.Version) = ParseManifest(ReadCapped(manifest, MaxManifest));
         }
         catch (ModException e) { z.Problem = e.Message; }
@@ -236,11 +255,12 @@ internal static unsafe partial class Mods
         return z;
     }
 
-    private static (ZipArchiveEntry manifest, ZipArchiveEntry dll) Contents(ZipArchive zip)
+    private static (ZipArchiveEntry manifest, ZipArchiveEntry? dll) Contents(ZipArchive zip)
     {
         if (zip.Entries.Count > MaxEntries) throw new ModException($"more than {MaxEntries} files in it");
         ZipArchiveEntry? manifest = null, dll = null;
         long total = 0;
+        bool content = false;
         foreach (var e in zip.Entries)
         {
             var name = e.FullName.Replace('\\', '/');
@@ -256,9 +276,11 @@ internal static unsafe partial class Mods
                 if (e.Length > MaxDll) throw new ModException("its DLL is larger than 64 MB");
                 dll = e;
             }
+            else content |= ContentFiles.Kind(name) != null;
         }
         if (manifest == null) throw new ModException("no manifest.json");
-        return (manifest, dll ?? throw new ModException("no DLL"));
+        if (dll == null && !content) throw new ModException("no DLL, and nothing in textures, models or sounds");
+        return (manifest, dll);
     }
 
     /// <summary>No such name is ever used as a path, but a zip that has one is up to no good.</summary>
@@ -344,7 +366,7 @@ internal static unsafe partial class Mods
         if (_page >= pages) _page = 0;
         var status = new StringBuilder(_zips.Count == 0
             ? "No mods yet: put .zip mods in the mods folder, then press Refresh."
-            : "A mod can do anything on your PC: only turn on mods you trust.");
+            : "A mod with code can do anything on your PC: only turn on mods you trust.");
         if (_crashed.Length > 0) status.Append($"\n{_crashed} crashed the game while loading, so it's off.");
         if (_message.Length > 0) status.Append('\n').Append(_message);
         if (RestartNeeded) status.Append("\nRestart the game to apply.");
@@ -354,6 +376,7 @@ internal static unsafe partial class Mods
             var why = bad ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note);
             var title = bad ? Cut(z.File, 24) : $"{Cut(z.Name, 20)} {z.Version}";
             if (why.Length > 0) status.Append($"\n{title}: {why}.");
+            else if (!z.Code) status.Append($"\n{title} has no code, only pictures, models or sounds.");
             // An unusable one has nothing to turn on: its button looks at the folder again.
             items.Add(($"{(bad ? "[!]" : On(z) ? "[ON]" : "[OFF]")} {title}", bad ? Refresh : () => Toggle(z)));
         }
@@ -412,6 +435,7 @@ internal static unsafe partial class Mods
             w.WriteString("file", z.File);
             w.WriteString("name", z.Name);
             w.WriteString("version", z.Version);
+            w.WriteBoolean("code", z.Code);
             w.WriteBoolean("on", z.Problem.Length == 0 && On(z));
             w.WriteBoolean("loaded", Loaded.Any(l => l.Sha == z.Sha));
             w.WriteString("problem", z.Problem.Length > 0 ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note));

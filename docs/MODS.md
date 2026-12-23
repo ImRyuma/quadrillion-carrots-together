@@ -3,14 +3,21 @@
 QCMP can load small mods next to itself. A mod is a `.zip` in the `QCMP\mods` folder of the game, managed on the
 **Mods** page of the in-game panel.
 
+There are two kinds, and a zip can be both:
+
+- [content](#replacing-pictures-models-and-sounds): pictures, models and sounds that take the place of the game's. No
+  programming, no Unity;
+- [code](#making-a-mod-with-code): a native DLL that can change anything.
+
 **BepInEx and MelonLoader mods do not work here**, and neither does any other ordinary .NET DLL. QCMP is native code
-without a .NET runtime to load them. A mod has to be written for this loader as a native 64-bit Windows DLL.
+without a .NET runtime to load them. A mod's code has to be a native 64-bit Windows DLL written for this loader.
 
 ## Only turn on mods you trust
 
-A mod is a program. It can do anything you can do on your PC: read and delete files, use the network, change your
-saves. QCMP doesn't check what a mod does and can't limit it. So:
+A mod with a DLL is a program. It can do anything you can do on your PC: read and delete files, use the network, change
+your saves. QCMP doesn't check what a mod does and can't limit it. So:
 
+- the Mods page says when a mod has no code, only pictures, models or sounds;
 - a new mod is off until you turn it on in the game;
 - if its zip changes in any way, it goes back to off;
 - QCMP never downloads mods, and never sends them to other players or receives them.
@@ -38,7 +45,55 @@ This is a compatibility check, not anti-cheat: a modified client can lie about i
 Mods don't get any network functions. What a mod changes in one player's game isn't sent to the others, unless it's
 something QCMP shares already.
 
-## Making a mod
+## Replacing pictures, models and sounds
+
+Give your file the name of the game's own asset and put it in one of three folders of the zip:
+
+    manifest.json
+    textures/SM_Fork_M_Fork_BaseMap.png
+    models/SM_Fork.obj
+    sounds/UI SFX_MENU_Hover.wav
+
+That is the whole mod. [CONTENT_NAMES.txt](CONTENT_NAMES.txt) lists the names that can be replaced in the first world.
+Capitals count. If the game has several assets with one name, all of them are replaced. `examples/content/make.py`
+makes a complete example, `build\examples\ContentExample.zip`.
+
+`manifest.json` is described [below](#the-zip).
+
+| | Files | Limits |
+|---|---|---|
+| `textures` | `.png`, `.jpg` | 4096 x 4096 |
+| `models` | `.obj` | 500,000 points, 1,000,000 triangles |
+| `sounds` | `.wav`: mono or stereo; 8, 16, 24 or 32-bit PCM or 32-bit float | 8 to 192 kHz |
+
+Each file can be up to 64 MB. If one can't be used, the whole mod isn't loaded and the page says which file and why.
+
+**Textures.** Any size will do, not just the original's. `_Normal` pictures are ordinary normal maps; in `_ORM` pictures
+red is the shade, green the roughness and blue the metal. Many plants, and the carrots, share one picture,
+`TFP_Atlas_1A`: changing it changes them all.
+
+**Models.** Export from Blender with File > Export > Wavefront, with its default axes (forward -Z, up Y), UV coordinates
+and normals on. One unit is a metre. Keep the original's origin and direction, or the tool won't sit in the hand.
+
+- Each material in the file is one part of the model, in the order they first appear. The game's materials stay, so have
+  as many as the original. `.mtl` files aren't used.
+- Plants, the carrots too, take from the colours of their points how far the wind moves each one: black stays, white
+  sways. Turn on Colors in Blender's export. Without colours, everything sways.
+- `_LOD0` is what you see up close, `_LOD1` and up from further away. Replace each of them, or the old model comes back
+  at a distance. `Carrot_LOD2` and `Carrot_LOD3` are flat pictures.
+- Only the look changes. What you bump into stays as it was.
+- Models that bend with bones (animals, robots' arms) can't be replaced.
+
+**Sounds.** MP3 and OGG files have to be saved as WAV first.
+
+If two mods replace the same thing, the one whose zip comes first in the alphabet counts and the page
+says so. Names the game doesn't have are listed in `QCMP\logs` (lines with `content:`) each time the world loads, as is
+everything that couldn't be replaced. Some names only exist further into the game, so a name listed there isn't always
+wrong.
+
+Only share what you made yourself or may pass on: the game's own files, even changed ones, belong to its makers.
+
+## Making a mod with code
 
 `examples/hello` is a complete mod: `hello.c`, `manifest.json` and `build.cmd`, which makes
 `build\examples\HelloCarrots.zip`. The API is in `examples/qcmod.h`. Any language that makes a native x64 DLL with C
@@ -61,7 +116,8 @@ exports will do: C, C++, Rust, or C# published with NativeAOT.
 
 - `name`: letters, digits and `_`, at most 128. `version_number`: three numbers, at most 16 characters.
 - The other fields aren't used. Dependencies are not installed or checked.
-- Exactly one DLL. Other files (README.md, icon.png) are allowed but not extracted, so put data inside the DLL.
+- At most one DLL, and none if there is something in `textures`, `models` or `sounds`. Other files (README.md, icon.png)
+  are allowed but not extracted, so put data inside the DLL.
 - Limits: zip and DLL 64 MB each, 256 MB unpacked, 1000 files, 100 zips in the folder.
 
 ### The DLL
@@ -111,3 +167,5 @@ one that is newer than version 1.
 ## Testing the loader
 
 `harness\modcheck\check.cmd <dotnet.exe>` builds the example and a test mod, and checks the loader without the game.
+`python harness\qc.py test content` tries pictures, models and sounds in the game. The list of names comes from the
+control port's `content_names`.

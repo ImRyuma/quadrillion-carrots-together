@@ -227,9 +227,83 @@ unsafe static class Check
         using (new FileStream(Path.Combine(_mods, "enabled.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
         { Press("[OFF] P0"); Is(Page(5).Contains("Couldn't save") && Has("[OFF] P0"), "a failed save changes nothing and says so"); }
 
+        Content(Fresh);
         Match();
         Console.WriteLine(_bad == 0 ? "all good" : $"{_bad} FAILED");
         return _bad;
+    }
+
+    // ---------------------------------------------------------------- pictures, models and sounds
+
+    static byte[] Png(int w, int h)
+    {
+        byte[] d = [0x89, .. Text("PNG\r\n\x1a\n"), 0, 0, 0, 13, .. Text("IHDR"), .. new byte[20]];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(d.AsSpan(16), w);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(d.AsSpan(20), h);
+        return d;
+    }
+
+    static byte[] Wav(int format, int channels, int rate, int bits, byte[] data, int claims = -1) =>
+        [.. Text("RIFF"), .. new byte[4], .. Text("WAVEfmt "), 16, 0, 0, 0, (byte)format, 0, (byte)channels, 0, .. BitConverter.GetBytes(rate), .. new byte[6], (byte)bits, 0,
+         .. Text("LIST"), 3, 0, 0, 0, 1, 2, 3, 0, .. Text("data"), .. BitConverter.GetBytes(claims < 0 ? data.Length : claims), .. data];
+
+    static void Content(Action<string> fresh)
+    {
+        const string triangle = "v 1 0 0\nv 0 2 0\nv 0 0 3\nf 1 2 3\n";
+        fresh("content");
+        var m = ("manifest.json", Text(Manifest("Paint")));
+        Zip("Paint.zip", m, ("textures/A.png", Png(4, 4)), ("Models/B.obj", Text(triangle)), ("sounds/C.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
+        var t = Run("list").text;
+        Is(t.Contains("[OFF] Paint 1.0.0") && t.Contains("has no code"), "a mod without a DLL is allowed, and off at first");
+        Run("enable-all");
+        Is(Run("list").text.Contains("LOADED Paint ") && !Directory.Exists(Path.Combine(_mods, ".cache")), "it loads and nothing is extracted");
+        Zip("Second.zip", ("manifest.json", Text(Manifest("Second"))), ("textures/A.jpg", Png(4, 4)));
+        Run("enable-all");
+        t = Run("list").text;
+        Is(t.Contains("LOADED Paint,Second ") && t.Contains("another mod already replaces A"), "two mods for the same picture: the first one counts, and the page says so");
+        foreach (var (what, file, data, why) in new (string, string, byte[], string)[]
+        {
+            ("no picture", "textures/A.png", Text("hello"), "not a PNG or JPEG"),
+            ("a huge picture", "textures/A.png", Png(100000, 100000), "4096 pixels"),
+            ("another type", "sounds/A.ogg", Text("OggS"), ".wav sounds can be used"),
+            ("no model", "models/A.obj", Text("# empty"), "no model in it"),
+            ("a point that isn't there", "models/A.obj", Text(triangle + "f 1 2 9"), "the face on line 5"),
+            ("a compressed sound", "sounds/A.wav", Wav(2, 1, 44100, 4, new byte[64]), "16-bit PCM"),
+        })
+        {
+            fresh("bad");
+            foreach (var f in Directory.GetFiles(_mods)) File.Delete(f);
+            Zip("Bad.zip", ("manifest.json", Text(Manifest("Bad"))), ("textures/fine.png", Png(4, 4)), (file, data));
+            Run("enable-all");
+            t = Run("list").text;
+            Is(t.Contains(why) && t.Contains("LOADED  "), $"{what}: refused");
+        }
+
+        var o = ContentFiles.Obj(Text(triangle));
+        Is(o.Vertices.SequenceEqual([-1f, 0, 0, 0, 2, 0, 0, 0, 3]) && o.Parts[0].SequenceEqual([0, 2, 1]) && o.Colours == null, "OBJ: x and the winding are mirrored");
+        Is(o.Normals[0] < 0 && o.Normals[1] > 0 && o.Normals[2] > 0, "OBJ: missing normals point out of the face");
+        o = ContentFiles.Obj(Text("v 0 0 0 0.5 0 1\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 1\nusemtl a\nf 1/1 2/1 3/2 4/2\nusemtl b\nf -4/1 -3/1 -2/2\nusemtl a\nf 1/2 2/2 3/2\n"));
+        Is(o.Parts.Length == 2 && o.Parts[0].Length == 9 && o.Parts[1].Length == 3 && o.Vertices.Length == 18 && o.Colours!.AsSpan(0, 8).SequenceEqual([0.5f, 0, 1, 1, 1, 1, 1, 1]), "OBJ: quads, materials, shared corners, colours, counting from the end");
+        var s = ContentFiles.Wav(Wav(1, 2, 44100, 24, [0, 0, 0x40, 0, 0, 0x80, 9], claims: 1 << 30));
+        Is(s.Channels == 2 && s.Rate == 44100 && s.Samples.SequenceEqual([0.5f, -1f]), "WAV: 24 bits, stereo, a wrong size and a cut end");
+        Is(ContentFiles.Wav(Wav(1, 1, 8000, 8, [128, 255, 0])).Samples is [0, > 0.99f, -1], "WAV: 8 bits");
+        Is(ContentFiles.Wav(Wav(3, 1, 8000, 32, [0, 0, 0xC0, 0x7F, 0, 0, 0, 0x3F])).Samples.SequenceEqual([0f, 0.5f]), "WAV: float, not-a-number is silence");
+
+        // Damaged files may only ever be refused.
+        var rnd = new Random(1);
+        byte[][] good = [Png(4, 4), [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 4, 0, 4, 1, 1, 0x11, 0], Wav(1, 2, 44100, 16, new byte[40]), Text("v 1 2 3 1 1 1\nv 1 0 0\nv 0 1 0\nvt 0 1\nvn 0 0 1\nusemtl x\nf 1/1/1 2//1 -1/1\n")];
+        int read = 0;
+        string? wrong = null;
+        for (int i = 0; i < 200000 && wrong == null; i++)
+        {
+            var d = (byte[])good[i % 4].Clone();
+            for (int k = rnd.Next(4); k >= 0; k--) d[rnd.Next(d.Length)] = (byte)rnd.Next(256);
+            if (rnd.Next(3) == 0) d = d[..rnd.Next(d.Length)];
+            try { if (i % 4 < 2) ContentFiles.Picture(d); else if (i % 4 == 2) ContentFiles.Wav(d); else ContentFiles.Obj(d); read++; }
+            catch (ContentFiles.BadFile) { }
+            catch (Exception e) { wrong = $"{e.GetType().Name} for {Convert.ToHexString(d)}"; }
+        }
+        Is(wrong == null, $"200000 damaged files: read ({read}) or refused {wrong}");
     }
 
     // ---------------------------------------------------------------- the same mods as the host
@@ -259,6 +333,7 @@ unsafe static class Check
     static void Match()
     {
         // The seven zips of the page test (P0..P6) are installed here and off.
+        _dir = Path.Combine(Path.GetDirectoryName(_dir)!, "page"); _mods = Path.Combine(_dir, "mods");
         Is(Differ([], []) == "same", "no mods on either side");
         Set(); Is(Convert.ToHexString(Mods.SetHash()) == "DF3F619804A92FDB4057192DC43DD748EA778ADC52BC498CE80524C014B81119", "the empty set's hash is fixed");
         Is(Differ([Mod("A"), Mod("B", sha: 'b')], [Mod("A"), Mod("B", sha: 'b')]) == "same", "same set");
