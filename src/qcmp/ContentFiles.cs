@@ -18,9 +18,29 @@ internal static class ContentFiles
 
     private const int MaxFile = 64 << 20, MaxSide = 4096, MaxVertices = 500_000, MaxCorners = 3_000_000;
 
-    public static readonly Dictionary<string, byte[]> Textures = new();
-    public static readonly Dictionary<string, Model> Models = new();
-    public static readonly Dictionary<string, Sound> Sounds = new();
+    /// <summary>What one mod brings.</summary>
+    public sealed class Pack
+    {
+        public readonly Dictionary<string, byte[]> Textures = new();
+        public readonly Dictionary<string, Model> Models = new();
+        public readonly Dictionary<string, Sound> Sounds = new();
+        public int Count => Textures.Count + Models.Count + Sounds.Count;
+
+        /// <summary>Adds another mod's, except what is here already: returns those names.</summary>
+        public List<string> Merge(Pack from)
+        {
+            var taken = new List<string>();
+            void Add<T>(Dictionary<string, T> to, Dictionary<string, T> items)
+            {
+                foreach (var (name, item) in items)
+                    if (!to.TryAdd(name, item)) taken.Add(name);
+            }
+            Add(Textures, from.Textures);
+            Add(Models, from.Models);
+            Add(Sounds, from.Sounds);
+            return taken;
+        }
+    }
 
     public sealed class BadFile(string message) : Exception(message);
 
@@ -33,12 +53,10 @@ internal static class ContentFiles
         return name.Length > 0 && (folder, type) is ("textures", ".png" or ".jpg" or ".jpeg") or ("models", ".obj") or ("sounds", ".wav") ? (folder, name) : null;
     }
 
-    /// <summary>Takes everything a zip brings, or nothing if a file in it is bad. What an earlier mod replaces stays as it is.</summary>
-    public static string Add(ZipArchive zip, Func<ZipArchiveEntry, long, byte[]> read)
+    /// <summary>Everything a zip brings. Throws BadFile if one of its files can't be used.</summary>
+    public static Pack Read(ZipArchive zip, Func<ZipArchiveEntry, long, byte[]> read)
     {
-        var textures = new Dictionary<string, byte[]>();
-        var models = new Dictionary<string, Model>();
-        var sounds = new Dictionary<string, Sound>();
+        var pack = new Pack();
         foreach (var e in zip.Entries)
         {
             var path = e.FullName.Replace('\\', '/');
@@ -53,25 +71,15 @@ internal static class ContentFiles
                 var data = read(e, MaxFile);
                 bool added = folder switch
                 {
-                    "textures" => textures.TryAdd(name, Picture(data)),
-                    "models" => models.TryAdd(name, Obj(data)),
-                    _ => sounds.TryAdd(name, Wav(data)),
+                    "textures" => pack.Textures.TryAdd(name, Picture(data)),
+                    "models" => pack.Models.TryAdd(name, Obj(data)),
+                    _ => pack.Sounds.TryAdd(name, Wav(data)),
                 };
                 if (!added) throw new BadFile("there are two of it");
             }
             catch (BadFile x) { throw new BadFile($"{folder}/{e.Name}: {x.Message}"); }
         }
-        var taken = new List<string>();
-        Merge(textures, Textures, taken);
-        Merge(models, Models, taken);
-        Merge(sounds, Sounds, taken);
-        return taken.Count == 0 ? "" : $"another mod already replaces {string.Join(", ", taken.Take(3))}{(taken.Count > 3 ? "..." : "")}";
-    }
-
-    private static void Merge<T>(Dictionary<string, T> from, Dictionary<string, T> to, List<string> taken)
-    {
-        foreach (var (name, item) in from)
-            if (!to.TryAdd(name, item)) taken.Add(name);
+        return pack;
     }
 
     /// <summary>Unity decodes it; its size is checked first, as a small file can hold a picture that fills the memory.</summary>
@@ -92,6 +100,44 @@ internal static class ContentFiles
         else throw new BadFile("not a PNG or JPEG picture");
         if (width is < 1 or > MaxSide || height is < 1 or > MaxSide) throw new BadFile($"the picture must be 1 to {MaxSide} pixels wide and high");
         return d.ToArray();
+    }
+
+    /// <summary>RGBA from the bottom, as Unity has it, to a picture that Unity can load.</summary>
+    public static byte[] Png(int width, int height, byte[] pixels)
+    {
+        var rows = new MemoryStream();
+        using (var z = new ZLibStream(rows, CompressionLevel.Fastest, leaveOpen: true))
+            for (int y = height - 1; y >= 0; y--)
+            {
+                z.WriteByte(0);
+                z.Write(pixels, y * width * 4, width * 4);
+            }
+        var png = new MemoryStream();
+        var number = new byte[4];
+        void Number(uint n) { BinaryPrimitives.WriteUInt32BigEndian(number, n); png.Write(number); }
+        void Chunk(string kind, byte[] data)
+        {
+            Number((uint)data.Length);
+            byte[] all = [.. Encoding.ASCII.GetBytes(kind), .. data];
+            png.Write(all);
+            uint crc = uint.MaxValue;
+            foreach (byte b in all)
+            {
+                crc ^= b;
+                for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
+            }
+            Number(~crc);
+        }
+        png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10]);
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8; // bits
+        header[9] = 6; // RGBA
+        Chunk("IHDR", header);
+        Chunk("IDAT", rows.ToArray());
+        Chunk("IEND", []);
+        return png.ToArray();
     }
 
     /// <summary>PCM of 8, 16, 24 or 32 bits, or 32-bit float; mono or stereo.</summary>

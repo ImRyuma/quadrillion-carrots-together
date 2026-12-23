@@ -88,6 +88,10 @@ internal sealed class Net : IDisposable
     public string RejectedBy { get; private set; } = "";
     /// <summary>Client: how our mods differ from the host's, which is why it turned us away ("" = they don't).</summary>
     public string ModMismatch { get; private set; } = "";
+    private byte[] _helloMods = []; // what the last Hello said
+
+    /// <summary>Client that was turned away: tries again with the mods it has now.</summary>
+    public void ModsChanged() { if (ModMismatch.Length > 0) ModMismatch = RejectedBy = ""; }
 
     /// <summary>Client, main thread: connected again after losing the host. Argument: the host is a new session
     /// (it restarted) rather than the same one we lost.</summary>
@@ -216,7 +220,7 @@ internal sealed class Net : IDisposable
         if (!IsHost && MyId == 0 && ModMismatch.Length == 0 && NowMs - _lastHelloMs > 1000)
         {
             _lastHelloMs = NowMs;
-            Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); w.Write(Mods.SetHash()); }));
+            Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); w.Write(_helloMods = Mods.SetHash()); }));
         }
 
         if (Connected && (NowMs - _lookSentMs >= 1000 || Wardrobe.Own != _lookSent))
@@ -335,6 +339,7 @@ internal sealed class Net : IDisposable
             case MsgType.Welcome when !IsHost:
             {
                 if (ep != _hostEp) return;
+                if (MyId == 0 && !_helloMods.AsSpan().SequenceEqual(Mods.SetHash())) return; // for the mods we had a moment ago
                 var id = r.ReadByte();
                 uint session = r.BaseStream.Position + 4 <= r.BaseStream.Length ? r.ReadUInt32() : 0;
                 var hostVersion = r.BaseStream.Position < r.BaseStream.Length ? r.ReadString() : "";

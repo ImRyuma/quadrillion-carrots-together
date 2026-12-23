@@ -53,10 +53,33 @@ def test_content(keep: bool = False) -> bool:
         want = [v / 32768 for v in struct.unpack("<256h", music[44:44 + 512])]
         ok &= _check(abs(s["seconds"] - 6) < 0.01 and all(math.isclose(a, b, abs_tol=1e-4) for a, b in zip(s["samples"], want)), f"the engine has the mod's music ({s['seconds']:.2f} s)")
         ok &= _check(s["playing"] >= 1, "the menu plays it")
+        # Off and on again in the main menu, without a restart.
+        fork = "SM_Fork_M_Fork_BaseMap"
+        pixels = lambda: h.call("content_pixels", name=fork)["pixels"]
+        ours = pixels()
+        h.call("mp_button", label="Host a game")
+        time.sleep(0.5)
+        h.call("mp_press", label="Mods")
+        time.sleep(0.5)
+        h.call("mp_press", label="ContentExample 1.0.0: on")
+        time.sleep(1.5)
+        s, theirs = h.call("state"), pixels()
+        ok &= _check(not s["mods"][0]["loaded"] and not s["mods_restart"] and not s["content"]["done"] and "2048x2048" in str(theirs), f"turned off: the game's own fork is back ({str(theirs)[:60]})")
+        h.call("mp_press", label="ContentExample 1.0.0: off")
+        time.sleep(1.5)
+        ok &= _check(h.call("state")["mods"][0]["loaded"] and pixels() == ours != theirs, "turned on: the mod's fork again")
+        ok &= _check(h.call("content_sound", name=MUSIC)["playing"] >= 1, "and its music plays")
+        h.call("content_pixels", name=fork, limit=1)  # the texture quality in the game's settings
+        time.sleep(1)
+        h.call("content_pixels", name=fork, limit=0)
+        time.sleep(1)
+        ok &= _check(pixels() == ours, "another texture quality doesn't bring the game's back")
         _new_game(h, "content")
         h.wait_for(lambda s: s["scene"] == "World" and (s.get("player") or {}).get("sitting"), "the world", timeout=90)
         time.sleep(4)
-        c = h.call("state")["content"]
+        s = h.call("state")
+        c = s["content"]
+        ok &= _check(s["mods_locked"], "in the world: the mods are locked")
         for f in ("textures/SM_Fork_M_Fork_BaseMap", "models/SM_Fork", "models/Carrot_LOD0", "models/Carrot_LOD1", "sounds/UI SFX_MENU_Hover"):
             ok &= _check(f in c["done"], f"{f} is replaced")
         ok &= _check(sorted(c["failed"]) == ["models/SM_Monster_Carrot", "textures/T_Rake_BaseMap"], f"a model with bones and a damaged picture are left out: {c['failed']}")
@@ -73,6 +96,17 @@ def test_content(keep: bool = False) -> bool:
         h.call("look", yaw=200, pitch=25)
         time.sleep(0.5)
         shot("carrots")
+        h.call("to_menu")
+        h.wait_for(lambda s: s.get("scene") == "Menu", "the main menu again", timeout=60)
+        time.sleep(4)
+        ok &= _check(not h.call("state")["mods_locked"], "back in the main menu: the mods can be changed")
+        h.call("mp_button", label="Host a game")
+        time.sleep(0.5)
+        h.call("mp_press", label="Mods")
+        time.sleep(0.5)
+        h.call("mp_press", label="ContentExample 1.0.0: on")
+        time.sleep(1.5)
+        ok &= _check(pixels() == theirs, "turned off after a game: the game's own fork is back")
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False

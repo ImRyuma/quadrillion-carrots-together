@@ -9,7 +9,9 @@ namespace Qcmp;
 /// <summary>
 /// The mod loader (docs/MODS.md). Players put .zip mods in QCMP\mods and turn them on in the panel. A mod is a native
 /// DLL with the player's full rights, so it stays off until the player turns on that exact file (by its SHA-256), and
-/// it's loaded at the next game start. A zip can also, or only, bring content (ContentFiles). Mods are never downloaded, received or sent: the host only compares lists.
+/// it's loaded at once, or at the next game start if it was on already. A zip can also, or only, bring content
+/// (ContentFiles). Mods only change in the main menu, never in a game (Locked), and turning off one with a DLL takes a
+/// restart. They are never downloaded, received or sent: the host only compares lists.
 /// </summary>
 internal static unsafe partial class Mods
 {
@@ -38,10 +40,17 @@ internal static unsafe partial class Mods
 
     private static List<Zip> _zips = new();
     private static readonly Dictionary<string, string> _enabled = new(); // SHA-256 -> zip name when it was turned on
-    private static readonly HashSet<string> _started = new();            // SHA-256 of what this run tried to load
+    private static readonly Dictionary<string, ContentFiles.Pack> _packs = new(); // SHA-256 -> what it brings, once read
     private static readonly Dictionary<string, string> _failed = new();  // SHA-256 -> why it didn't load
-    /// <summary>The mods running in this game. Doesn't change after boot.</summary>
+    private static readonly Dictionary<string, string> _notes = new();   // SHA-256 -> something to know about a loaded one
+    /// <summary>The mods running in this game.</summary>
     internal static readonly List<Zip> Loaded = new();
+    /// <summary>In a game, or with players connected: everyone's mods were compared, so they stay as they are.</summary>
+    internal static bool Locked;
+    /// <summary>Puts what the loaded mods bring in the game. False: some of the game's own needs a restart to come back.</summary>
+    internal static Func<ContentFiles.Pack, bool> UseContent = _ => true;
+    private static bool _leftovers;
+    private const string Changed = "the zip has just changed, press Refresh";
     private static string _crashed = "", _message = "";
     private static int _page;
 
@@ -60,8 +69,7 @@ internal static unsafe partial class Mods
             ReadState();
             if (!CheckMarker()) return;
             Scan();
-            foreach (var z in _zips)
-                if (z.Problem.Length == 0 && On(z)) { _started.Add(z.Sha); Load(z); }
+            Apply();
             CleanCache();
             Log.Info($"mods: {_zips.Count} in the folder, {_enabled.Count} on, {Loaded.Count} loaded");
         }
@@ -93,14 +101,33 @@ internal static unsafe partial class Mods
         return true;
     }
 
+    /// <summary>Loads what is on and drops what is off, as far as that goes without a restart.</summary>
+    private static void Apply()
+    {
+        var before = Loaded.ToList();
+        Loaded.RemoveAll(z => !z.Code && !_enabled.ContainsKey(z.Sha));
+        foreach (var z in _zips)
+            // Another version that is still running has to go first.
+            if (z.Problem.Length == 0 && On(z) && !_failed.ContainsKey(z.Sha) && !Loaded.Any(l => l.Name.Equals(z.Name, StringComparison.OrdinalIgnoreCase)))
+                Load(z);
+        if (before.SequenceEqual(Loaded)) return;
+        var all = new ContentFiles.Pack();
+        foreach (var z in Loaded.OrderBy(z => z.File, StringComparer.OrdinalIgnoreCase))
+        {
+            var taken = all.Merge(_packs[z.Sha]);
+            _notes[z.Sha] = taken.Count == 0 ? "" : $"another mod already replaces {string.Join(", ", taken.Take(3))}{(taken.Count > 3 ? "..." : "")}";
+            if (taken.Count > 0) Log.Warn($"mods: {z.Name}: {_notes[z.Sha]}");
+        }
+        _leftovers = !UseContent(all);
+    }
+
     private static void Load(Zip z)
     {
         _current = z.Name;
         _newHooks.Clear();
         try
         {
-            var note = AddContent(z);
-            if (note.Length > 0) { z.Note = note; Log.Warn($"mods: {z.Name}: {note}"); }
+            if (!_packs.ContainsKey(z.Sha)) _packs[z.Sha] = ReadContent(z);
             if (!z.Code)
             {
                 Loaded.Add(z);
@@ -131,12 +158,12 @@ internal static unsafe partial class Mods
         _current = null;
     }
 
-    private static string AddContent(Zip z)
+    private static ContentFiles.Pack ReadContent(Zip z)
     {
         using var s = Open(Path.Combine(_dir, z.File));
-        if (Hash(s) != z.Sha) throw new ModException("the zip changed while the game was starting");
+        if (Hash(s) != z.Sha) throw new ModException(Changed);
         using var zip = new ZipArchive(s, ZipArchiveMode.Read);
-        try { return ContentFiles.Add(zip, ReadCapped); }
+        try { return ContentFiles.Read(zip, ReadCapped); }
         catch (ContentFiles.BadFile e) { throw new ModException(e.Message); }
     }
 
@@ -165,7 +192,7 @@ internal static unsafe partial class Mods
     private static FileStream Extract(Zip z)
     {
         using var s = Open(Path.Combine(_dir, z.File));
-        if (Hash(s) != z.Sha) throw new ModException("the zip changed while the game was starting");
+        if (Hash(s) != z.Sha) throw new ModException(Changed);
         using var zip = new ZipArchive(s, ZipArchiveMode.Read);
         var (manifest, dll) = Contents(zip);
         var code = ReadCapped(dll!, MaxDll); // only for a zip with one
@@ -357,6 +384,9 @@ internal static unsafe partial class Mods
     /// <summary>The panel's Mods page: adds at most maxButtons buttons (3 or more) and returns the text above them.</summary>
     public static string Page(List<(string label, Action action)> items, int maxButtons)
     {
+        if (Locked)
+            return "Mods can only be changed in the main menu, before a game.\n" + (Loaded.Count == 0 ? "This game runs without mods."
+                : "In this game:" + string.Concat(Loaded.Select(z => $"\n{z.Name} {z.Version}")));
         int room = maxButtons - 2, pages = 1;
         if (_zips.Count > room)
         {
@@ -373,7 +403,7 @@ internal static unsafe partial class Mods
         foreach (var z in _zips.Skip(_page * room).Take(room))
         {
             bool bad = z.Problem.Length > 0;
-            var why = bad ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note);
+            var why = bad ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note.Length > 0 ? z.Note : _notes.GetValueOrDefault(z.Sha, ""));
             var title = bad ? Cut(z.File, 24) : $"{Cut(z.Name, 20)} {z.Version}";
             if (why.Length > 0) status.Append($"\n{title}: {why}.");
             else if (!z.Code) status.Append($"\n{title} has no code, only pictures, models or sounds.");
@@ -386,24 +416,34 @@ internal static unsafe partial class Mods
         return status.ToString();
     }
 
-    private static bool RestartNeeded => !_started.SetEquals(_enabled.Keys);
+    private static bool RestartNeeded => _leftovers || Loaded.Any(z => !_enabled.ContainsKey(z.Sha)) ||
+        _zips.Any(z => z.Problem.Length == 0 && On(z) && !_failed.ContainsKey(z.Sha) && !Loaded.Any(l => l.Sha == z.Sha));
 
     private static string Cut(string s, int max) => s.Length <= max ? s : s[..(max - 3)] + "...";
 
     private static void Toggle(Zip z)
     {
+        if (Locked) return; // the screen can be a moment behind
         bool was = _enabled.Remove(z.Sha, out var file);
         if (!was) _enabled[z.Sha] = z.File;
         z.Note = "";
-        if (Save()) Log.Info($"mods: {z.Name} {z.Version} turned {(was ? "off" : "on")}");
+        if (Save())
+        {
+            Log.Info($"mods: {z.Name} {z.Version} turned {(was ? "off" : "on")}");
+            if (!z.Code) _failed.Remove(z.Sha); // a DLL only gets one try
+            _notes.Remove(z.Sha);
+            Apply();
+            Session.Net?.ModsChanged();
+        }
         else if (was) _enabled[z.Sha] = file!;
         else _enabled.Remove(z.Sha);
     }
 
     private static void Refresh()
     {
+        if (Locked) return;
         _message = "";
-        try { Directory.CreateDirectory(_dir); Scan(); }
+        try { Directory.CreateDirectory(_dir); Scan(); Apply(); Session.Net?.ModsChanged(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error("mods: refresh", e);
@@ -427,6 +467,7 @@ internal static unsafe partial class Mods
     public static void WriteState(Utf8JsonWriter w)
     {
         w.WriteBoolean("mods_restart", RestartNeeded);
+        w.WriteBoolean("mods_locked", Locked);
         w.WriteString("mods_crashed", _crashed);
         w.WriteStartArray("mods");
         foreach (var z in _zips)

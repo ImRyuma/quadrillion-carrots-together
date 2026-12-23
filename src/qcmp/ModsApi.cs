@@ -122,7 +122,7 @@ internal static unsafe partial class Mods
 
     // ---------------------------------------------------------------- the same mods as the host
 
-    private const int MaxVersion = 16, MaxSentName = 48, MaxListed = 64, ShaSent = 8, MaxShown = 4;
+    private const int MaxVersion = 16, MaxSentName = 48, MaxListed = 64, ShaSent = 8;
 
     private static List<Zip> SortedLoaded => Loaded.OrderBy(z => z.Name, StringComparer.Ordinal).ToList();
     private static string SentName(string name) => name.Length <= MaxSentName ? name : name[..MaxSentName];
@@ -193,13 +193,12 @@ internal static unsafe partial class Mods
         // With an incomplete list, what isn't on it may still be on the host.
         if (left == 0)
             foreach (var z in Loaded)
-                if (!host.Any(h => h.name == SentName(z.Name))) diffs.Add($"{SentName(z.Name)} {z.Version}: not on the host");
+                if (!host.Any(h => h.name == SentName(z.Name))) diffs.Add($"{SentName(z.Name)} {z.Version}: " + (On(z) ? "not on the host" : "turned off here, but only gone after a game restart"));
 
         var text = new StringBuilder(head).Append('.');
-        foreach (var d in diffs.Take(MaxShown)) text.Append('\n').Append(d);
-        if (diffs.Count > MaxShown) text.Append($"\nand {diffs.Count - MaxShown} more");
+        foreach (var d in diffs) text.Append('\n').Append(d);
         if (left > 0) text.Append($"\nThe host has {left} more mods that aren't listed here.");
-        return text.Append("\nUse the same mods as the host, then restart the game.").ToString();
+        return text.Append("\nTurn on the same mods as the host in the Mods tab: you join as soon as they match.").ToString();
     }
 
     private static byte[] ReadExactly(BinaryReader r, int count)

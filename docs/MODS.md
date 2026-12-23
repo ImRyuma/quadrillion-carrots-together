@@ -26,8 +26,12 @@ your saves. QCMP doesn't check what a mod does and can't limit it. So:
 
 1. Press **Open mods folder** on the Mods page and put the zip there. Don't unpack it.
 2. Press **Refresh**, then the mod's button, so it says `[ON]`.
-3. Restart the game. Turning a mod on or off always takes effect at the next start; the page says when a restart is
-   needed.
+
+It works at once. So does turning it off, except for a mod with code: that one keeps running until you restart the game,
+and the page says so.
+
+Mods can only be changed in the main menu, and only while nobody is connected. In a game the page just lists the ones in
+use, so they stay the same for everyone until you leave.
 
 If the game crashes while loading a mod, that mod is off at the next start and the page names it. A mod that crashes
 the game later, while you play, isn't caught: turn it off, or delete its zip from `QCMP\mods` if you can't get that far.
@@ -37,8 +41,8 @@ A zip marked `[!]` can't be used; the page says why. If two zips are the same mo
 ## Multiplayer
 
 Everyone in a game needs the same mods as the host: the same name, version and zip file. The host turns away anyone
-whose loaded mods differ, and that player sees what is missing, turned off, extra or different. Fix it on the Mods page
-and restart the game; the mod files themselves have to come from wherever the host got them.
+whose loaded mods differ, and that player sees what is missing, turned off, extra or different. Fix it on the Mods page:
+you join by yourself as soon as they match. The mod files themselves have to come from wherever the host got them.
 
 This is a compatibility check, not anti-cheat: a modified client can lie about its mods.
 
@@ -68,9 +72,11 @@ makes a complete example, `build\examples\ContentExample.zip`.
 
 Each file can be up to 64 MB. If one can't be used, the whole mod isn't loaded and the page says which file and why.
 
-**Textures.** Any size will do, not just the original's. `_Normal` pictures are ordinary normal maps; in `_ORM` pictures
-red is the shade, green the roughness and blue the metal. Many plants, and the carrots, share one picture,
-`TFP_Atlas_1A`: changing it changes them all.
+Working on a file? Put the new zip in the folder, press **Refresh** and turn the mod on again: no restart needed.
+
+**Textures.** Any size will do, not just the original's. The pictures the game's letters are in can't be
+replaced. `_Normal` pictures are ordinary normal maps; in `_ORM` pictures red is the shade, green the roughness and blue
+the metal. Many plants, and the carrots, share one picture, `TFP_Atlas_1A`: changing it changes them all.
 
 **Models.** Export from Blender with File > Export > Wavefront, with its default axes (forward -Z, up Y), UV coordinates
 and normals on. One unit is a metre. Keep the original's origin and direction, or the tool won't sit in the hand.
@@ -126,7 +132,8 @@ It exports one function:
 
     int qcmod_init(const QcModApi *api);
 
-It is called once, on the game's main thread, at the end of QCMP's start and before the first scene. Return 0, or
+It is called once, on the game's main thread: at the end of QCMP's start and before the first scene, or in the main menu
+when the player turns the mod on there. Return 0, or
 another number if the mod can't work: QCMP then switches off its hooks and callbacks and the page shows the number.
 The DLL is never unloaded.
 

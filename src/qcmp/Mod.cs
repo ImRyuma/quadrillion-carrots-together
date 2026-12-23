@@ -156,6 +156,7 @@ public static unsafe class Mod
                 catch (Exception e) { Log.Error("own body unavailable", e); }
             }
             else Session.InitSavesOnly(_cfg);
+            Mods.UseContent = Content.Use;
             if (_cfg.Role != "off") Mods.LoadEnabled(_modDir); // before the first Hello, which says which mods run
             _ready = true;
             Log.Info("boot complete");
@@ -254,6 +255,7 @@ public static unsafe class Mod
             Unity.SetWindowed(_cfg.WindowWidth, _cfg.WindowHeight);
         }
 
+        Mods.Locked = _scene != "Menu" || Session.Net is { } n && (n.IsHost ? n.Peers.Count > 0 : n.Connected);
         _control?.Pump();
         Mods.Tick();
         Content.Tick();
@@ -607,6 +609,9 @@ public static unsafe class Mod
                 return true;
             case "content_sound":
                 return Content.WriteSound(req.GetProperty("name").GetString()!, w);
+            case "content_pixels":
+                Content.WritePixels(req.GetProperty("name").GetString()!, req.TryGetProperty("limit", out var limit) ? limit.GetInt32() : -1, w);
+                return true;
             case "content_names":
                 Content.WriteNames(w);
                 return true;

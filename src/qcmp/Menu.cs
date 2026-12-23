@@ -64,8 +64,9 @@ internal static unsafe partial class Menu
             };
             // Something the player must see (an accepted invite, a refusal, an error) opens the screen by itself, once.
             var alert = $"{Session.State is Session.Phase.JoiningLobby or Session.Phase.Client}|{Session.PendingLobby}|" +
-                        $"{net?.RejectedBy}|{net?.ModMismatch}|{Session.LastError}";
-            if (alert != _alert && alert != "False|0|||") Open(Tab.Play);
+                        $"{net?.RejectedBy}|{net?.ModMismatch.Length > 0}|{Session.LastError}";
+            // Not while they're turning on the host's mods one by one: that tab says what is left.
+            if (alert != _alert && alert != "False|0||False|" && !(ScreenShown && _tab == Tab.Mods)) Open(Tab.Play);
             _alert = alert;
             ShowRows();
         }
@@ -141,7 +142,7 @@ internal static unsafe partial class Menu
             if (label.StartsWith("[ON] ")) _rows.Add(new(Kind.Switch, label[5..], OffOn, 1, _ => action()));
             else if (label.StartsWith("[OFF] ")) _rows.Add(new(Kind.Switch, label[6..], OffOn, 0, _ => action()));
             else AddButton(label, action);
-        return status;
+        return Session.Net is { Connected: false, ModMismatch: { Length: > 0 } mismatch } ? $"{mismatch}\n\n{status}" : status;
     }
 
     // ---------------------------------------------------------------- hosting and joining

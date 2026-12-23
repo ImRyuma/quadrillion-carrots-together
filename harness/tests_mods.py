@@ -1,8 +1,9 @@
-"""The Mods page and the same-mods check in the real game: a mod turned on in the panel runs after a restart, a player
-without it is turned away with the reason, and gets in once it's on. Needs examples/hello/build.cmd's zip."""
+"""The Mods page and the same-mods check in the real game: a mod turned on in the main menu runs at once, a
+player without it is turned away with the reason and gets in by turning it on, and nobody changes mods in a game. Needs examples/hello/build.cmd's zip."""
 
 import shutil
 import time
+import zipfile
 
 import qc
 import winshot
@@ -22,6 +23,10 @@ def test_mods(keep: bool = False) -> bool:
     state = folder / "enabled.txt"
     ok = True
     shutil.copy2(src, folder / src.name)
+    second = folder / "Second.zip"  # one without code
+    with zipfile.ZipFile(second, "w") as z:
+        z.writestr("manifest.json", '{"name":"Second","version_number":"2.0.0"}')
+        z.writestr("models/None.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 
     def start(role, port, tag, **kw):
         shutil.rmtree(qc.RUNS / tag, ignore_errors=True)
@@ -58,18 +63,24 @@ def test_mods(keep: bool = False) -> bool:
         buttons = page("Mods", "mods-off")
         off = next((b for b in buttons if b.startswith("HelloCarrots") and b.endswith(": off")), None)
         ok &= _check(off is not None, "a new mod is listed, and off")
+        on = (off or "").replace(": off", ": on")
         page(off or "", "mods-on")
         s = c.call("state")
-        ok &= _check(s["mods"][0]["on"] and not s["mods"][0]["loaded"] and s["mods_restart"], "turned on: waits for a restart")
+        ok &= _check(s["mods"][0]["on"] and s["mods"][0]["loaded"] and not s["mods_restart"], "turned on: loaded without a restart")
+        log = next((qc.RUNS / "mods-panel").glob("qcmp-*.log"))
+        ok &= _check("hello from a mod" in log.read_text(encoding="utf-8", errors="replace"), "and it ran")
+        page(on, "mods-off-again")
+        s = c.call("state")
+        ok &= _check(not s["mods"][0]["on"] and s["mods"][0]["loaded"] and s["mods_restart"], "turned off: a mod with code waits for a restart")
+        page("Second 2.0.0: off", "mods-second")
+        page(off or "", "mods-on-again")
+        ok &= _check(not c.call("state")["mods_restart"], "and on again: no restart needed")
         qc.kill_all()
         time.sleep(2)
 
         hp, h = start("host", HOST_CTRL, "mods-host")
-        ok &= _check(h.call("state")["mods"][0]["loaded"], "host: the mod is loaded after the restart")
-        log = next((qc.RUNS / "mods-host").glob("qcmp-*.log"))
-        ok &= _check("hello from a mod" in log.read_text(encoding="utf-8", errors="replace"), "host: the mod ran")
+        ok &= _check(h.call("state")["mods"][0]["loaded"], "host: the mod is on at the next start")
 
-        saved = state.read_bytes()
         state.unlink()
         cp, c = start("client", CLIENT_CTRL, "mods-client", extra_env={"QCMP_JOIN": "0"})
         clog = next((qc.RUNS / "mods-client").glob("qcmp-*.log"))
@@ -78,14 +89,27 @@ def test_mods(keep: bool = False) -> bool:
         _log(f"client panel: {(c.call('state').get('mp') or {}).get('panel_status')!r}")
         ok &= _check(_peer(h.call("state"), 1) is None, "host: that player isn't in the game")
         winshot.capture_png(winshot.main_window(cp.pid), str(qc.RUNS / "mods-client" / "refused.png"))
-        cp.kill()
-        cp.wait(10)
-        c.sock.close()
-        time.sleep(2)
-
-        state.write_bytes(saved)
-        cp, c = start("client", CLIENT_CTRL, "mods-client2", extra_env={"QCMP_JOIN": "0"})
-        ok &= _check(bool(_wait(lambda: _peer(h.call("state"), 1), 20)), "client with the same mod: let in")
+        c.call("mp_button", label="Host a game")
+        time.sleep(1)
+        c.call("mp_press", label="Mods")
+        time.sleep(1)
+        ok &= _check(not c.call("state")["mods_locked"], "client: can change its mods")
+        c.call("mp_press", label=off)
+        ok &= _check(bool(_wait(lambda: "Second 2.0.0: turned off here" in c.call("state")["mp"]["panel_status"], 8)), "client: one of two on, the tab says which one is left")
+        s = c.call("state")
+        _log(f"client's Mods tab: {s['mp']['panel_status']!r}")
+        ok &= _check(s["mp"]["panel_status"].count("missing") + s["mp"]["panel_status"].count("turned off here") == 1, "and only that one")
+        winshot.capture_png(winshot.main_window(cp.pid), str(qc.RUNS / "mods-client" / "one-left.png"))
+        c.call("mp_press", label="Second 2.0.0: off")
+        ok &= _check(bool(_wait(lambda: _peer(h.call("state"), 1), 20)), "client: turned both on and is let in, without a restart")
+        time.sleep(1)
+        for who, ctl in (("client", c), ("host", h)):
+            s = ctl.call("state")
+            ok &= _check(s["mods_locked"] and all(m["loaded"] for m in s["mods"]), f"{who}: the mods are locked now")
+        mp = c.call("state")["mp"]
+        _log(f"client's Mods tab: {mp['panel_status']!r} {mp['panel_buttons']}")
+        ok &= _check("main menu" in mp["panel_status"] and not any(b.startswith("HelloCarrots") for b in mp["panel_buttons"]), "client: the tab only lists them")
+        winshot.capture_png(winshot.main_window(cp.pid), str(qc.RUNS / "mods-client" / "locked.png"))
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False
@@ -93,7 +117,7 @@ def test_mods(keep: bool = False) -> bool:
         if not keep:
             qc.kill_all()
             time.sleep(1)
-            for f in (folder / src.name, state):
+            for f in (folder / src.name, second, state):
                 f.unlink(missing_ok=True)
             shutil.rmtree(folder / ".cache", ignore_errors=True)
     _log("PASS" if ok else "FAIL")

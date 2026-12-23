@@ -78,6 +78,33 @@ unsafe static class Check
                 foreach (var i in _items.Where(i => i.label.StartsWith("[OFF]")).ToList()) i.action();
                 text = Page();
                 break;
+            case "off-on":
+                Press("[ON] HelloCarrots");
+                Console.WriteLine($"off: restart {Page().Contains("Restart the game")}, loaded {Mods.Loaded.Count}");
+                Press("[OFF] HelloCarrots");
+                Console.WriteLine($"on: restart {Page().Contains("Restart the game")}, loaded {Mods.Loaded.Count}");
+                break;
+            case "content":
+                // What the game would be given, after each press.
+                ContentFiles.Pack now = new();
+                Mods.UseContent = p => { now = p; return true; };
+                foreach (var button in new[] { "[OFF] Second", "[OFF] Paint", "[ON] Paint", "[OFF] Paint", "[ON] Second" })
+                {
+                    Press(button);
+                    text = Page();
+                    Console.WriteLine($"{button}: {Mods.Loaded.Count} loaded, {now.Count} files, A is {now.Textures.GetValueOrDefault("A")?.Length}, restart {text.Contains("Restart the game")}, taken {text.Contains("already replaces")}");
+                }
+                break;
+            case "locked":
+                var on = _items.First(i => i.label.StartsWith("[ON]"));
+                Mods.Locked = true;
+                text = Page();
+                on.action();
+                int left = _items.Count;
+                Mods.Locked = false;
+                Page();
+                Console.WriteLine($"items {left}, still on {Has("[ON]")}");
+                break;
             case "frames":
                 for (int i = 0; i < 1200; i++) Mods.Tick();
                 break;
@@ -160,7 +187,12 @@ unsafe static class Check
         var t = Run("list").text;
         Is(t.Contains("[OFF] HelloCarrots 1.0.0") && t.Contains("LOADED  "), "a new mod is off");
         t = Run("enable-all").text;
-        Is(t.Contains("[ON] HelloCarrots 1.0.0") && t.Contains("Restart the game") && t.Contains("LOADED  "), "turned on: asks for a restart");
+        Is(t.Contains("[ON] HelloCarrots 1.0.0") && !t.Contains("Restart the game") && t.Contains("LOADED HelloCarrots "), "turned on: loaded at once");
+        Is(Logs().Contains("[HelloCarrots] hello from a mod"), "and it ran");
+        t = Run("off-on").text;
+        Is(t.Contains("off: restart True, loaded 1") && t.Contains("on: restart False, loaded 1"), "turned off: runs until a restart; on again: nothing to do");
+        t = Run("locked").text;
+        Is(t.Contains("only be changed in the main menu") && t.Contains("HelloCarrots 1.0.0") && t.Contains("items 0, still on True"), "in a game: listed, and can't be changed");
         t = Run("frames").text;
         Is(t.Contains("LOADED HelloCarrots ") && !t.Contains("Restart the game"), "the next start loads the example");
         Is(Logs().Contains("[HelloCarrots] hello from a mod") && Logs().Contains("[HelloCarrots] 1200 frames"), "the example logs and counts frames");
@@ -195,7 +227,7 @@ unsafe static class Check
         t = Run("frames", "fail").text;
         Is(t.Contains("it reported error 7") && t.Contains("LOADED  DISABLED 1"), "failed init: named, not loaded, its hook is off");
         Zip("Hello2.zip", ("manifest.json", Text(Manifest("Zed"))), ("z.dll", original));
-        Run("enable-all");
+        Run("enable-all", "fail");
         var (code, _) = Run("list", "crash");
         Is(code != 0 && File.Exists(Path.Combine(_mods, ".loading")), $"a crashing mod takes the process down (exit {code:X}) and leaves the marker");
         t = Run("list", "crash").text;
@@ -214,7 +246,7 @@ unsafe static class Check
 
         // ---- the panel page
         Fresh("page");
-        for (int i = 0; i < 7; i++) Zip($"P{i}.zip", ("manifest.json", Text(Manifest($"P{i}"))), ("a.dll", _dll));
+        for (int i = 0; i < 7; i++) Zip($"P{i}.zip", ("manifest.json", Text(Manifest($"P{i}"))), ("textures/a.png", Png(4, 4)));
         Start(_dir);
         Page(5);
         Is(_items.Count == 5 && Has("[OFF] P0") && Has("[OFF] P1") && Has("More mods (1/4)") && Has("Open mods folder") && Has("Refresh"), "paging: 2 of 7 in 5 buttons");
@@ -222,8 +254,8 @@ unsafe static class Check
         Is(_items.Count == 4 && Has("[OFF] P6") && Has("More mods (4/4)"), "last page");
         Press("More"); Page(5);
         Is(Has("[OFF] P0"), "back to the first page");
-        Press("[OFF] P0"); Is(Page(5).Contains("Restart the game") && Has("[ON] P0"), "turning on is saved: " + File.ReadAllText(Path.Combine(_mods, "enabled.txt")).Trim());
-        Press("[ON] P0"); Is(!Page(5).Contains("Restart the game") && File.ReadAllText(Path.Combine(_mods, "enabled.txt")).Length == 0, "and off again");
+        Press("[OFF] P0"); Is(!Page(5).Contains("Restart the game") && Has("[ON] P0") && Mods.Loaded.Count == 1, "turning on is saved: " + File.ReadAllText(Path.Combine(_mods, "enabled.txt")).Trim());
+        Press("[ON] P0"); Is(!Page(5).Contains("Restart the game") && Mods.Loaded.Count == 0 && File.ReadAllText(Path.Combine(_mods, "enabled.txt")).Length == 0, "and off again");
         using (new FileStream(Path.Combine(_mods, "enabled.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
         { Press("[OFF] P0"); Is(Page(5).Contains("Couldn't save") && Has("[OFF] P0"), "a failed save changes nothing and says so"); }
 
@@ -257,7 +289,12 @@ unsafe static class Check
         Is(t.Contains("[OFF] Paint 1.0.0") && t.Contains("has no code"), "a mod without a DLL is allowed, and off at first");
         Run("enable-all");
         Is(Run("list").text.Contains("LOADED Paint ") && !Directory.Exists(Path.Combine(_mods, ".cache")), "it loads and nothing is extracted");
-        Zip("Second.zip", ("manifest.json", Text(Manifest("Second"))), ("textures/A.jpg", Png(4, 4)));
+        Zip("Second.zip", ("manifest.json", Text(Manifest("Second"))), ("textures/A.jpg", [.. Png(4, 4), 0]));
+        File.Delete(Path.Combine(_mods, "enabled.txt"));
+        t = Run("content").text;
+        Is(t.Contains("[OFF] Second: 1 loaded, 1 files, A is 37, restart False, taken False") && t.Contains("[OFF] Paint: 2 loaded, 3 files, A is 36, restart False, taken True") &&
+           t.Contains("[ON] Paint: 1 loaded, 1 files, A is 37, restart False, taken False") && t.Contains("[ON] Second: 1 loaded, 3 files, A is 36, restart False, taken False"),
+            "content goes on and off without a restart, whatever the order: " + t.ReplaceLineEndings(" | "));
         Run("enable-all");
         t = Run("list").text;
         Is(t.Contains("LOADED Paint,Second ") && t.Contains("another mod already replaces A"), "two mods for the same picture: the first one counts, and the page says so");
@@ -340,7 +377,7 @@ unsafe static class Check
         Is(Differ([Mod("A"), Mod("B", sha: 'b')], [Mod("B", sha: 'b'), Mod("A")]) == "same", "order doesn't matter");
         void Says(string what, string text, params string[] parts) => Is(parts.All(text.Contains), $"{what}: {text.ReplaceLineEndings(" | ")}");
         Says("missing", Differ([Mod("A")], []), "A 1.0.0: missing here");
-        Says("extra", Differ([], [Mod("A")]), "A 1.0.0: not on the host");
+        Says("extra", Differ([], [Mod("A")]), "A 1.0.0: turned off here, but only gone after a game restart");
         Says("version", Differ([Mod("A", "1.2.0")], [Mod("A", "1.1.0", 'b')]), "A 1.2.0: you have 1.1.0");
         Says("same version, other file", Differ([Mod("A")], [Mod("A", sha: 'b')]), "A 1.0.0: your file is different");
 
@@ -350,10 +387,10 @@ unsafe static class Check
         Says("disabled", Differ([p0], []), "P0 1.0.0: turned off here");
         Press("[OFF] P0");
         Says("turned on, not loaded yet", Differ([p0], []), "P0 1.0.0: needs a game restart here");
+        Says("extra, on", Differ([], [p0]), "P0 1.0.0: not on the host");
         Says("installed with another file", Differ([Mod("P1")], []), "P1 1.0.0: your file is different");
 
-        Says("many", Differ([.. Enumerable.Range(0, 9).Select(i => Mod($"M{i}"))], []), "M3 1.0.0", "and 5 more");
-        Is(!Differ([.. Enumerable.Range(0, 9).Select(i => Mod($"M{i}"))], []).Contains("M4"), "only the first four are listed");
+        Says("many: all of them", Differ([.. Enumerable.Range(0, 30).Select(i => Mod($"SomeMod{i}"))], []), [.. Enumerable.Range(0, 30).Select(i => $"SomeMod{i} 1.0.0: missing here")]);
 
         Mods.Zip[] big = [.. Enumerable.Range(0, 100).Select(i => Mod($"{i:000}" + new string('x', 125), "10000.10000.1000"))];
         Set(big);
@@ -390,6 +427,6 @@ namespace Qcmp
         public static nint MethodPointer(nint method) => Code;
     }
     internal enum MsgType : byte { Event = 6 } // for Reliable.cs
-    internal sealed class Net { public bool IsHost => true; public bool Connected => true; }
+    internal sealed class Net { public bool IsHost => true; public bool Connected => true; public void ModsChanged() { } }
     internal static class Session { public static Net? Net = new(); }
 }
