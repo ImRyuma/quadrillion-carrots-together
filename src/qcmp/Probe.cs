@@ -71,6 +71,51 @@ internal static unsafe class Probe
         w.WriteEndObject();
     }
 
+    /// <summary>{"cmd":"scan","ui":"QuadrillionCarrots.UI.MenuScreen"}: how a screen is built, one line per object.</summary>
+    private static void UiTree(Utf8JsonWriter w, nint t, int depth)
+    {
+        var go = Il2Cpp.Invoke(_getGameObject, t);
+        var line = new System.Text.StringBuilder(new string(' ', depth) + Name(t));
+        if (Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_activeSelf, go)) == 0) line.Append(" (off)");
+        foreach (var c in Il2Cpp.ArrayItems(GetComponents(go, _componentType)))
+        {
+            if (c == 0) continue;
+            var k = Il2Cpp.ObjectClass(c);
+            line.Append(" | ").Append(Il2Cpp.ClassName(k));
+            void Show(string property)
+            {
+                nint m;
+                try { m = Il2Cpp.Method(k, "get_" + property, 0); } catch { return; }
+                try
+                {
+                    var v = Il2Cpp.Invoke(Il2Cpp.Virtual(c, m), c);
+                    if (v == 0) { line.Append($" {property}=null"); return; }
+                    var name = Il2Cpp.ClassName(Il2Cpp.ObjectClass(v));
+                    line.Append($" {property}=").Append(name switch
+                    {
+                        "Single" => Il2Cpp.UnboxValue<float>(v).ToString("0.###"),
+                        "Boolean" => Il2Cpp.UnboxValue<byte>(v).ToString(),
+                        "Vector2" => string.Join(",", new ReadOnlySpan<float>(Il2Cpp.Unbox(v), 2).ToArray().Select(f => f.ToString("0.##"))),
+                        "Color" or "Vector4" or "Rect" => string.Join(",", new ReadOnlySpan<float>(Il2Cpp.Unbox(v), 4).ToArray().Select(f => f.ToString("0.###"))),
+                        "String" => Il2Cpp.ReadString(v),
+                        "Sprite" or "Material" or "TMP_FontAsset" => $"{name}:{Name(v)}",
+                        _ => Il2Cpp.IsSubclass(Il2Cpp.ObjectClass(v), Il2Cpp.Class("mscorlib", "System", "Enum"))
+                            ? Il2Cpp.UnboxValue<int>(v).ToString() : name,
+                    });
+                }
+                catch (Exception e) { line.Append($" {property}=!{e.Message}"); }
+            }
+            foreach (var property in (string[])["anchorMin", "anchorMax", "pivot", "anchoredPosition", "sizeDelta", "rect", "sprite",
+                         "overrideSprite", "type", "pixelsPerUnitMultiplier", "color", "material", "text", "font", "fontSize", "fontStyle",
+                         "characterSpacing", "alignment", "transition", "spacing", "childControlHeight", "childControlWidth",
+                         "preferredHeight", "preferredWidth", "referenceResolution", "matchWidthOrHeight", "sortingOrder", "alpha"])
+                Show(property);
+        }
+        w.WriteStringValue(line.ToString());
+        int n = Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_childCount, t));
+        for (int i = 0; i < n; i++) UiTree(w, Il2Cpp.Invoke(_getChild, t, (nint)(&i)), depth + 1);
+    }
+
     /// <summary>
     /// {"cmd":"scan","types":["UnityEngine.Animator", ...]}: every loaded object of those types (scene and assets),
     /// plus {"cmd":"scan","tree":"PlayerCharacter","depth":6} for the player's hierarchy.
@@ -79,6 +124,19 @@ internal static unsafe class Probe
     {
         if (cmd != "scan") return false;
         Init();
+        if (req.TryGetProperty("ui", out var ui))
+        {
+            // Open now, or else its prefab.
+            var screenClass = Il2Cpp.ClassByFullName(ui.GetString()!);
+            var screen = Unity.FindAny(screenClass);
+            if (screen == 0) screen = Il2Cpp.ArrayItems(Il2Cpp.Invoke(_findAllOfType, 0, Il2Cpp.TypeObject(screenClass))).FirstOrDefault();
+            if (screen == 0) { w.WriteString("error", "that screen isn't loaded"); return true; }
+            var top = Unity.ComponentTransform(screen);
+            w.WriteString("path", Path(top));
+            w.WriteStartArray("ui");
+            UiTree(w, top, 0);
+            w.WriteEndArray();
+        }
         if (req.TryGetProperty("types", out var types))
         {
             w.WriteStartObject("found");
