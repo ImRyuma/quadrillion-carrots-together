@@ -11,7 +11,7 @@ internal record struct Look
     public const int Size = 6;
 
     /// <summary>species * 2 + version, the order of avatars.bin.</summary>
-    public static readonly string[] Models = ["Cat (male)", "Cat (female)", "Rabbit (male)", "Rabbit (female)", "Wolf (male)", "Wolf (female)"];
+    public static readonly string[] Models = ["Cat (male)", "Cat (female)", "Rabbit (male)", "Rabbit (female)", "Wolf (male)", "Wolf (female)", "Lynx (male)", "Lynx (female)"];
     public static readonly string[] Outfits = ["Player colour", .. Palette.Select(p => p.Name)];
     public static readonly string[] Accents = ["Matching", .. Palette.Select(p => p.Name)];
     public static readonly string[] EyeColors = ["Natural", .. Irises.Select(p => p.Name)]; // "Eyes" is the field
@@ -133,8 +133,10 @@ internal record struct Look
          ("Russet", 0xB5653A, 0x7E3F22, 0xF6DDC2, 0x5E2A17), ("Dark chocolate", 0x5E3D2E, 0x3E261C, 0xDCC0A6, 0x2B1912), ("Silver", 0xC3C8D2, 0x8F96A6, 0xFAFBFD, 0x7B8296)],
         [("Black", 0x3A3B48, 0x23242E, 0xB9BCC8, 0x1C1D26), ("Snow white", 0xF1F2F6, 0xC4C9D6, 0xFFFFFF, 0xAEB6C8), ("Timber brown", 0x80634C, 0x533C2D, 0xE8D6BE, 0x3A281E),
          ("Red", 0xBC6238, 0x5B2E22, 0xFAE8D2, 0x6E2E1B), ("Sandy", 0xCDA878, 0x8E6B46, 0xF9EEDA, 0x7D5A37), ("Night blue", 0x4B5C80, 0x2C3857, 0xCBD6EA, 0x222C48)],
+        [("Snow", 0xECEAEC, 0x55525E, 0xFFFFFF, 0xB9B4C2), ("Grey", 0x9A9CA8, 0x33323C, 0xEDEDF2, 0x55555F), ("Red", 0xC9713F, 0x3B211C, 0xFBE9D3, 0x6B2F1C),
+         ("Chestnut", 0x8A5A3C, 0x2E1D18, 0xEAD3B8, 0x432A1E), ("Golden", 0xE8B25C, 0x4A2E1B, 0xFFF1D6, 0x8A5628), ("Charcoal", 0x555563, 0x1D1C24, 0xC6C7D2, 0x2A2A34)],
     ];
 
-    private static readonly string[] Own = ["Cream", "Ginger", "Brown", "White", "Grey", "Silver"];
+    private static readonly string[] Own = ["Cream", "Ginger", "Brown", "White", "Grey", "Silver", "Tawny", "Pale"];
     private static readonly string[][] FurNames = [.. Own.Select((own, m) => (string[])[own, Own[m ^ 1], .. Coats[m / 2].Select(c => c.Name)])];
 }

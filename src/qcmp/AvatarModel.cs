@@ -80,7 +80,7 @@ internal sealed unsafe class AvatarModel(int layer)
 
     private void AddMeshes(string name)
     {
-        foreach (var (joint, mesh) in _animal.Parts)
+        foreach (var (joint, mesh, mirrored) in _animal.Parts)
         {
             if (_animal.Joints[joint].Name != name) continue;
             if (Dead(ref _meshes[mesh])) _meshes[mesh] = Mesh(_data!.Meshes[mesh]);
@@ -88,6 +88,7 @@ internal sealed unsafe class AvatarModel(int layer)
             int l = layer;
             if (l != 0) Il2Cpp.Invoke(_setLayer, go, (nint)(&l));
             Unity.SetParent(Unity.GameObjectTransform(go), Joints[name], false);
+            if (mirrored) Unity.SetLocalScale(Unity.GameObjectTransform(go), new Vec3(-1, 1, 1));
             Il2Cpp.Invoke(_setSharedMesh, Unity.AddComponent(go, _meshFilterClass), Il2Cpp.Target(_meshes[mesh]));
             Unity.AddComponent(go, _meshRendererClass);
             Unity.SetMaterial(go, Il2Cpp.Target(_material));

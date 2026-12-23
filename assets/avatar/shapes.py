@@ -12,7 +12,13 @@ class Part:
         self.colors = [colors] * len(faces) if isinstance(colors, str) else colors
         self.ao, self.tone, self.grad = ao, tone, grad
         self.tones = None  # more tone, vertex by vertex
+        self.twin = None   # what it is the mirror image of
         self.soft = None   # normals of the surface underneath, so fur shades as one coat
+
+
+def coarse(n, k, least):
+    """How many segments a round shape gets away with: the counts at the calls are for a close-up."""
+    return max(least, round(n * k))
 
 
 def bvh(*parts):
@@ -67,6 +73,7 @@ def oval(c, rx, ry, n, e=2.0, phase=0.0):
 
 def tube(path, n, color, flat=1.0, **kw):
     """A round tube along (x, y, z, radius) points."""
+    n = n if callable(color) or n > 30 else coarse(n, 0.7, 4)
     pts = [Vector(p[:3]) for p in path]
     rings, side = [], None
     for i, p in enumerate(pts):
@@ -80,6 +87,8 @@ def tube(path, n, color, flat=1.0, **kw):
 
 def ball(c, r, n, m, color, shape=None, rot=None, **kw):
     """An ellipsoid; shape(unit direction) -> point can sculpt it."""
+    if not callable(color) and n <= 36:
+        n, m = coarse(n, 0.7, 6), coarse(m, 0.7, 4)
     c, rings = Vector(c), []
     for i in range(1, m):
         t = math.pi * i / m
@@ -100,6 +109,7 @@ def ball(c, r, n, m, color, shape=None, rot=None, **kw):
 def decal(surface, centre, towards, outline, lift, color, n=16, rings=2, power=4, sink=0.008, **kw):
     """A thin raised patch lying on a surface: cloth, stripes, eyes. outline(angle) -> (sideways, up) in metres.
     lift: how far it stands off the surface at its edge and at its middle."""
+    n = coarse(n, 0.7, 8) if n % 4 or n > 12 else n  # 12 is for polygons
     d = Vector(towards).normalized()
     side = d.cross(Vector((0, 0, 1))).normalized()
     top = side.cross(d)
@@ -164,7 +174,7 @@ def turned(profile, n, frame, color, wave=None, **kw):
 def mirrored(part):
     flip = lambda vs: vs and [Vector((-v.x, v.y, v.z)) for v in vs]
     out = Part(flip(part.verts), [f[::-1] for f in part.faces], part.colors, part.ao, part.tone, part.grad)
-    out.tones, out.soft = part.tones, flip(part.soft)
+    out.tones, out.soft, out.twin = part.tones, flip(part.soft), part
     return out
 
 
@@ -193,7 +203,7 @@ def lock(surface, root, flow, length, width, lift, color, rise=0.0, tone=0.0):
     """A small pointed lock of fur lying along a surface. rise: how far its tip stands off."""
     root, flow = Vector(root), Vector(flow)
     rings, soft = [], []
-    for t, w, h in ((0.0, 0.45, 0.15), (0.35, 1.0, 1.0), (0.72, 0.62, 0.9), (1.0, 0.0, 0.0)):
+    for t, w, h in ((0.0, 0.55, 0.15), (0.48, 1.0, 1.0), (1.0, 0.0, 0.0)):
         p, n = surface.find_nearest(root + flow * length * t)[:2]
         ahead = (flow - n * flow.dot(n)).normalized()
         side = ahead.cross(n)
@@ -206,12 +216,12 @@ def lock(surface, root, flow, length, width, lift, color, rise=0.0, tone=0.0):
         soft += [n] * 3
     part = loft(rings, color, ao=0.35, tone=tone, grad=0)
     part.verts[-1] = tip
-    part.tones = [-0.12] * 3 + [-0.03, 0.02, -0.03] + [0.03, 0.07, 0.03] + [-0.12, 0.10]
+    part.tones = [-0.12] * 3 + [-0.01, 0.04, -0.01] + [-0.12, 0.10]
     part.soft = soft
     return part
 
 
-def strand(rows, centre, color, n=8, per=3, tones=(-0.20, 0.10), **kw):
+def strand(rows, centre, color, n=6, per=2, tones=(-0.20, 0.10), **kw):
     """A thick smooth lock of hair along (x, y, z, half width, half thickness); its flat side faces the centre."""
     rows, centre = spline(rows, per), Vector(centre)
     pts, rings, shade = [Vector(q[:3]) for q in rows], [], []

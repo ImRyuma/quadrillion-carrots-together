@@ -4,7 +4,7 @@ Look.cs).
     dotnet run --project harness/avatarcheck -- --poses poses.json
     blender -b assets/avatar/avatars.blend -P assets/avatar/render_avatars.py -- <output folder> <poses.json> <sheet>...
 
-Sheets: lineup, faces, close:<model 0-5>, colors, looks, furs, hats:<model>, moves:<model>, emotes:<model>,
+Sheets: lineup, faces, close:<model 0-7>, colors, looks, furs, hats:<model>, moves:<model>, emotes:<model>,
 pairs:<model><model>.
 """
 import base64
@@ -155,14 +155,14 @@ for sheet in SHEETS:
     kind, _, who = sheet.partition(":")
     ids = [int(c) for c in who]
     if kind == "lineup":
-        grid("lineup", [lambda at, m=m, t=t: place(m, at, t) for t in (0, 40, 180) for m in range(6)], 6, 1.25, (1900, 1640))
+        grid("lineup", [lambda at, m=m, t=t: place(m, at, t) for t in (0, 40, 180) for m in range(8)], 8, 1.25, (2400, 1550))
     elif kind == "faces":
-        for part, pick in (("a", (0, 1, 2)), ("b", (3, 4, 5))):
+        for part, pick in (("a", (0, 1, 2, 3)), ("b", (4, 5, 6, 7))):
             stage()
             floor()
             for i, m in enumerate(pick):
-                place(m, ((i - 1) * 1.0, 0, 0), 25)
-            shoot("faces_" + part, (0, 0, 1.16), 8, 0.2, 3.0, (1800, 720))
+                place(m, ((i - 1.5) * 1.0, 0, 0), 25)
+            shoot("faces_" + part, (0, 0, 1.16), 8, 0.2, 4.0, (2400, 720))
     elif kind == "close":
         stage()
         floor()
@@ -170,17 +170,17 @@ for sheet in SHEETS:
             place(ids[0], ((i - 1) * 0.95, 0, 0), turn)
         shoot(f"close_{who}", (0, 0, 0.86), 9, 0.9, 2.75, (2000, 1330))
     elif kind == "colors":
-        grid("colors", [lambda at, i=i: place(i % 6, at, -25, (i + i // 6) % 8) for i in range(16)], 8, 1.15, (1900, 880))
+        grid("colors", [lambda at, i=i: place(i % 8, at, -25, (i + i // 8 * 3) % 8) for i in range(16)], 8, 1.15, (1900, 880))
         stage()
         floor()
-        for i in range(12):
-            place(i % 6, ((i % 6 - 2.5) * 3.2, 5 + i // 6 * 20, 0), i * 50, (i * 3) % 8)
+        for i in range(16):
+            place(i % 8, ((i % 8 - 3.5) * 2.5, 5 + i // 8 * 20, 0), i * 50, (i * 3) % 8)
         shoot("far", (0, 0, 1.2), 15, 0.7, 14, (1900, 600))
     elif kind in ("looks", "furs"):
         pick = {"looks": lambda k: int(k[2]) and int(k[3]), "furs": lambda k: k[2:6] == ["0"] * 4 and k[6] == k[0]}[kind]
         cells = [lambda at, k=k: place(int(k[0]), at, -20, look=k) for k in looks if pick(k.split())]
-        columns = len(cells) // 6
-        grid(kind, cells, columns, 1.15, (250 * columns, 2840))
+        columns = len(cells) // 8
+        grid(kind, cells, columns, 1.15, (200 * columns, 3000))
     elif kind == "hats":  # from the front, the side and the back
         stage()
         mine = [k for k in looks if k.startswith(f"{ids[0]} 0 0 0 0 ") and k.endswith(f" {ids[0]}")]
