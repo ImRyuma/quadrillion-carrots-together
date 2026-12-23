@@ -1,7 +1,7 @@
 # The farm animals: what they take from the game's look
 
-Six original models, made from scratch by `build_avatars.py` (shapes in `shapes.py`): cat, rabbit and wolf, each in a
-male and a female version. Nothing of the game is copied, embedded or traced: its art (Steam screenshots, and its
+Eight original models, made from scratch by `build_avatars.py` (shapes in `shapes.py`): cat, rabbit, wolf and lynx, each
+in a male and a female version. Nothing of the game is copied, embedded or traced: its art (Steam screenshots, and its
 meshes and materials opened read-only) was only looked at, to match the following.
 
 | In the game | In the animals |
@@ -9,7 +9,7 @@ meshes and materials opened read-only) was only looked at, to match the followin
 | Hand-painted, very saturated colours, warm light, blue-violet shadows; greens, earth browns, carrot orange | Each colour is a painted ramp from a hue-shifted shadow to a warm light; the shading (occlusion, height, light edges) picks the spot on it |
 | Chunky, toy-like shapes with wide bevels; the dressed-up carrots wear oversized hats and scarves | Big round head (a third of the height), pot belly, thick cuffs, collars and hems, oversized hats |
 | Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map |
-| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 23,000 to 28,000 triangles, much of it fur and hair |
+| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 13,000 to 15,700 triangles, much of it fur and hair |
 | Smooth shading with crisp creases, no outlines | Smooth, edges over 48 degrees kept sharp |
 
 Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin
@@ -17,13 +17,16 @@ underneath, so they shade as one coat instead of as scales. Hair is thick smooth
 
 The outfit's colour, by default the player's own (`PlayerColors.cs`), is always one large piece of clothing, and any hat
 but the daisies. It is a different piece on each: dungarees, pinafore, waistcoat, dress, shirt, cape. Ears, muzzle and
-tail tell the species apart from afar.
+tail tell the species apart from afar; the lynx by its black ear brushes, forked cheek ruff, spots, big paws and bobbed,
+ink-dipped tail.
 
 Players dress their animal (`src/qcmp/Look.cs`): coat, outfit, accent, eyes and headgear. A colour is a row of the
 model's little texture, so another colour is another row and the meshes stay. Every hat is made to measure for each of
-the six heads, over the hair; the cap takes the place of a short fringe, the headscarf that of a short nape.
+the eight heads, over the hair; the cap takes the place of a short fringe, the headscarf that of a short nape.
 
-All six share their joints, height of the shoulders and paws, so every pose fits every pair. Poses can't bend a mesh:
+Faces that nothing can see from outside are left out of the meshes, and a right limb is its left one mirrored.
+
+All eight share their joints, height of the shoulders and paws, so every pose fits every pair. Poses can't bend a mesh:
 each joint carries rigid pieces whose ends hide inside their neighbour, and crouching slides the legs up into the
 clothes. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow); the thumb only shows for a
 thumbs up. The poses are in `src/qcmp/AvatarPose.cs`, which `harness/avatarcheck` checks and hands to `render_avatars.py`.

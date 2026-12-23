@@ -49,35 +49,22 @@ for (int id = 0; id < data.Animals.Length; id++)
         $"model {id}: joints {string.Join(" ", joints.Keys)}");
     Check(Near(Place("ArmR"), AvatarPose.Shoulder) && Near(joints["Grip"].At, AvatarPose.Paw), $"model {id}: shoulder and paw where AvatarPose has them");
     int tris = 0;
-    // Every part is a closed shell: each edge is used as often one way as the other. The volume is positive when the shells face outwards.
-    foreach (var group in look.Parts.GroupBy(p => look.Joints[p.Joint].Name))
+    // That every part starts out as a closed shell facing outwards is asserted when they are built; faces nobody sees are then left out.
+    foreach (var (joint, mesh, mirrored) in look.Parts)
     {
-        var edges = new Dictionary<(Vector3, Vector3), int>();
-        float volume = 0;
+        var name = look.Joints[joint].Name;
+        var m = data.Meshes[mesh];
+        if (name is not ("HappyEyes" or "SadEyes" or "Thumb") && (!Look.Wearable.Contains(name) || default(Look).Worn(look.OwnHat).Contains(name))) tris += m.Triangles.Length / 3;
         Vector3 lo = new(9), hi = new(-9);
-        foreach (var m in group.Select(p => data.Meshes[p.Mesh]))
+        var at = Place(name);
+        for (int i = 0; i < m.Vertices.Length; i += 3)
         {
-            if (group.Key is not ("HappyEyes" or "SadEyes" or "Thumb") && (!Look.Wearable.Contains(group.Key) || default(Look).Worn(look.OwnHat).Contains(group.Key))) tris += m.Triangles.Length / 3;
-            for (int t = 0; t < m.Triangles.Length; t += 3)
-            {
-                var p = Enumerable.Range(0, 3).Select(k => m.Triangles[t + k] * 3).Select(i => new Vector3(m.Vertices[i], m.Vertices[i + 1], m.Vertices[i + 2])).ToArray();
-                volume += Vector3.Dot(p[0], Vector3.Cross(p[1], p[2])) / 6;
-                for (int k = 0; k < 3; k++)
-                {
-                    var (a, b) = (p[k], p[(k + 1) % 3]);
-                    (lo, hi) = (Vector3.Min(lo, a), Vector3.Max(hi, a));
-                    edges[(a, b)] = edges.GetValueOrDefault((a, b)) + 1;
-                    edges[(b, a)] = edges.GetValueOrDefault((b, a)) - 1;
-                }
-            }
+            var p = new Vector3(at.X + (mirrored ? -1 : 1) * m.Vertices[i], at.Y + m.Vertices[i + 1], at.Z + m.Vertices[i + 2]);
+            (lo, hi) = (Vector3.Min(lo, p), Vector3.Max(hi, p));
         }
-        int openEdges = edges.Values.Count(v => v > 0);
-        var at = Place(group.Key);
-        bool inside = lo.X + at.X > -0.6f && hi.X + at.X < 0.6f && lo.Y + at.Y > -0.01f && hi.Y + at.Y < 1.9f && lo.Z + at.Z > -0.7f && hi.Z + at.Z < 0.65f;
-        if (openEdges > 0 || volume <= 0 || !inside)
-            Check(false, $"model {id} {group.Key}: {openEdges} open edges, {volume * 1000:F1} l, from {lo:F2} to {hi:F2}");
+        if (lo.X < -0.6f || hi.X > 0.6f || lo.Y < -0.01f || hi.Y > 1.9f || lo.Z < -0.7f || hi.Z > 0.65f) Check(false, $"model {id} {name}: from {lo:F2} to {hi:F2}");
     }
-    Check(tris is > 15000 and < 30000, $"model {id}: {tris} triangles in {look.Parts.Length} pieces, {look.Height:F2} m");
+    Check(tris is > 8000 and < 16500, $"model {id}: {tris} triangles in {look.Parts.Length} pieces, {look.Height:F2} m");
 }
 
 // ---------------- emotes
@@ -128,12 +115,12 @@ foreach (var look in Every(Look.Accessories.Length))
     for (int v = 0; v < 256; v++) // all at once, and nothing in what comes out is out of range
     {
         var c = new Look { Model = (byte)v, Fur = (byte)v, Outfit = (byte)v, Accent = (byte)v, Eyes = (byte)v, Accessory = (byte)v }.Clamp();
-        right &= c.Clamp() == c && c.Model < 6 && c.Fur < Look.Furs(c.Model).Length;
+        right &= c.Clamp() == c && c.Model < 8 && c.Fur < Look.Furs(c.Model).Length;
         Look.Furs((byte)v);
     }
     unsafe { Check(right && sizeof(Look) == Look.Size, $"Clamp over every byte of every field; {sizeof(Look)} bytes"); }
 
-    string[][] lists = [Look.Models, Look.Outfits, Look.Accents, Look.EyeColors, Look.Accessories, .. Enumerable.Range(0, 6).Select(m => Look.Furs((byte)m))];
+    string[][] lists = [Look.Models, Look.Outfits, Look.Accents, Look.EyeColors, Look.Accessories, .. Enumerable.Range(0, 8).Select(m => Look.Furs((byte)m))];
     Check(lists.All(l => l.All(n => n is { Length: > 1 and < 20 }) && l.Distinct().Count() == l.Length) && Look.Models.Length == data.Animals.Length,
         $"names: {string.Join(", ", lists.Select(l => l.Length))}, all different");
 
@@ -141,7 +128,7 @@ foreach (var look in Every(Look.Accessories.Length))
     int painted = 0;
     var player = PlayerColors.For(0);
     foreach (var (field, count, rows) in new (int, int, string[])[] { (1, 8, ["fur", "mark", "stripe", "white", "pink", "hair"]), (2, 13, ["player", "player2", "player3"]), (3, 13, ["player2", "player3", "trim"]), (4, 7, ["iris"]) })
-        for (byte m = 0; m < 6; m++)
+        for (byte m = 0; m < 8; m++)
         {
             var plain = new Look { Model = m }.Paint(data, player);
             var seen = new HashSet<string>();
@@ -174,7 +161,7 @@ if (args.Length > 0)
 Console.WriteLine(bad == 0 ? "PASS" : $"FAIL ({bad})");
 return bad == 0 ? 0 : 1;
 
-IEnumerable<Look> Every(int accessories) => from m in Enumerable.Range(0, 6) from a in Enumerable.Range(0, accessories) select new Look { Model = (byte)m, Accessory = (byte)a };
+IEnumerable<Look> Every(int accessories) => from m in Enumerable.Range(0, 8) from a in Enumerable.Range(0, accessories) select new Look { Model = (byte)m, Accessory = (byte)a };
 
 float Crown(Look look)
 {
@@ -278,7 +265,7 @@ void WritePoses(string path)
     {
         pixels = Convert.ToBase64String(l.Paint(data, PlayerColors.Palette[p])), worn = l.Worn(data.Animals[l.Model].OwnHat),
     };
-    for (int m = 0; m < 6; m++)
+    for (int m = 0; m < 8; m++)
     {
         for (int p = 0; p < 8; p++) Dress(new Look { Model = (byte)m }, p);
         for (int f = 0; f < 8; f++) Dress(new Look { Model = (byte)m, Fur = (byte)f }, m);
