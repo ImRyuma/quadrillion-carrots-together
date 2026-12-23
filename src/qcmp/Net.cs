@@ -391,6 +391,7 @@ internal sealed class Net : IDisposable
                 Send(ep, ack);
                 foreach (var (o, pl) in ready)
                 {
+                    if (from != null && o != from.Id) continue; // a client speaks for itself only, never for the host or another player
                     if (IsHost && (ShouldRelay == null || ShouldRelay(pl)))
                     {
                         // Relay to every other client, keeping the original author.
