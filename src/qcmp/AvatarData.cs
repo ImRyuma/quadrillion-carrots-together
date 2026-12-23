@@ -9,7 +9,11 @@ namespace Qcmp;
 /// </summary>
 internal sealed class AvatarData
 {
-    public sealed record Mesh(float[] Vertices, float[] Normals, float[] Uvs, int[] Triangles);
+    /// <summary>For AvatarPaint, by vertex: Tones, how light (0 to 63); Rows, of which colour; Kinds, of which material, or
+    /// Painted. Density: texels a metre.</summary>
+    public sealed record Mesh(float[] Vertices, float[] Normals, float[] Uvs, int[] Triangles, byte[] Tones, byte[] Rows, byte[] Kinds, int Density);
+    /// <summary>A kind: shares its place in the texture with something that paints it.</summary>
+    public const byte Painted = 255;
     /// <summary>
     /// One mesh on a joint. Slot, Options and Under say when it shows (Look.Shows): 0 always, or for the options (a bit each) of
     /// 1 hair, 2 coat, 3 outfit, 4 accessory, unless the accessory covers something in Under. Mirrored: as in a mirror.
@@ -19,10 +23,12 @@ internal sealed class AvatarData
     /// <summary>Joints parents first. Covers: by accessory, what it hides.</summary>
     public sealed record Animal(byte[] Pixels, float Height, (string Name, string Parent, Vec3 At)[] Joints, byte[] Covers, Piece[] Pieces);
 
-    public readonly int TextureWidth, TextureHeight;
+    public readonly int TextureWidth, TextureHeight; // of the palettes (Animal.Pixels)
+    public readonly int Atlas; // width and height of the texture a palette is painted into
     public readonly Mesh[] Meshes;
     public readonly Animal[] Animals;
-    public readonly string[] Rows; // what each row of colour in the textures is for, bottom first
+    public readonly string[] Rows; // what each row of colour in the palettes is for, bottom first
+    public readonly string[] Kinds; // materials
 
     public AvatarData()
     {
@@ -31,33 +37,45 @@ internal sealed class AvatarData
         using var r = new BinaryReader(new ZLibStream(s, CompressionMode.Decompress));
         TextureWidth = r.ReadByte();
         TextureHeight = r.ReadByte();
+        Atlas = r.ReadUInt16();
         Animals = new Animal[r.ReadByte()];
         Meshes = new Mesh[r.ReadUInt16()];
         Rows = new string[r.ReadByte()];
         for (int i = 0; i < Rows.Length; i++) Rows[i] = r.ReadString();
+        Kinds = new string[r.ReadByte()];
+        for (int i = 0; i < Kinds.Length; i++) Kinds[i] = r.ReadString();
         for (int n = 0; n < Meshes.Length; n++)
         {
-            int vertices = r.ReadUInt16(), indices = r.ReadUInt16();
-            Meshes[n] = new Mesh(new float[vertices * 3], new float[vertices * 3], new float[vertices * 2], new int[indices]);
+            int vertices = r.ReadUInt16(), indices = r.ReadInt32();
+            Meshes[n] = new Mesh(new float[vertices * 3], new float[vertices * 3], new float[vertices * 2], new int[indices],
+                new byte[vertices], new byte[vertices], new byte[vertices], r.ReadUInt16() * 4);
         }
         // Column by column through all meshes, each number as its difference from the one before (packed in the script).
-        for (int k = 0; k < 8; k++)
+        for (int k = 0; k < 11; k++)
         {
-            var steps = Column(r, Meshes.Sum(m => m.Uvs.Length / 2), wide: k < 3);
+            var steps = Column(r, Meshes.Sum(m => m.Tones.Length), wide: k is < 3 or 6 or 7);
             int at = 0;
             foreach (var m in Meshes)
             {
-                var (to, size, first, scale) = k < 3 ? (m.Vertices, 3, k, 2048f) : k < 6 ? (m.Normals, 3, k - 3, 31f) : (m.Uvs, 2, k - 6, k == 6 ? 63f : 255f);
                 int v = 0;
-                for (int i = first; i < to.Length; i += size)
+                if (k < 8)
                 {
-                    v += steps[at++];
-                    if (k is >= 3 and < 6) v = (sbyte)v; else if (k >= 6) v = (byte)v; // one-byte columns wrap around
-                    to[i] = v / scale;
+                    var (to, size, first, scale) = k < 3 ? (m.Vertices, 3, k, 2048f) : k < 6 ? (m.Normals, 3, k - 3, 31f) : (m.Uvs, 2, k - 6, 4f * Atlas);
+                    for (int i = first; i < to.Length; i += size)
+                    {
+                        v += steps[at++];
+                        if (k is >= 3 and < 6) v = (sbyte)v; // one-byte columns wrap around
+                        to[i] = v / scale;
+                    }
+                }
+                else
+                {
+                    var to = k == 8 ? m.Tones : k == 9 ? m.Rows : m.Kinds;
+                    for (int i = 0; i < to.Length; i++) to[i] = (byte)(v += steps[at++]);
                 }
             }
         }
-        foreach (var (_, n, _, _) in Meshes) // stored coarsely, so not quite of length 1
+        foreach (var n in Meshes.Select(m => m.Normals)) // stored coarsely, so not quite of length 1
             for (int i = 0; i < n.Length; i += 3)
             {
                 float length = MathF.Sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]);

@@ -1,5 +1,6 @@
 // Checks the farm animals other players see, as the mod reads and moves them. No game needed:
 //   dotnet run -c Release --project harness/avatarcheck [-- build/qcmp/qcmp.dll]   checks (and that the built mod holds this data)
+//   dotnet run -c Release --project harness/avatarcheck -- --clip [model...]       how deep parts sink into each other, in every animation
 //   dotnet run -c Release --project harness/avatarcheck -- --poses poses.json      poses and looks for assets/avatar/render_avatars.py
 using System.Numerics;
 using System.Reflection;
@@ -14,6 +15,8 @@ var data = new AvatarData();
 string[] names = ["", "wave", "dance", "clap", "laugh", "sit", "sad", "thumbs up", "high five", "pat", "hug", "give", "patted"];
 var still = AvatarPose.Moving(new AvatarMotion { Tool = 255 });
 if (args is ["--poses", var file]) { WritePoses(file); return 0; }
+if (args is ["--clip", ..]) return Math.Min(1, new Clipping(data).Run(args.Length > 1 ? [.. args[1..].Select(byte.Parse)] : [0, 1, 2, 3, 4, 5, 6, 7], 0.015f));
+if (args is ["--paint", var folder, ..]) { WriteTextures(folder, args[2..]); return 0; }
 
 // ---------------- meshes
 
@@ -34,7 +37,8 @@ for (int k = 0; k < data.Meshes.Length; k++)
         else if (Vector3.Dot(face, At(m.Normals, a) + At(m.Normals, b) + At(m.Normals, c)) < 0) flipped++;
     }
     bool sound = n is > 0 and < 65536 && m.Triangles.Length % 3 == 0 && m.Triangles.All(i => i >= 0 && i < n) && m.Triangles.Distinct().Count() == n
-                 && Enumerable.Range(0, n).All(i => MathF.Abs(At(m.Normals, i).Length() - 1) < 0.02f) && m.Uvs.All(u => u is > 0 and < 1);
+                 && Enumerable.Range(0, n).All(i => MathF.Abs(At(m.Normals, i).Length() - 1) < 0.02f) && m.Uvs.All(u => u is > 0 and < 1)
+                 && m.Density > 0 && m.Rows.All(r => r < data.Rows.Length) && m.Tones.All(t => t < 64) && m.Kinds.All(q => q < data.Kinds.Length || q == AvatarData.Painted);
     if (!sound || flipped > 0 || thin > 0)
         Check(false, $"mesh {k}: indices, unit normals, uvs {(sound ? "fine" : "wrong")}, {flipped} triangles against their normals, {thin} without area");
 }
@@ -74,7 +78,7 @@ for (int id = 0; id < data.Animals.Length; id++)
     Check(look.Covers.Length == Look.Accessories(model).Length, $"model {id}: {look.Covers.Length} accessories");
     int Tris(Look l) => look.Pieces.Where(p => l.Shows(p, look.Covers) && look.Joints[p.Joint].Name is not ("HappyEyes" or "SadEyes" or "Thumb")).Sum(p => data.Meshes[p.Mesh].Triangles.Length / 3);
     var all = Every(model).Select(Tris).ToArray();
-    Check(all.Min() > 8000 && all.Max() < 20000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
+    Check(all.Min() > 8000 && all.Max() < 48000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
 }
 
 // ---------------- emotes
@@ -94,11 +98,15 @@ for (byte e = 1; e <= AvatarPose.LastEmote; e++)
     }
     Check(worst < 25 && step < 0.05f && float.IsFinite(worst), $"{names[e]}: at most {worst:F1} degrees and {step * 100:F1} cm a frame{(AvatarPose.Loops(e) ? ", loops" : $", {end} s")}");
 }
+{
+    var (jump, when) = new Clipping(data).Smooth();
+    Check(jump < 0.08f, $"keeping the arms clear moves a paw at most {jump * 100:F1} cm more in a frame ({when})");
+}
 // Two avatars 1.2 m apart, face to face: a point (x, y, z) of one is (-x, y, 1.2 - z) for the other.
 {
     var paw = still.With(AvatarPose.HighFive, 0.6f, 0.55f, false).PawAt(false);
     float gap = new Vec3(-paw.X, paw.Y, 1.2f - paw.Z).DistanceTo(paw);
-    Check(gap is > 0.10f and < 0.17f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (each is 7 cm thick each way)");
+    Check(gap is > 0.10f and < 0.18f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (with its fingers a paw reaches about 10)");
 }
 foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Every((byte)m)).Where(l => l.Outfit == 0 && l.Coat == 0))
 {
@@ -108,7 +116,7 @@ foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Every((byte)m)).Wher
     var other = new Vec3(-hand.X, hand.Y, 1.2f - hand.Z);
     var top = HeadPoint(p, new Vec3(-0.06f, crown, 0.13f));
     // On a hat that others don't wear, the paw may sink a little into the crown or stop short of it.
-    float gap = top.DistanceTo(other), most = look is { Hair: 0, Accessory: 0 } ? 0.17f : 0.21f;
+    float gap = top.DistanceTo(other), most = look is { Hair: 0, Accessory: 0 } ? 0.18f : 0.21f;
     if (look is { Hair: 0, Accessory: 0 } || gap >= most) Check(gap < most, $"pat: paw {gap * 100:F1} cm from the top of the head of {Name(look)} ({other.Y - top.Y:F2} m above, {other.Z - top.Z:F2} in front)");
 }
 
@@ -157,6 +165,18 @@ foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Every((byte)m)).Wher
             }
         }
     Check(true, $"{painted} palette entries painted");
+
+    // Painting happens between two frames, whenever somebody's look changes.
+    var texture = new byte[AvatarPaint.Bytes(data.Atlas)];
+    var times = new List<double>();
+    foreach (var look in random.Take(80))
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        unsafe { fixed (byte* to = texture) AvatarPaint.Paint(data, look, player, to); }
+        times.Add(clock.Elapsed.TotalMilliseconds);
+    }
+    times = [.. times.Skip(20).Order()]; // the first ones compile the code and draw the surfaces
+    Check(times[^1] < 60, $"textures of {data.Atlas} x {data.Atlas} painted in {times[times.Count / 2]:F0} ms, {times[^1]:F0} at most");
 
     // Hair or skin through a hat: from the middle of the head outwards, nothing under a hat may lie beyond it.
     // Except the cat's own headscarf, which her parted fringe is combed over.
@@ -241,12 +261,27 @@ static Vec3 HeadPoint(in AvatarPose p, Vec3 v)
     return Add(AvatarPose.Turn(Unity.Euler(p.Body.X, p.Body.Y, p.Body.Z), v), p.At);
 }
 
+// Looks named as in WritePoses; a file each, 0 to n, of RGBA pixels.
+unsafe void WriteTextures(string to, string[] looks)
+{
+    var pixels = new byte[AvatarPaint.Bytes(data.Atlas)];
+    for (int i = 0; i < looks.Length; i++)
+    {
+        var bytes = looks[i].Split(' ').Select(byte.Parse).ToArray();
+        fixed (byte* p = pixels) AvatarPaint.Paint(data, MemoryMarshal.Read<Look>(bytes), PlayerColors.Palette[bytes[^1]], p);
+        using var f = File.Create(Path.Combine(to, i.ToString()));
+        f.Write(pixels, 0, data.Atlas * data.Atlas * 4);
+    }
+}
+
 void WritePoses(string path)
 {
     var all = new SortedDictionary<string, object>(StringComparer.Ordinal);
     int order = 0;
-    void Put(string kind, string name, AvatarPose p, byte emote = 0, bool tool = false)
+    void Put(string kind, string name, AvatarPose p, byte emote = 0, bool tool = false, int model = 0)
     {
+        (Vec3, Vec3) turned = default;
+        p.KeepClear(new AvatarShape(data, new Look { Model = (byte)model }), ref turned, 9); // for what the animal wears first
         float[] J(Vec3 r, float x = 0, float y = 0, float z = 0) => [x, y, z, r.X, r.Y, r.Z];
         all[$"{kind} {order++:D2} {name}"] = new Dictionary<string, object>
         {
@@ -276,7 +311,7 @@ void WritePoses(string path)
             order = 0;
             Put($"pair A {t:F2}", names[a], still.With(a, t, 0, false), a);
             order = 0;
-            Put($"pair B {id} {t:F2}", names[a], still.With(b, t, Crown(new Look { Model = (byte)id }), false), b);
+            Put($"pair B {id} {t:F2}", names[a], still.With(b, t, Crown(new Look { Model = (byte)id }), false), b, model: id);
         }
     }
     // Looks as the renderer names them: the ten fields, then whose colour it is.
@@ -288,7 +323,7 @@ void WritePoses(string path)
         var animal = data.Animals[l.Model];
         looks[string.Join(" ", bytes) + " " + p] = new
         {
-            pixels = Convert.ToBase64String(l.Paint(data, PlayerColors.Palette[p])), shown = Enumerable.Range(0, animal.Pieces.Length).Where(i => l.Shows(animal.Pieces[i], animal.Covers)),
+            shown = Enumerable.Range(0, animal.Pieces.Length).Where(i => l.Shows(animal.Pieces[i], animal.Covers)),
         };
     }
     for (byte m = 0; m < 8; m++)

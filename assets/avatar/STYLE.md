@@ -8,12 +8,17 @@ meshes and materials opened read-only) was only looked at, to match the followin
 | --- | --- |
 | Hand-painted, very saturated colours, warm light, blue-violet shadows; greens, earth browns, carrot orange | Each colour is a painted ramp from a hue-shifted shadow to a warm light; the shading (occlusion, height, light edges) picks the spot on it |
 | Chunky, toy-like shapes with wide bevels; the dressed-up carrots wear oversized hats and scarves | Big round head (a third of the height), pot belly, thick cuffs, collars and hems, oversized hats |
-| Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map |
-| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 14,000 to 16,000 triangles as designed, 20,000 at most, much of it fur and hair |
+| Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map: the surface is painted |
+| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 35,000 to 42,000 triangles as designed, 47,000 at most, much of it fur, hair and paws (they fill the screen in first person) |
 | Smooth shading with crisp creases, no outlines | Smooth, edges over 48 degrees kept sharp |
 
 Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin
 underneath, so they shade as one coat instead of as scales. Hair is thick smooth strands over a shell of the same colour.
+
+Every part is unrolled into one texture of 1024 x 1024 for its animal (arms and paws twice as finely as the rest). The file
+holds no picture: each corner of the meshes says how light it is, which colour it has and what it is made of, and the mod
+paints the texture from that (`src/qcmp/AvatarPaint.cs`), with strokes for fur and hair, a weave for linen, a twill for
+denim, stitches for knitwear, blotches for leather... Changing a look repaints it, in about 10 ms.
 
 The outfit's colour, by default the player's own (`PlayerColors.cs`), is always one large piece of clothing, and any hat
 but the daisies. It is a different piece on each: dungarees, pinafore, waistcoat, dress, shirt, cape. Ears, muzzle and
@@ -21,7 +26,7 @@ tail tell the species apart from afar; the lynx by its black ear brushes, forked
 ink-dipped tail.
 
 Players dress their animal (`src/qcmp/Look.cs`), each from its own lists: hair, coat, clothes, accessory, and the colours of
-all these. A colour is a row of the model's little texture, so another colour is another row and the meshes stay. A coat's
+all these. A colour is a row of the palette the texture is painted from, so another colour is another row and the meshes stay. A coat's
 pattern gives every place of the fur (ears, bands, paws, tail tip, patches on the back...) one of the coat's colours, and
 adds its own patches to the face. Fur grows only where the chosen hair leaves it free.
 
@@ -32,5 +37,7 @@ Faces that nothing can see from outside are left out of the meshes, and a right 
 
 All eight share their joints, height of the shoulders and paws, so every pose fits every pair. Poses can't bend a mesh:
 each joint carries rigid pieces whose ends hide inside their neighbour, and crouching slides the legs up into the
-clothes. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow); the thumb only shows for a
+clothes. The last step of every pose (`AvatarPose.KeepClear`) moves the arms out of the body, the head and the legs,
+measured on what the animal wears; `avatarcheck --clip` then looks for what still sinks into something, for every
+dressed animal in every animation. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow); the thumb only shows for a
 thumbs up. The poses are in `src/qcmp/AvatarPose.cs`, which `harness/avatarcheck` checks and hands to `render_avatars.py`.

@@ -1,23 +1,26 @@
 """Draws avatars.blend for review, in poses and colours computed by the mod's own code (src/qcmp/AvatarPose.cs,
 Look.cs).
 
-    dotnet run --project harness/avatarcheck -- --poses poses.json
+    dotnet run -c Release --project harness/avatarcheck -- --poses poses.json   (its build also paints the textures here)
     blender -b assets/avatar/avatars.blend -P assets/avatar/render_avatars.py -- <output folder> <poses.json> <sheet>...
 
-Sheets: lineup, faces, close:<model 0-7>, colors, looks:, hairs:, coats:, furs:, outfits:, accessories:, hats:, moves:<model>,
+Sheets: lineup, faces, close:<model 0-7>, head:<model>, body:<model>[.<outfit>], hands:<model>[.<outfit>] (in first person), colors, looks:, hairs:, coats:, furs:, outfits:, accessories:, hats:, moves:<model>,
 emotes:<model>[.<outfit>[.<hair>]], pairs:<model><model>.
 """
-import base64
 import json
 import math
 import os
+import subprocess
 import sys
+import tempfile
 
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
 OUT, POSES, SHEETS = os.path.abspath(args[0]), args[1], args[2:]
+CHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), *"../../harness/avatarcheck/bin/Release/net10.0/avatarcheck.dll".split("/"))
 os.makedirs(OUT, exist_ok=True)
 poses = json.load(open(POSES))
 looks = poses.pop("looks")  # by the ten fields of Look, then the player
@@ -35,17 +38,34 @@ def euler(x, y, z):
     return (FLIP.transposed() @ (ry @ rx @ rz) @ FLIP).to_4x4()
 
 
+waiting = {}  # materials whose texture isn't painted yet
+
+
 def painted(base, look):
     """The model's material with the look's texture."""
     name = base.name + " " + look
     if name not in bpy.data.materials:
-        m = base.copy()
+        m = waiting[look] = base.copy()
         m.name = name
-        tex = next(n for n in m.node_tree.nodes if n.type == "TEX_IMAGE")
-        tex.image = tex.image.copy()
-        tex.image.pixels = [b / 255 for b in base64.b64decode(looks[look]["pixels"])]
-        tex.image.update()
     return bpy.data.materials[name]
+
+
+def paint():
+    """Has the mod's own code paint the textures that are waited for."""
+    if not waiting:
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run([os.environ.get("DOTNET", "dotnet"), CHECK, "--paint", folder, *waiting], check=True)
+        for k, (look, m) in enumerate(waiting.items()):
+            pixels = np.fromfile(os.path.join(folder, str(k)), np.uint8)
+            size = round((len(pixels) / 4) ** 0.5)
+            image = bpy.data.images.new(look, size, size)
+            image.pixels.foreach_set(pixels.astype(np.float32) / 255)
+            image.update()
+            tex = m.node_tree.nodes.new("ShaderNodeTexImage")
+            tex.image = image
+            m.node_tree.links.new(tex.outputs[0], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+    waiting.clear()
 
 
 def flat(name, rgb):
@@ -104,6 +124,7 @@ def place(model, at=(0, 0, 0), turn=0, color=None, pose=None, look=None):
     body.matrix_basis = Matrix.Translation(at) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ body.matrix_basis
     if p.get("tool"):
         stand_in_fork(new[f"Grip.{model}"])
+    return new
 
 
 def stage():
@@ -130,7 +151,7 @@ def floor(z=0.0, y=0.0, size=(200, 200)):
     o.visible_shadow = False  # or the shelves shade the rows below
 
 
-def shoot(name, target, dist, height, width, size, turn=0.0):
+def shoot(name, target, dist, height, width, size, turn=0.0, up=False):
     sc = bpy.context.scene
     cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
     sc.collection.objects.link(cam)
@@ -140,12 +161,15 @@ def shoot(name, target, dist, height, width, size, turn=0.0):
     cam.data.angle = 2 * math.atan(width / 2 / dist)
     cam.data.sensor_fit = "HORIZONTAL"
     cam.data.clip_end = 500
+    if up:  # from its own eyes: target is where they are, dist and height where they look
+        cam.location, cam.rotation_euler, cam.data.angle, cam.data.clip_start = Vector(target), (math.radians(90 - height), 0, math.radians(180)), math.radians(width), 0.02
     sc.camera = cam
     sc.render.engine = "BLENDER_EEVEE_NEXT" if bpy.app.version < (5, 0) else "BLENDER_EEVEE"
     sc.eevee.taa_render_samples = 24
     sc.render.resolution_x, sc.render.resolution_y = size
     sc.view_settings.view_transform = "Standard"
     sc.render.filepath = os.path.join(OUT, name + ".png")
+    paint()
     bpy.ops.render.render(write_still=True)
 
 
@@ -180,6 +204,36 @@ for sheet in SHEETS:
         for i, turn in enumerate((0, 40, 180)):
             place(ids[0], ((i - 1) * 0.95, 0, 0), turn)
         shoot(f"close_{who}", (0, 0, 0.86), 9, 0.9, 2.75, (2000, 1330))
+    elif kind == "hands":  # what the player sees of the own body, as src/qcmp/OwnBody.cs holds it: a tool, both paws, down at oneself
+        eye, k = Vector((0, -0.19, 1.22)), 1.39
+        for n, (paws, down) in enumerate((((("R", (0.27, -0.24, 0.55), (0.40, -0.75, -0.10)),), 0),
+                                          ((("R", (0.17, -0.27, 0.62), (0.26, -0.55, 0)), ("L", (-0.17, -0.27, 0.62), (-0.26, -0.55, 0))), 0),
+                                          ((("R", (0.10, -0.10, 0.36), (0.32, -0.55, 0)),), 0), ((), 74), ((), 89))):
+            stage()
+            floor()
+            made = place(ids[0], look=worn)
+            for o in bpy.context.scene.collection.objects:
+                if o.type == "MESH" and o.parent and o.parent.name.split(".")[0] in ("Head", "EarL", "EarR", "Eyes", "HappyEyes", "SadEyes"):
+                    o.hide_render = True
+            for side, to, start in paws:
+                to, start = (eye + Vector((x, -z, y)) / k for x, y, z in (to, start))
+                to, start = (Vector((-v.x, v.y, v.z)) for v in (to, start))
+                grip = Vector((-0.14 if side == "R" else 0.14, -0.03, -0.395))
+                turn = grip.rotation_difference(to - start).to_matrix()
+                made[f"Arm{side}.{ids[0]}"].matrix_basis = Matrix.Translation(to - turn @ grip) @ turn.to_4x4()
+            shoot("_".join(["hands", who, *dress, str(n)]), eye, 1, down, 85, (960, 540), up=True)
+    elif kind == "body":  # the clothes up close
+        stage()
+        floor()
+        for i, turn in enumerate((-20, 55, 180)):
+            place(ids[0], ((i - 1) * 0.85, 0, 0), turn, look=worn)
+        shoot("_".join(["body", who, *dress]), (0, 0, 0.48), 7, 0.35, 2.5, (2400, 1060))
+    elif kind == "head":
+        stage()
+        floor()
+        for i, turn in enumerate((0, 50)):
+            place(ids[0], ((i - 0.5) * 0.85, 0, 0), turn, look=worn or look_of(ids[0], accessory=NONE[ids[0]]))
+        shoot("_".join(["head", who, *dress]), (0, 0, 1.20), 6, 0.3, 1.7, (2000, 1000))
     elif kind == "colors":
         grid("colors", [lambda at, i=i: place(i % 8, at, -25, (i + i // 8 * 3) % 8) for i in range(16)], 8, 1.15, (1900, 880))
         stage()

@@ -2,7 +2,7 @@ namespace Qcmp;
 
 /// <summary>
 /// One farm animal as Unity objects. The meshes are made the first time an avatar needs them and shared by all from then
-/// on; each avatar has a small texture and a material of its own, which a change of colours only repaints. Main thread only.
+/// on; each avatar has a texture and a material of its own, which a change of look only repaints. Main thread only.
 /// </summary>
 internal sealed unsafe class AvatarModel(int layer)
 {
@@ -10,6 +10,7 @@ internal sealed unsafe class AvatarModel(int layer)
 
     private static AvatarData? _data;
     private static nint[] _meshes = []; // gchandles, 0 = not made yet
+    private static nint _pixels; // gchandle of the byte[] every texture is painted in, on its way to the graphics card
     private static nint _meshClass, _meshFilterClass, _meshRendererClass, _vector2, _vector3,
         _ctor, _setVertices, _setNormals, _setUv, _setTriangles, _setSharedMesh, _setLayer, _loadPixels, _apply;
 
@@ -21,6 +22,8 @@ internal sealed unsafe class AvatarModel(int layer)
     public float Height => _animal.Height;
     /// <summary>How high above the neck a hand on the head lies.</summary>
     public float Crown { get; private set; }
+    /// <summary>The room it takes as it is dressed now.</summary>
+    public AvatarShape Shape { get; private set; } = null!;
 
     /// <summary>Makes the joints under root, with their meshes. Throws if anything is missing: then call Destroy.</summary>
     public void Build(Look look, Unity.Color player, nint root)
@@ -40,13 +43,16 @@ internal sealed unsafe class AvatarModel(int layer)
         Dress(look);
     }
 
+    /// <summary>What it wears is painted too, so this goes with every Dress.</summary>
     public void Paint(Look look, Unity.Color player)
     {
-        var pixels = look.Paint(_data!, player);
         if (_material == 0) MakeMaterial();
+        if (_pixels == 0) _pixels = Il2Cpp.Pin(Unity.NewArray<byte>(Il2Cpp.Class("mscorlib", "System", "Byte"), AvatarPaint.Bytes(_data!.Atlas), []));
+        var pixels = Il2Cpp.Target(_pixels);
+        AvatarPaint.Paint(_data!, look, player, (byte*)(pixels + 0x20)); // where an array's elements start
         byte no = 0;
         var texture = Il2Cpp.Target(_texture);
-        Il2Cpp.Invoke(_loadPixels, texture, Unity.NewArray(Il2Cpp.Class("mscorlib", "System", "Byte"), pixels.Length, pixels));
+        Il2Cpp.Invoke(_loadPixels, texture, pixels);
         Il2Cpp.Invoke(_apply, texture, (nint)(&no), (nint)(&no));
     }
 
@@ -54,6 +60,7 @@ internal sealed unsafe class AvatarModel(int layer)
     public void Dress(Look look)
     {
         Crown = 0;
+        Shape = new AvatarShape(_data!, look);
         for (int i = 0; i < _pieces.Length; i++)
         {
             ref readonly var piece = ref _animal.Pieces[i];
@@ -135,10 +142,10 @@ internal sealed unsafe class AvatarModel(int layer)
     {
         var klass = Il2Cpp.Class(Core, "UnityEngine", "Texture2D");
         var texture = Il2Cpp.New(klass);
-        int width = _data!.TextureWidth, height = _data.TextureHeight, rgba32 = 4;
-        byte no = 0;
+        int size = _data!.Atlas, rgba32 = 4;
+        byte mipmaps = 1;
         Il2Cpp.Invoke(Il2Cpp.Method(klass, ".ctor", "System.Int32", "System.Int32", "UnityEngine.TextureFormat", "System.Boolean"),
-            texture, (nint)(&width), (nint)(&height), (nint)(&rgba32), (nint)(&no)); // no mipmaps: they would mix the colour rows
+            texture, (nint)(&size), (nint)(&size), (nint)(&rgba32), (nint)(&mipmaps));
         _texture = Keep(texture);
         klass = Il2Cpp.Class(Core, "UnityEngine", "Material");
         var material = Unity.MakeMaterial(new Unity.Color(1f, 1f, 1f));
