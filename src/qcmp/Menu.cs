@@ -14,7 +14,7 @@ internal static unsafe partial class Menu
     [StructLayout(LayoutKind.Sequential)] private struct Vec2(float x, float y) { public float X = x, Y = y; }
 
     private const string Core = "UnityEngine.CoreModule", UI = "UnityEngine.UI";
-    private const int MaxButtons = 6;
+    private const int MaxButtons = 10; // the Difficulty page needs them all
     private const float Width = 470, Pad = 20, ButtonH = 54, Gap = 10, TitleH = 44;
 
     private static nint _goClass, _goCtor, _addComponent, _dontDestroy, _rtClass;
@@ -138,7 +138,11 @@ internal static unsafe partial class Menu
         var items = new List<(string label, Action action)>();
         string status;
         var net = Session.Net;
-        if (!Session.SteamMode)
+        if (_view is View.Difficulty or View.Multiplayer && Session.PendingLobby == 0)
+        {
+            status = OptionsPanel(items, net);
+        }
+        else if (!Session.SteamMode)
         {
             status = net == null ? (Session.LastError.Length > 0 ? Session.LastError : "Multiplayer is off (role = off in QCMP\\qcmp.ini).")
                 : net.IsHost ? $"Hosting over UDP. {Players(net)}"
@@ -164,7 +168,7 @@ internal static unsafe partial class Menu
                     : "Host this world and invite your Steam friends.";
                 items.Add(("Host a game", () => _view = View.HostChoice));
                 if (inMenu) items.Add(("Join by IP address", () => _view = View.Join));
-                foreach (var (_, name, lobby) in Session.Friends.Take(MaxButtons - items.Count))
+                foreach (var (_, name, lobby) in Session.Friends.Take(MaxButtons - 1 - items.Count)) // one for Options
                     items.Add(($"Join {name}", () => Session.Join(lobby, name)));
                 break;
             case Session.Phase.CreatingLobby:
@@ -198,6 +202,8 @@ internal static unsafe partial class Menu
                 break;
         }
 
+        if (_view == View.Main && Session.PendingLobby == 0 && Session.State is Session.Phase.Idle or Session.Phase.Hosting or Session.Phase.Client)
+            items.Add(("Options", () => _view = View.Difficulty));
         if (net != null && !net.IsHost && net.Connected && net.HostVersion != Mod.Version)
             status += $"\nThe host has mod version {(net.HostVersion.Length > 0 ? net.HostVersion : "older than 1.0")}, you have {Mod.Version}.";
         SetText(_status, ref _statusText, status);
@@ -224,7 +230,7 @@ internal static unsafe partial class Menu
 
     // ---------------------------------------------------------------- hosting and joining by IP address
 
-    private enum View { Main, HostChoice, Join }
+    private enum View { Main, HostChoice, Join, Difficulty, Multiplayer }
     private static View _view = View.Main;
 
     /// <summary>Test hook and the address box's click: start typing the host's address.</summary>
@@ -297,6 +303,38 @@ internal static unsafe partial class Menu
                 if (inMenu) items.Add(("Join by IP address", () => _view = View.Join));
                 return steamNote + (Session.LastError.Length > 0 ? Session.LastError : "Host a game, or join a friend's by their IP address.");
         }
+    }
+
+    /// <summary>The two pages of settings: a button each, a click moves to the next value.</summary>
+    private static string OptionsPanel(List<(string label, Action action)> items, Net? net)
+    {
+        bool difficulty = _view == View.Difficulty;
+        string status;
+        if (difficulty && net is { IsHost: false })
+        {
+            status = Tweaks.FromHost is not { } host ? "The host decides these; their values haven't arrived yet."
+                : "The host decides these:" + string.Concat(Enumerable.Range(Option.FirstGameplay, Option.LastGameplay)
+                    .Select(i => $"\n{Option.All[i].Label}: {(Tweaks.Problem[i].Length > 0 ? "not available" : Option.All[i].Show(host[i]))}"));
+        }
+        else
+        {
+            var (first, last) = difficulty ? (Option.Tweaks, Option.LastGameplay) : (Option.MaxPlayers, Option.Chat);
+            for (int i = first; i <= last; i++)
+            {
+                int option = i;
+                var o = Option.All[i];
+                if (Tweaks.Problem[i].Length > 0) items.Add(($"{o.Label}: not available", () => { }));
+                else items.Add(($"{o.Label}: {o.Show(Tweaks.Own(i))}", () => Tweaks.Step(option)));
+            }
+            items.Add(("Reset to default", () => Tweaks.Reset(first, last)));
+            status = !difficulty ? "The number of players counts for games you host."
+                : Tweaks.Own(Option.Tweaks) == 0 ? "Off: the game plays as usual, whatever is set below."
+                : "They count for everyone in your game. Coins won or saved this way stay in your saved world.";
+            if (Tweaks.SaveError.Length > 0) status += "\n" + Tweaks.SaveError;
+        }
+        items.Add(difficulty ? ("Multiplayer options", () => _view = View.Multiplayer) : ("Difficulty options", () => _view = View.Difficulty));
+        items.Add(("Back", Back));
+        return status;
     }
 
     private static string Mismatch(Net net, string host) =>

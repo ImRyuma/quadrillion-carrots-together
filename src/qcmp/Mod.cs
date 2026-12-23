@@ -138,6 +138,7 @@ public static unsafe class Mod
             if (_cfg.ControlPort > 0) _control = new Control(_cfg.ControlPort, HandleCommand);
             if (_cfg.Role != "off")
             {
+                Tweaks.Init(_cfg, Path.Combine(_modDir, "qcmp.ini"));
                 Session.Init(_cfg, _modDir);
                 try
                 {
@@ -477,6 +478,7 @@ public static unsafe class Mod
                     Sync.WriteJoin(w);
                     w.WriteEndObject();
                 }
+                Tweaks.WriteState(w);
                 if (LivePlayer() != 0) Sync.WriteState(w);
                 if (_cfg.Role != "off") { Session.WriteState(w); Chat.WriteState(w); }
                 return true;
@@ -550,6 +552,8 @@ public static unsafe class Mod
                 w.WriteBoolean("equipped", ok);
                 return true;
             }
+            case "tweaks":
+                return Tweaks.HandleCommand(req, w);
             case "quit":
                 Unity.Quit();
                 return true;

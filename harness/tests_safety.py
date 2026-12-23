@@ -293,6 +293,94 @@ def test_safety(keep: bool = False) -> bool:
     return bool(ok)
 
 
+def _tweaks(ctl) -> dict:
+    return ctl.call("state")["tweaks"]
+
+
+def test_tweaks(keep: bool = False) -> bool:
+    """The gameplay options: the host's values reach the client (never the other way), earned coins are multiplied
+    once, and with tweaks = 0 everything is as without the mod's options."""
+    import tests
+    ok = True
+    defaults = {"tweaks": 0, "coin_multiplier": 1, "price_multiplier": 1, "tool_damage": 1, "creature_toughness": 1,
+                "player_speed": 1, "robot_speed": 1, "max_players": 17, "name_tags": 1, "chat": 1}
+    gameplay = [k for k in defaults if k not in ("tweaks", "max_players", "name_tags", "chat")]
+    h = c = None
+
+    def active(ctl) -> dict:
+        t = _tweaks(ctl)
+        return {k: round(t[k]["active"], 3) for k in gameplay}
+
+    def reaches(want: dict, what: str) -> bool:
+        deadline = time.time() + 5
+        while time.time() < deadline and not (active(h) == want and active(c) == want):
+            time.sleep(0.2)
+        return _check(active(h) == want and active(c) == want, f"{what}: host {active(h)}, client {active(c)}")
+
+    def earns(ctl, who: str, amount: float, want: float) -> bool:
+        good = _converge(h, c, lambda w: w.get("coins"), f"wallet before {who} earns", timeout=10)
+        before, fixes = _world(h)["coins"], _world(c)["wallet_fixes"]
+        ctl.call("earn", amount=amount)
+        good &= _converge(h, c, lambda w: w.get("coins"), f"wallet after {who} earns {amount}", timeout=10)
+        got = _world(h)["coins"] - before
+        good &= _check(abs(got - want) < 0.01, f"{who} earns {amount}: the wallet gains {got}, expected {want}")
+        # Without this, the host's total would hide a client that multiplied twice.
+        return good & _check(_world(c)["wallet_fixes"] == fixes, "the client got there without the host's correction")
+
+    try:
+        hp, cp, h, c = tests.start_pair()
+        c.wait_for(lambda s: (s.get("net") or {}).get("connected"), "client connected", 30)
+        for ctl in (h, c):
+            ctl.call("tweaks", set=defaults)
+        for name, ctl in (("host", h), ("client", c)):
+            for key, t in _tweaks(ctl).items():
+                if isinstance(t, dict) and (not t["available"] or "bypassed_by" in t):
+                    _log(f"{name}: {key}: {t}")
+        ok &= _check(all(t["available"] for t in _tweaks(h).values() if isinstance(t, dict)), "every option works in this build")
+        vanilla = {k: 1 for k in gameplay}
+        ok &= reaches(vanilla, "off")
+        ok &= earns(h, "host (off)", 10, 10)
+
+        # A client's own values don't count in the host's game.
+        c.call("tweaks", set={"tweaks": 1, "coin_multiplier": 5})
+        time.sleep(1)
+        ok &= reaches(vanilla, "the client's own values are ignored")
+
+        works = {k: _tweaks(h)[k]["available"] for k in gameplay}
+        values = {"coin_multiplier": 2, "price_multiplier": 1.5, "tool_damage": 3, "creature_toughness": 0.5,
+                  "player_speed": 1.25, "robot_speed": 2}
+        h.call("tweaks", set={"tweaks": 1, **values})
+        ok &= reaches({k: v if works[k] else 1 for k, v in values.items()}, "the host's values")
+        ok &= _check(_tweaks(c)["from_host"], "the client knows they're the host's")
+        ok &= earns(h, "host (x2)", 10, 20)
+        ok &= earns(c, "client (x2)", 10, 20)
+        _check(h.call("spend", amount=5).get("spent"), "spending isn't multiplied")
+        ok &= _converge(h, c, lambda w: w.get("coins"), "wallet after spending", timeout=10)
+
+        h.call("tweaks", set={"tweaks": 0})
+        ok &= reaches(vanilla, "switched off, values kept")
+        ok &= earns(h, "host (off again)", 10, 10)
+        ok &= earns(c, "client (off again)", 10, 10)
+
+        if not tests.SHARED:  # the shared client couldn't come back
+            c.call("mp_leave")
+            ok &= _check(active(c)["coin_multiplier"] == 5, "after leaving, the client's own values are back")
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e}")
+        ok = False
+    finally:
+        for ctl in (h, c):
+            try:
+                if ctl is not None:
+                    ctl.call("tweaks", set=defaults)
+            except (OSError, ConnectionError):
+                pass
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return bool(ok)
+
+
 OLD_INI = """# Quadrillion Carrots multiplayer mod settings.
 # role: off | host | client
 role = off

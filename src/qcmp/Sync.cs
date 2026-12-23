@@ -73,6 +73,7 @@ internal static unsafe partial class Sync
         InitPlayers();
         InitToolPurchase();
         InitPause();
+        InitTweaks();
     }
 
     // The game keeps these numbers guarded (ObscuredFloat/ObscuredInt): always go through its own properties.
@@ -102,7 +103,7 @@ internal static unsafe partial class Sync
     {
         _net = net;
         net.OnEvent = OnEvent;
-        net.ShouldRelay = p => !NotRelayed(p);
+        net.ShouldRelay = p => !NotRelayed(p) && p[0] != Tweaks.EvTweaks; // options only ever come from the host itself
         net.OnStream = OnStream;
         net.OnReconnected = OnHostReconnected;
     }
@@ -125,6 +126,8 @@ internal static unsafe partial class Sync
     [UnmanagedCallersOnly]
     private static void EarnCoinsHook(nint self, float amount, nint method)
     {
+        // Scaled before it's sent: the others add what arrived to their wallet as it is.
+        if (amount > 0 && _loadingDepth == 0) amount *= Tweaks.Active(Option.Coins);
         ((delegate* unmanaged<nint, float, nint, void>)_earnCoinsOrig)(self, amount, method);
         try { if (amount != 0) Send(Ev.CoinsDelta, w => w.Write(amount)); }
         catch (Exception e) { Log.Error("EarnCoins hook", e); }

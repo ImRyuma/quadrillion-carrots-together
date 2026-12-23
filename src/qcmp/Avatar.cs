@@ -133,8 +133,9 @@ internal sealed unsafe class RemoteAvatar
     private nint _tag, _tagText;            // the tag's transform and its TextMeshPro
     private string _tagName = "";
     private static bool _tagBroken;
+    private bool _tagShown = true;          // name_tags
     /// <summary>The name shown above the head ("" if the tag couldn't be made).</summary>
-    public string TagText => _tagText != 0 && !_tagBroken ? _tagName : "";
+    public string TagText => _tagText != 0 && !_tagBroken && _tagShown ? _tagName : "";
     private static nint _tmp3dClass, _tmpSetText, _tmpSetSize, _tmpSetAlign, _tmpSetFont, _tmpSetWrap, _tmpSetStyle, _tmpSetOutline;
 
     private static void InitTag()
@@ -182,6 +183,8 @@ internal sealed unsafe class RemoteAvatar
         if (_tagBroken || _tagText == 0) return;
         try
         {
+            if (Tweaks.NameTags != _tagShown) Unity.SetActive(Unity.ComponentGameObject(_tagText), _tagShown = Tweaks.NameTags);
+            if (!_tagShown) return;
             if (name != _tagName)
             {
                 _tagName = name;

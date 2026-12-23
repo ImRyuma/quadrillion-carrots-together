@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Everyone needs this version: it doesn't play together with 1.1.4 or older.
+
+- New: **Options** in the Multiplayer panel, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
+  earned, prices (upgrades, robots, sell points), tool damage, mandragora toughness, player speed and robot speed. In
+  multiplayer the host's values count for everyone. Coins won or saved this way stay in the host's saved world.
+- New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
+- Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
+
 ## 1.1.4 (2026-12-16)
 
 For the game's December 2026 update (the free expansion). Everyone needs the updated game and this version. Coming from

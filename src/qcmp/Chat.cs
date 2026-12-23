@@ -33,7 +33,7 @@ internal static unsafe class Chat
     {
         text = Clean(text);
         var net = Session.Net;
-        if (text.Length == 0 || net == null || !net.Connected) return false;
+        if (text.Length == 0 || net == null || !net.Connected || !Tweaks.ChatOn) return false;
         var ms = new MemoryStream(text.Length * 2 + 32);
         using (var w = new BinaryWriter(ms, Encoding.UTF8))
         {
@@ -66,6 +66,7 @@ internal static unsafe class Chat
 
     private static void Add(string who, string text, bool system, byte id = 0)
     {
+        if (!Tweaks.ChatOn) return;
         Lines.Add(new Line(who, text, NowMs, system, id));
         if (Lines.Count > MaxLines) Lines.RemoveRange(0, Lines.Count - MaxLines);
         Revision++;
@@ -175,7 +176,7 @@ internal static unsafe class Chat
             SendPending();
             var net = Session.Net;
             bool inWorld = net != null && Mod.InGameplay && !panelOpen;
-            _canOpen = inWorld && net!.Connected && CursorLocked();
+            _canOpen = inWorld && net!.Connected && Tweaks.ChatOn && CursorLocked();
             if (_canOpen && !_hinted) { _hinted = true; Notice("Press Enter to chat."); }
             if (_open && !_field && !inWorld) Close(); // left the world, or a menu came up
             if (_open && _field && !panelOpen) Close(); // the panel went away under the address box

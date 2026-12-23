@@ -52,7 +52,6 @@ internal static class Session
     private static bool _clientWorld; // we're (or were) in a host's world: keep saves redirected until the main menu
     private static long _lastFriendScanMs, _lastHostCheckMs;
     public static List<(ulong friend, string name, ulong lobby)> Friends = new();
-    public const int MaxPlayers = 8;
 
     public static string ClientSaveDir => Path.Combine(_modDir, "client-save");
 
@@ -96,6 +95,7 @@ internal static class Session
     {
         Net = net;
         Sync.Attach(net);
+        Tweaks.Refresh();
     }
 
     private static string MyName => _cfg.NameSet ? _cfg.Name : Steam.Ready && Steam.PersonaName.Length > 0 ? Steam.PersonaName : _cfg.Name;
@@ -232,7 +232,7 @@ internal static class Session
         if (!SteamMode || State != Phase.Idle) return;
         if (!Steam.TryInit()) { LastError = Steam.Error; return; }
         LastError = "";
-        _call = Steam.CreateLobby(MaxPlayers);
+        _call = Steam.CreateLobby(Tweaks.MaxPlayers);
         State = _call != 0 ? Phase.CreatingLobby : Phase.Idle;
         if (_call == 0) LastError = "Steam refused to create a lobby";
         Log.Info("session: creating a Steam lobby");
@@ -271,6 +271,7 @@ internal static class Session
             Net.Dispose();
             Net = null;
             Sync.Detach();
+            Tweaks.Refresh(); // back to our own options
         }
         if (Lobby != 0)
         {
@@ -291,6 +292,7 @@ internal static class Session
     {
         if (SteamMode) SteamTick(scene);
         IpTick();
+        Tweaks.Tick();
         if (Chat.FieldDone is string typed)
         {
             Chat.FieldDone = null;

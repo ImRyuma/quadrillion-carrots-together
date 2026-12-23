@@ -205,6 +205,7 @@ internal static unsafe partial class Sync
         var ok = ((delegate* unmanaged<nint, nint, nint, byte>)_completeSaleOrig)(self, id, method);
         try
         {
+            ScaleSale(before);
             float delta = (float)(LocalCoins() - before);
             if (delta != 0) Send(Ev.CoinsDelta, w => w.Write(delta));
         }
