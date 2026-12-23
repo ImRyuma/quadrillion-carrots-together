@@ -1,0 +1,219 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Qcmp;
+
+/// <summary>What a mod can call (examples/qcmod.h), and the check that everyone in a game runs the same mods.</summary>
+internal static unsafe partial class Mods
+{
+    /// <summary>QcModApi in examples/qcmod.h. Only ever add at the end, and raise Version.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct QcModApi
+    {
+        public uint Size, Version;
+        public nint ModDir;
+        public delegate* unmanaged<nint, void> Log;
+        public delegate* unmanaged<nint, nint, nint, nint> FindClass;
+        public delegate* unmanaged<nint, nint, int, nint> FindMethod;
+        public delegate* unmanaged<nint, nint, int> FieldOffset;
+        public delegate* unmanaged<nint, nint> MethodPointer;
+        public delegate* unmanaged<nint, nint, nint*, int> CreateHook;
+        public delegate* unmanaged<nint, int> OnFrame;
+        public delegate* unmanaged<int> IsHost, IsConnected;
+    }
+
+    private const int Ok = 0, BadArgument = 1, HookTaken = 2, HookFailed = 3, WrongThread = 4;
+
+    private static int _mainThread;
+    [ThreadStatic] private static string? _current; // the mod being called, for the log
+    private static readonly List<(string who, nint callback)> _frames = new();
+    private static readonly List<nint> _newHooks = new(); // made by the mod that is loading
+
+    private static string Who => _current ?? "mod";
+
+    /// <summary>The mod may keep the pointer, so this is never freed.</summary>
+    private static QcModApi* NewApi(string dir)
+    {
+        var api = (QcModApi*)NativeMemory.Alloc((nuint)sizeof(QcModApi));
+        *api = new QcModApi
+        {
+            Size = (uint)sizeof(QcModApi), Version = 1, ModDir = Marshal.StringToHGlobalUni(dir),
+            Log = &ApiLog, FindClass = &ApiFindClass, FindMethod = &ApiFindMethod, FieldOffset = &ApiFieldOffset,
+            MethodPointer = &ApiMethodPointer, CreateHook = &ApiCreateHook, OnFrame = &ApiOnFrame,
+            IsHost = &ApiIsHost, IsConnected = &ApiIsConnected,
+        };
+        return api;
+    }
+
+    /// <summary>Main thread, once per frame.</summary>
+    public static void Tick()
+    {
+        for (int i = 0; i < _frames.Count; i++)
+        {
+            _current = _frames[i].who;
+            ((delegate* unmanaged<void>)_frames[i].callback)();
+        }
+        _current = null;
+    }
+
+    private static string Str(nint utf8) => Marshal.PtrToStringUTF8(utf8) ?? "";
+
+    /// <summary>A lookup for a mod: no exception may cross into its code.</summary>
+    private static nint Ask(string what, nint failed, Func<nint> lookup)
+    {
+        try
+        {
+            if (Environment.CurrentManagedThreadId != _mainThread) throw new InvalidOperationException("not on the main thread");
+            return lookup();
+        }
+        catch (Exception e) { Log.Warn($"[{Who}] {what}: {e.Message}"); return failed; }
+    }
+
+    private static nint NotNull(nint p) => p != 0 ? p : throw new InvalidOperationException("null pointer");
+
+    [UnmanagedCallersOnly] private static void ApiLog(nint msg) => Log.Info($"[{Who}] {Str(msg)}");
+
+    [UnmanagedCallersOnly]
+    private static nint ApiFindClass(nint image, nint ns, nint name) =>
+        Ask("find_class", 0, () => Il2Cpp.Class(Str(image), Str(ns), Str(name)));
+
+    [UnmanagedCallersOnly]
+    private static nint ApiFindMethod(nint klass, nint name, int argc) =>
+        Ask("find_method", 0, () => Il2Cpp.Method(NotNull(klass), Str(name), argc));
+
+    [UnmanagedCallersOnly]
+    private static int ApiFieldOffset(nint klass, nint name) =>
+        (int)Ask("field_offset", -1, () => Il2Cpp.FieldOffset(NotNull(klass), Str(name)));
+
+    [UnmanagedCallersOnly]
+    private static nint ApiMethodPointer(nint method) => Ask("method_pointer", 0, () => Il2Cpp.MethodPointer(NotNull(method)));
+
+    [UnmanagedCallersOnly]
+    private static int ApiCreateHook(nint method, nint detour, nint* original)
+    {
+        if (method == 0 || detour == 0 || original == null) return BadArgument;
+        if (Environment.CurrentManagedThreadId != _mainThread) return WrongThread;
+        try
+        {
+            *original = Hooks.Install(method, detour, $"a method for {Who}");
+            _newHooks.Add(Il2Cpp.MethodPointer(method));
+            return Ok;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"[{Who}] create_hook: {e.Message}");
+            // 3 = MH_ERROR_ALREADY_CREATED: this mod, or another one, has the method already.
+            return e.Message.StartsWith("MH_CreateHook") && e.Message.EndsWith(" = 3") ? HookTaken : HookFailed;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static int ApiOnFrame(nint callback)
+    {
+        if (callback == 0) return BadArgument;
+        if (Environment.CurrentManagedThreadId != _mainThread) return WrongThread;
+        _frames.Add((Who, callback));
+        return Ok;
+    }
+
+    [UnmanagedCallersOnly] private static int ApiIsHost() => Session.Net is { IsHost: true } ? 1 : 0;
+    [UnmanagedCallersOnly] private static int ApiIsConnected() => Session.Net is { Connected: true } ? 1 : 0;
+
+    // ---------------------------------------------------------------- the same mods as the host
+
+    private const int MaxVersion = 16, MaxSentName = 48, MaxListed = 64, ShaSent = 8, MaxShown = 4;
+
+    private static List<Zip> SortedLoaded => Loaded.OrderBy(z => z.Name, StringComparer.Ordinal).ToList();
+    private static string SentName(string name) => name.Length <= MaxSentName ? name : name[..MaxSentName];
+
+    /// <summary>32 bytes that are equal exactly when two players run the same mods (also defined for none).</summary>
+    public static byte[] SetHash()
+    {
+        var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms); // its strings carry their length
+        var mods = SortedLoaded;
+        w.Write(mods.Count);
+        foreach (var z in mods) { w.Write(z.Name); w.Write(z.Version); w.Write(Convert.FromHexString(z.Sha)); }
+        w.Flush();
+        return SHA256.HashData(ms.ToArray());
+    }
+
+    /// <summary>Host: its loaded mods, as many as fit in the rest of the datagram that w is writing.</summary>
+    public static void WriteHostList(BinaryWriter w)
+    {
+        var mods = SortedLoaded;
+        long room = ReliableLink.MaxDatagram - w.BaseStream.Position - 3; // 3: the two counts
+        int fit = 0;
+        while (fit < Math.Min(mods.Count, MaxListed) &&
+               (room -= 2 + SentName(mods[fit].Name).Length + mods[fit].Version.Length + ShaSent) >= 0) fit++;
+        w.Write((byte)fit);
+        w.Write((ushort)(mods.Count - fit));
+        foreach (var z in mods.Take(fit))
+        {
+            w.Write(SentName(z.Name)); // ASCII and short, so the length is one byte
+            w.Write(z.Version);
+            w.Write(Convert.FromHexString(z.Sha), 0, ShaSent);
+        }
+    }
+
+    /// <summary>Client: what the host's list (WriteHostList) says is different here, for the panel. Never throws.</summary>
+    public static string ParseMismatch(BinaryReader r)
+    {
+        const string head = "Your mods don't match the host's";
+        var host = new List<(string name, string version, string sha)>();
+        int left;
+        try
+        {
+            int count = r.ReadByte();
+            left = r.ReadUInt16();
+            if (count > MaxListed) throw new InvalidDataException("too many mods");
+            for (int i = 0; i < count; i++)
+                host.Add((ReadText(r, MaxSentName), ReadText(r, MaxVersion), Convert.ToHexStringLower(ReadExactly(r, ShaSent))));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException)
+        {
+            Log.Warn($"mods: bad list from the host: {e.Message}");
+            return head + ", and its list can't be read. Ask the host which mods it uses.";
+        }
+
+        var diffs = new List<string>();
+        foreach (var (name, version, sha) in host)
+        {
+            bool SameName(Zip z) => SentName(z.Name) == name;
+            if (Loaded.Any(z => SameName(z) && z.Sha.StartsWith(sha))) continue;
+            var here = _zips.Find(z => z.Problem.Length == 0 && SameName(z) && z.Sha.StartsWith(sha));
+            var other = Loaded.Find(SameName) ?? _zips.Find(z => z.Problem.Length == 0 && SameName(z));
+            diffs.Add($"{name} {version}: " + (
+                here != null ? _failed.ContainsKey(here.Sha) ? "didn't load here" : On(here) ? "needs a game restart here" : "turned off here"
+                : other == null ? "missing here"
+                : other.Version != version ? $"you have {other.Version}"
+                : "your file is different"));
+        }
+        // With an incomplete list, what isn't on it may still be on the host.
+        if (left == 0)
+            foreach (var z in Loaded)
+                if (!host.Any(h => h.name == SentName(z.Name))) diffs.Add($"{SentName(z.Name)} {z.Version}: not on the host");
+
+        var text = new StringBuilder(head).Append('.');
+        foreach (var d in diffs.Take(MaxShown)) text.Append('\n').Append(d);
+        if (diffs.Count > MaxShown) text.Append($"\nand {diffs.Count - MaxShown} more");
+        if (left > 0) text.Append($"\nThe host has {left} more mods that aren't listed here.");
+        return text.Append("\nUse the same mods as the host, then restart the game.").ToString();
+    }
+
+    private static byte[] ReadExactly(BinaryReader r, int count)
+    {
+        var b = r.ReadBytes(count);
+        return b.Length == count ? b : throw new EndOfStreamException("cut short");
+    }
+
+    /// <summary>Text from another player: only what a mod name or version can have, so no control characters or tags.</summary>
+    private static string ReadText(BinaryReader r, int max)
+    {
+        int length = r.ReadByte();
+        if (length > max) throw new InvalidDataException("text too long");
+        return new string(Encoding.ASCII.GetString(ReadExactly(r, length))
+            .Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.').ToArray());
+    }
+}

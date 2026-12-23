@@ -1,0 +1,422 @@
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Qcmp;
+
+/// <summary>
+/// The mod loader (docs/MODS.md). Players put .zip mods in QCMP\mods and turn them on in the panel. A mod is a native
+/// DLL with the player's full rights, so it stays off until the player turns on that exact file (by its SHA-256), and
+/// it's loaded at the next game start. Mods are never downloaded, received or sent: the host only compares lists.
+/// </summary>
+internal static unsafe partial class Mods
+{
+    private const int MaxZips = 100, MaxEntries = 1000, MaxManifest = 64 * 1024;
+    internal const long MaxZip = 64 << 20, MaxDll = 64 << 20, MaxTotal = 256 << 20;
+
+    /// <summary>One zip of the mods folder, as it was at the last scan.</summary>
+    internal sealed class Zip
+    {
+        public string File = "", Sha = "", Name = "", Version = "";
+        public string Problem = ""; // why it can't be used
+        public string Note = "";
+    }
+
+    /// <summary>A problem to show to the player.</summary>
+    private sealed class ModException(string message) : Exception(message);
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint LoadLibraryExW(string path, nint file, uint flags);
+    [DllImport("kernel32")] private static extern int SetThreadErrorMode(uint mode, uint* old);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern nint ShellExecuteW(nint hwnd, string verb, string file, string? args, string? dir, int show);
+
+    private static string _dir = "";
+    private static string StateFile => Path.Combine(_dir, "enabled.txt");
+    private static string Marker => Path.Combine(_dir, ".loading");
+
+    private static List<Zip> _zips = new();
+    private static readonly Dictionary<string, string> _enabled = new(); // SHA-256 -> zip name when it was turned on
+    private static readonly HashSet<string> _started = new();            // SHA-256 of what this run tried to load
+    private static readonly Dictionary<string, string> _failed = new();  // SHA-256 -> why it didn't load
+    /// <summary>The mods running in this game. Doesn't change after boot.</summary>
+    internal static readonly List<Zip> Loaded = new();
+    private static string _crashed = "", _message = "";
+    private static int _page;
+
+    private static bool On(Zip z) => _enabled.ContainsKey(z.Sha);
+
+    // ---------------------------------------------------------------- loading
+
+    /// <summary>Main thread, at the end of boot: loads the mods the player turned on. Never throws.</summary>
+    public static void LoadEnabled(string modDir)
+    {
+        _dir = Path.GetFullPath(Path.Combine(modDir, "mods"));
+        _mainThread = Environment.CurrentManagedThreadId;
+        try
+        {
+            Directory.CreateDirectory(_dir);
+            ReadState();
+            if (!CheckMarker()) return;
+            Scan();
+            foreach (var z in _zips)
+                if (z.Problem.Length == 0 && On(z)) { _started.Add(z.Sha); Load(z); }
+            CleanCache();
+            Log.Info($"mods: {_zips.Count} in the folder, {_enabled.Count} on, {Loaded.Count} loaded");
+        }
+        catch (Exception e)
+        {
+            Log.Error("mods", e);
+            _message = "Something went wrong with the mods folder: see the log.";
+        }
+    }
+
+    /// <summary>A marker left behind means the game died while loading that mod: turn it off. False = load nothing now.</summary>
+    private static bool CheckMarker()
+    {
+        if (!File.Exists(Marker)) return true;
+        string text;
+        try { text = File.ReadAllText(Marker); }
+        catch (IOException)
+        {
+            // Still held open: another copy of the game is loading that mod right now.
+            _message = "Mods weren't loaded: another copy of the game was starting.";
+            Log.Warn("mods: " + _message);
+            return false;
+        }
+        int space = text.IndexOf(' ');
+        _crashed = space > 0 ? text[(space + 1)..] : "A mod";
+        Log.Warn($"mods: the game stopped while loading {_crashed}: turned off");
+        if (space > 0) _enabled.Remove(text[..space]);
+        if (Save()) File.Delete(Marker);
+        return true;
+    }
+
+    private static void Load(Zip z)
+    {
+        _current = z.Name;
+        _newHooks.Clear();
+        try
+        {
+            using var hold = Extract(z); // held open: nobody can swap the file between the check and the load
+            var marker = new FileStream(Marker, FileMode.Create, FileAccess.Write, FileShare.None);
+            try
+            {
+                marker.Write(Encoding.UTF8.GetBytes($"{z.Sha} {z.Name} {z.Version}"));
+                marker.Flush(true);
+                Log.Info($"mods: loading {z.Name} {z.Version} ({z.File}, {z.Sha})");
+                Start(hold.Name);
+            }
+            finally { marker.Dispose(); File.Delete(Marker); } // doesn't run if the mod takes the game down
+            Loaded.Add(z);
+            Log.Info($"mods: {z.Name} {z.Version} loaded");
+        }
+        catch (Exception e)
+        {
+            _failed[z.Sha] = e is ModException ? e.Message : "couldn't be loaded, see the log";
+            Log.Error($"mods: {z.Name} {z.Version} not loaded", e);
+            // Its DLL stays in memory, but nothing calls it any more.
+            _frames.RemoveAll(f => f.who == z.Name);
+            foreach (var target in _newHooks) Hooks.Api.DisableHook(target);
+        }
+        _current = null;
+    }
+
+    private static void Start(string dll)
+    {
+        uint old;
+        SetThreadErrorMode(1, &old); // SEM_FAILCRITICALERRORS: no "Bad Image" message box over the game
+        // LOAD_LIBRARY_SEARCH_SYSTEM32 only: neither the current directory nor PATH can supply its imports.
+        var h = LoadLibraryExW(dll, 0, 0x800);
+        int error = Marshal.GetLastPInvokeError();
+        SetThreadErrorMode(old, null);
+        if (h == 0)
+            throw new ModException(error switch
+            {
+                193 => "its DLL isn't a 64-bit Windows DLL",
+                126 => "its DLL needs another DLL that isn't there",
+                _ => $"Windows can't load its DLL (error {error})",
+            });
+        if (!NativeLibrary.TryGetExport(h, "qcmod_init", out var init))
+            throw new ModException("not a mod for this loader (no qcmod_init)");
+        int rc = ((delegate* unmanaged<QcModApi*, int>)init)(NewApi(Path.GetDirectoryName(dll)!));
+        if (rc != 0) throw new ModException($"it reported error {rc}");
+    }
+
+    /// <summary>Puts the mod's DLL in .cache\SHA-256\ unless it's there already, and opens it once it's checked.</summary>
+    private static FileStream Extract(Zip z)
+    {
+        using var s = Open(Path.Combine(_dir, z.File));
+        if (Hash(s) != z.Sha) throw new ModException("the zip changed while the game was starting");
+        using var zip = new ZipArchive(s, ZipArchiveMode.Read);
+        var (manifest, dll) = Contents(zip);
+        var code = ReadCapped(dll, MaxDll);
+        var wanted = SHA256.HashData(code);
+        var dir = Path.Combine(_dir, ".cache", z.Sha);
+        // Our own file names, never the zip's.
+        var path = Path.Combine(dir, "mod.dll");
+        if (File.Exists(path))
+        {
+            var there = Open(path);
+            if (SHA256.HashData(there).AsSpan().SequenceEqual(wanted)) return there;
+            there.Dispose();
+            Log.Warn($"mods: {path} isn't what's in the zip: extracting it again");
+        }
+        var tmp = Path.Combine(_dir, ".cache", $"tmp-{Environment.ProcessId}");
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        Directory.CreateDirectory(tmp);
+        File.WriteAllBytes(Path.Combine(tmp, "manifest.json"), ReadCapped(manifest, MaxManifest));
+        File.WriteAllBytes(Path.Combine(tmp, "mod.dll"), code);
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        Directory.Move(tmp, dir);
+        var file = Open(path);
+        if (SHA256.HashData(file).AsSpan().SequenceEqual(wanted)) return file;
+        file.Dispose();
+        throw new ModException("its extracted DLL was changed by something else");
+    }
+
+    /// <summary>Extracted copies of zips that are gone.</summary>
+    private static void CleanCache()
+    {
+        var cache = new DirectoryInfo(Path.Combine(_dir, ".cache"));
+        if (!cache.Exists) return;
+        foreach (var d in cache.GetDirectories())
+            if (!_zips.Any(z => z.Sha == d.Name))
+                try { d.Delete(recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Warn($"mods: can't remove {d.FullName}: {e.Message}"); }
+    }
+
+    // ---------------------------------------------------------------- the folder
+
+    private static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    private static string Hash(Stream s)
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(s));
+        s.Position = 0;
+        return hash;
+    }
+
+    private static void Scan()
+    {
+        var zips = new DirectoryInfo(_dir).GetFiles("*.zip").OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxZips).Select(f => Read(f.FullName)).ToList();
+        // Of two zips of the same mod, the one that's on counts.
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var z in zips.Where(z => z.Problem.Length == 0).OrderByDescending(On).ToList())
+            if (!names.Add(z.Name)) z.Problem = "another zip here is the same mod";
+        bool changed = false;
+        foreach (var (sha, file) in _enabled.ToList())
+        {
+            if (zips.Any(z => z.Problem.Length == 0 && z.Sha == sha)) continue;
+            _enabled.Remove(sha);
+            changed = true;
+            Log.Warn($"mods: {file} is gone or has changed since it was turned on: off");
+            if (zips.Find(z => z.File == file) is { } now) now.Note = "the file has changed, so it's off again";
+        }
+        _zips = zips;
+        if (changed) Save();
+    }
+
+    private static Zip Read(string path)
+    {
+        var z = new Zip { File = Path.GetFileName(path) };
+        try
+        {
+            using var s = Open(path);
+            if (s.Length > MaxZip) throw new ModException("larger than 64 MB");
+            z.Sha = Hash(s);
+            using var zip = new ZipArchive(s, ZipArchiveMode.Read);
+            var (manifest, _) = Contents(zip);
+            (z.Name, z.Version) = ParseManifest(ReadCapped(manifest, MaxManifest));
+        }
+        catch (ModException e) { z.Problem = e.Message; }
+        catch (Exception e) { z.Problem = "not a readable zip file"; Log.Warn($"mods: {z.File}: {e.Message}"); }
+        if (z.Problem.Length > 0) Log.Info($"mods: {z.File} can't be used: {z.Problem}");
+        return z;
+    }
+
+    private static (ZipArchiveEntry manifest, ZipArchiveEntry dll) Contents(ZipArchive zip)
+    {
+        if (zip.Entries.Count > MaxEntries) throw new ModException($"more than {MaxEntries} files in it");
+        ZipArchiveEntry? manifest = null, dll = null;
+        long total = 0;
+        foreach (var e in zip.Entries)
+        {
+            var name = e.FullName.Replace('\\', '/');
+            if (UnsafeName(name)) throw new ModException("unsafe file name in it");
+            if (e.Length is < 0 or > MaxTotal || (total += e.Length) > MaxTotal) throw new ModException("larger than 256 MB unpacked");
+            if (name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+                manifest = manifest == null ? e : throw new ModException("several manifest.json");
+            else if (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                if (dll != null) throw new ModException("several DLLs");
+                if (name.Contains('/') && !name.StartsWith("plugins/", StringComparison.OrdinalIgnoreCase))
+                    throw new ModException("its DLL must be at the top or in plugins");
+                if (e.Length > MaxDll) throw new ModException("its DLL is larger than 64 MB");
+                dll = e;
+            }
+        }
+        if (manifest == null) throw new ModException("no manifest.json");
+        return (manifest, dll ?? throw new ModException("no DLL"));
+    }
+
+    /// <summary>No such name is ever used as a path, but a zip that has one is up to no good.</summary>
+    private static bool UnsafeName(string name) =>
+        name.StartsWith('/') || name.Any(c => c is ':' or < ' ') || name.Split('/').Any(part =>
+        {
+            var stem = part.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+            return part == ".." || stem is "CON" or "PRN" or "AUX" or "NUL" ||
+                   stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && char.IsNumber(stem[3]);
+        });
+
+    /// <summary>The sizes in a zip can lie: count what comes out.</summary>
+    private static byte[] ReadCapped(ZipArchiveEntry entry, long max)
+    {
+        using var s = entry.Open();
+        var result = new MemoryStream();
+        var buf = new byte[81920];
+        int n;
+        while ((n = s.Read(buf)) > 0)
+        {
+            if (result.Length + n > max) throw new ModException($"{entry.Name} is too large");
+            result.Write(buf, 0, n);
+        }
+        return result.ToArray();
+    }
+
+    private static (string name, string version) ParseManifest(byte[] json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(new MemoryStream(json)); // the stream overload accepts a byte order mark
+            string Get(string key) => doc.RootElement.GetProperty(key).GetString() ?? "";
+            string name = Get("name"), version = Get("version_number");
+            // Thunderstore's own rules. They also keep both safe to show in the panel and to send.
+            if (name.Length is 0 or > 128 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+                throw new ModException("bad name in manifest.json (letters, digits and _ only)");
+            var parts = version.Split('.');
+            if (version.Length > MaxVersion || parts.Length != 3 || !parts.All(p => p.Length > 0 && p.All(char.IsAsciiDigit)))
+                throw new ModException("bad version_number in manifest.json (like 1.0.0)");
+            return (name, version);
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new ModException("manifest.json can't be read, or has no name or version_number");
+        }
+    }
+
+    private static void ReadState()
+    {
+        if (!File.Exists(StateFile)) return;
+        foreach (var line in File.ReadAllLines(StateFile))
+            if (line.Length > 65 && line[64] == ' ') _enabled[line[..64]] = line[65..];
+    }
+
+    private static bool Save()
+    {
+        try
+        {
+            File.WriteAllLines(StateFile + ".tmp", _enabled.Select(e => $"{e.Key} {e.Value}"));
+            File.Move(StateFile + ".tmp", StateFile, overwrite: true);
+            _message = "";
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("mods: can't save", e);
+            _message = "Couldn't save which mods are on: see the log.";
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------- the panel page
+
+    /// <summary>The panel's Mods page: adds at most maxButtons buttons (3 or more) and returns the text above them.</summary>
+    public static string Page(List<(string label, Action action)> items, int maxButtons)
+    {
+        int room = maxButtons - 2, pages = 1;
+        if (_zips.Count > room)
+        {
+            room = Math.Max(1, room - 1);
+            pages = (_zips.Count + room - 1) / room;
+        }
+        if (_page >= pages) _page = 0;
+        var status = new StringBuilder(_zips.Count == 0
+            ? "No mods yet: put .zip mods in the mods folder, then press Refresh."
+            : "A mod can do anything on your PC: only turn on mods you trust.");
+        if (_crashed.Length > 0) status.Append($"\n{_crashed} crashed the game while loading, so it's off.");
+        if (_message.Length > 0) status.Append('\n').Append(_message);
+        if (RestartNeeded) status.Append("\nRestart the game to apply.");
+        foreach (var z in _zips.Skip(_page * room).Take(room))
+        {
+            bool bad = z.Problem.Length > 0;
+            var why = bad ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note);
+            var title = bad ? Cut(z.File, 24) : $"{Cut(z.Name, 20)} {z.Version}";
+            if (why.Length > 0) status.Append($"\n{title}: {why}.");
+            // An unusable one has nothing to turn on: its button looks at the folder again.
+            items.Add(($"{(bad ? "[!]" : On(z) ? "[ON]" : "[OFF]")} {title}", bad ? Refresh : () => Toggle(z)));
+        }
+        if (pages > 1) items.Add(($"More mods ({_page + 1}/{pages})", () => _page++));
+        items.Add(("Open mods folder", OpenFolder));
+        items.Add(("Refresh", Refresh));
+        return status.ToString();
+    }
+
+    private static bool RestartNeeded => !_started.SetEquals(_enabled.Keys);
+
+    private static string Cut(string s, int max) => s.Length <= max ? s : s[..(max - 3)] + "...";
+
+    private static void Toggle(Zip z)
+    {
+        bool was = _enabled.Remove(z.Sha, out var file);
+        if (!was) _enabled[z.Sha] = z.File;
+        z.Note = "";
+        if (Save()) Log.Info($"mods: {z.Name} {z.Version} turned {(was ? "off" : "on")}");
+        else if (was) _enabled[z.Sha] = file!;
+        else _enabled.Remove(z.Sha);
+    }
+
+    private static void Refresh()
+    {
+        _message = "";
+        try { Directory.CreateDirectory(_dir); Scan(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("mods: refresh", e);
+            _message = "Can't read the mods folder: see the log.";
+        }
+    }
+
+    private static void OpenFolder()
+    {
+        // On its own thread: Explorer can take a while, and the shell wants an STA thread.
+        var t = new Thread(() =>
+        {
+            try { Directory.CreateDirectory(_dir); ShellExecuteW(0, "explore", _dir, null, null, 1); }
+            catch (Exception e) { Log.Error("mods: open folder", e); }
+        }) { IsBackground = true, Name = "qcmp-explorer" };
+        t.TrySetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+
+    /// <summary>Control port.</summary>
+    public static void WriteState(Utf8JsonWriter w)
+    {
+        w.WriteBoolean("mods_restart", RestartNeeded);
+        w.WriteString("mods_crashed", _crashed);
+        w.WriteStartArray("mods");
+        foreach (var z in _zips)
+        {
+            w.WriteStartObject();
+            w.WriteString("file", z.File);
+            w.WriteString("name", z.Name);
+            w.WriteString("version", z.Version);
+            w.WriteBoolean("on", z.Problem.Length == 0 && On(z));
+            w.WriteBoolean("loaded", Loaded.Any(l => l.Sha == z.Sha));
+            w.WriteString("problem", z.Problem.Length > 0 ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note));
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+}
