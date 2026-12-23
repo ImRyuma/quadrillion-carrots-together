@@ -80,9 +80,9 @@ public static unsafe class Mod
             while (!Il2Cpp.TryBind()) Thread.Sleep(1);
             Log.Info($"GameAssembly.dll loaded after {sw.ElapsedMilliseconds} ms");
             if (Il2Cpp.IsInitialized) Log.Warn("il2cpp already initialized when we got here (late attach)");
-            _runtimeInvokeOrig = Hooks.InstallAt(Il2Cpp.RuntimeInvokeExport,
-                (nint)(delegate* unmanaged<nint, nint, void**, nint*, nint>)&RuntimeInvokeHook, "il2cpp_runtime_invoke");
-            Il2Cpp.UseRuntimeInvoke(_runtimeInvokeOrig);
+            Hooks.InstallAt(Il2Cpp.RuntimeInvokeExport,
+                (nint)(delegate* unmanaged<nint, nint, void**, nint*, nint>)&RuntimeInvokeHook, "il2cpp_runtime_invoke",
+                orig => { _runtimeInvokeOrig = orig; Il2Cpp.UseRuntimeInvoke(orig); });
         }
         catch (Exception e)
         {

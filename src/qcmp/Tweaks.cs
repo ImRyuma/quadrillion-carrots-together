@@ -166,8 +166,8 @@ internal static class Tweaks
 /// (Boxes.cs).</summary>
 internal static unsafe partial class Sync
 {
-    private static nint _nextLevelCostOrig, _unlockedCostOrig, _robotPriceOrig, _sellPointPriceOrig, _toolDamageOrig,
-        _mandraDamage1Orig, _mandraDamageNext, _speedWithBonusOrig, _setTravelSpeed, _setTravelSpeedOrig, _upgradeGetCurrency;
+    private static nint _robotPriceOrig, _sellPointPriceOrig, _toolDamageOrig,
+        _mandraDamage1Orig, _mandraDamageNext, _maxSpeedOrig, _setTravelSpeed, _setTravelSpeedOrig, _upgradeGetCurrency;
     private static List<(nint klass, nint method)>? _gameMethods;
 
     private static void InitTweaks()
@@ -176,10 +176,6 @@ internal static unsafe partial class Sync
         var player = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots", "PlayerCharacter");
         var hooks = new (int option, nint klass, string name, string[] types, string signature, Action<nint> install)[]
         {
-            (Option.Prices, _upgradeClass, "GetNextLevelCost", [], $"{F}()", m => _nextLevelCostOrig = Hooks.Install(m,
-                (nint)(delegate* unmanaged<nint, nint, float>)&NextLevelCostHook, "Upgrade.GetNextLevelCost")),
-            (Option.Prices, _upgradeClass, "GetUnlockedLevelsCost", [], $"{F}()", m => _unlockedCostOrig = Hooks.Install(m,
-                (nint)(delegate* unmanaged<nint, nint, float>)&UnlockedCostHook, "Upgrade.GetUnlockedLevelsCost")),
             (Option.Prices, _worldServiceClass, "GetRobotPurchasePrice", [RobotType, F], $"{F}(System.Int32, {F})", m => _robotPriceOrig = Hooks.Install(m,
                 (nint)(delegate* unmanaged<nint, int, float, nint, float>)&RobotPriceHook, "WorldService.GetRobotPurchasePrice")),
             (Option.Prices, _worldServiceClass, "GetSellPointPurchasePrice", [F], $"{F}({F})", m => _sellPointPriceOrig = Hooks.Install(m,
@@ -194,8 +190,9 @@ internal static unsafe partial class Sync
                 _mandraDamageNext = _mandraDamageOrig;
                 _mandraDamageOrig = (nint)(delegate* unmanaged<nint, float, byte, nint, float>)&ToughMandragora;
             }),
-            (Option.PlayerSpeed, player, "GetSpeedWithBonus", [F], $"{F}({F})", m => _speedWithBonusOrig = Hooks.Install(m,
-                (nint)(delegate* unmanaged<nint, float, nint, float>)&SpeedWithBonusHook, "PlayerCharacter.GetSpeedWithBonus")),
+            // Not GetSpeedWithBonus: the compiler has copied it into its callers, so a hook there never runs.
+            (Option.PlayerSpeed, player, "GetMaxSpeed", [], $"{F}()", m => _maxSpeedOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, nint, float>)&MaxSpeedHook, "PlayerCharacter.GetMaxSpeed")),
             (Option.RobotSpeed, _robotClass, "SetTravelSpeed", [F], $"System.Void({F})", m => _setTravelSpeedOrig = Hooks.Install(_setTravelSpeed = m,
                 (nint)(delegate* unmanaged<nint, float, nint, void>)&SetTravelSpeedHook, "Robot.SetTravelSpeed")),
         };
@@ -203,10 +200,18 @@ internal static unsafe partial class Sync
         {
             try
             {
-                if (option.Key == Option.Prices) _upgradeGetCurrency = Il2Cpp.Method(_upgradeClass, "get_Currency", 0);
+                List<nint> next = [], unlocked = [];
+                if (option.Key == Option.Prices)
+                {
+                    _upgradeGetCurrency = Il2Cpp.Method(_upgradeClass, "get_Currency", 0);
+                    next = UpgradeCode("GetNextLevelCost", NextCostOrig);
+                    unlocked = UpgradeCode("GetUnlockedLevelsCost", UnlockedCostOrig);
+                }
                 // All of an option's methods are checked before the first is hooked: half an option is worse than none.
                 foreach (var (h, m) in option.Select(h => (h, CheckedMethod(h.option, h.klass, h.name, h.types, h.signature))).ToList())
                     h.install(m);
+                HookUpgrades(next, NextCostOrig, (nint)(delegate* unmanaged<nint, nint, float>)&NextLevelCostHook, "GetNextLevelCost");
+                HookUpgrades(unlocked, UnlockedCostOrig, (nint)(delegate* unmanaged<nint, nint, float>)&UnlockedCostHook, "GetUnlockedLevelsCost");
             }
             catch (Exception e)
             {
@@ -243,6 +248,48 @@ internal static unsafe partial class Sync
             }
         }
         return m;
+    }
+
+    // What an upgrade costs is abstract in Upgrade: the code is in the classes derived from it, and several of them can
+    // share one. So every piece of code is hooked once, and the upgrade's class says which original to go on to.
+    private static readonly Dictionary<nint, nint> NextCostOrig = new(), UnlockedCostOrig = new();
+
+    /// <summary>Fills byClass with the code each kind of upgrade runs for this method, and returns the distinct ones.</summary>
+    private static List<nint> UpgradeCode(string name, Dictionary<nint, nint> byClass)
+    {
+        var isAbstract = (delegate* unmanaged<nint, byte>)Il2Cpp.Export("il2cpp_class_is_abstract");
+        var isGeneric = (delegate* unmanaged<nint, byte>)Il2Cpp.Export("il2cpp_class_is_generic");
+        var getMethod = (delegate* unmanaged<nint, byte*, int, nint>)Il2Cpp.Export("il2cpp_class_get_method_from_name");
+        var getName = (delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_method_get_name");
+        var now = (byte*)getName(Il2Cpp.Method(_upgradeClass, name, 0));
+        var stub = Il2Cpp.MethodPointer(Il2Cpp.Method(_upgradeClass, name, 0));
+        _gameMethods ??= GameMethods(_upgradeClass);
+        foreach (var k in _gameMethods.Select(g => g.klass).Distinct())
+        {
+            if (!Il2Cpp.IsSubclass(k, _upgradeClass) || isAbstract(k) != 0 || isGeneric(k) != 0) continue;
+            var m = getMethod(k, now, 0);
+            var code = m == 0 ? 0 : Il2Cpp.MethodPointer(m);
+            // The second field is what a virtual call runs.
+            if (code == 0 || code == stub || Signature(m) != "System.Single()" || ((nint*)m)[1] != code)
+                throw new InvalidOperationException($"{Il2Cpp.ClassName(k)}.{name} can't be hooked");
+            byClass[k] = code;
+        }
+        if (byClass.Count == 0) throw new InvalidOperationException($"no upgrade has {name}");
+        var codes = byClass.Values.Distinct().ToList();
+        var currentName = Marshal.PtrToStringUTF8((nint)now);
+        foreach (var (k, m) in _gameMethods)
+            if (codes.Contains(Il2Cpp.MethodPointer(m)) && !(Il2Cpp.IsSubclass(k, _upgradeClass) && MethodName(m) == currentName))
+                throw new InvalidOperationException($"{name} shares its code with {Il2Cpp.ClassName(k)}.{MethodName(m)}");
+        return codes;
+    }
+
+    private static void HookUpgrades(List<nint> codes, Dictionary<nint, nint> byClass, nint detour, string name)
+    {
+        foreach (var code in codes)
+            Hooks.InstallAt(code, detour, $"Upgrade.{name}", orig =>
+            {
+                foreach (var k in byClass.Keys.ToList()) if (byClass[k] == code) byClass[k] = orig;
+            });
     }
 
     private static List<(nint klass, nint method)> GameMethods(nint anyClass)
@@ -319,14 +366,14 @@ internal static unsafe partial class Sync
     private static float NextLevelCostHook(nint self, nint method)
     {
         _priceDepth++;
-        return PricedUpgrade(self, ((delegate* unmanaged<nint, nint, float>)_nextLevelCostOrig)(self, method));
+        return PricedUpgrade(self, ((delegate* unmanaged<nint, nint, float>)NextCostOrig[Il2Cpp.ObjectClass(self)])(self, method));
     }
 
     [UnmanagedCallersOnly]
     private static float UnlockedCostHook(nint self, nint method)
     {
         _priceDepth++;
-        return PricedUpgrade(self, ((delegate* unmanaged<nint, nint, float>)_unlockedCostOrig)(self, method));
+        return PricedUpgrade(self, ((delegate* unmanaged<nint, nint, float>)UnlockedCostOrig[Il2Cpp.ObjectClass(self)])(self, method));
     }
 
     [UnmanagedCallersOnly]
@@ -377,8 +424,8 @@ internal static unsafe partial class Sync
     // ---------------------------------------------------------------- speed
 
     [UnmanagedCallersOnly]
-    private static float SpeedWithBonusHook(nint self, float speed, nint method) =>
-        ((delegate* unmanaged<nint, float, nint, float>)_speedWithBonusOrig)(self, speed, method) * Tweaks.Active(Option.PlayerSpeed);
+    private static float MaxSpeedHook(nint self, nint method) =>
+        ((delegate* unmanaged<nint, nint, float>)_maxSpeedOrig)(self, method) * Tweaks.Active(Option.PlayerSpeed);
 
     /// <summary>The speed the game last gave each robot (object → gchandle, speed), to apply a changed multiplier at once.</summary>
     private static readonly Dictionary<nint, (nint handle, float speed)> RobotTravel = new();

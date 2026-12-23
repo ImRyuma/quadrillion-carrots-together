@@ -182,6 +182,7 @@ internal static unsafe partial class Sync
                 case Ev.CoinsDelta:
                 {
                     var delta = r.ReadSingle();
+                    if (!float.IsFinite(delta)) { Log.Warn($"coins {delta} from {origin} ignored"); return; } // NaN would stay in the wallet and the save
                     var inv = Inventory();
                     if (inv == 0) { Log.Warn($"coins {delta:+0.##;-0.##} from {origin} dropped: no inventory"); return; }
                     var stat = *(nint*)(inv + _invCoinsOff);

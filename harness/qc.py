@@ -414,7 +414,7 @@ def _common_lock_path() -> str:
 SHARED_TESTS = ["presence", "economy", "carrots", "tool", "join", "world", "popup", "interactables", "avatar", "inventory",
                 "purchases", "flight", "boxes", "boxjoin", "robots", "robotcarry", "robotcollect", "propeller", "beacon",
                 "elevator", "hatch", "explosion", "blastpickup", "drops", "fieldsettle", "settlebig", "pause",
-                "creatures", "chat", "bigjoin", "reconnect"]  # reconnect stops the hosting: keep it last
+                "creatures", "chat", "tweaks", "bigjoin", "reconnect"]  # reconnect stops the hosting: keep it last
 OWN_LAUNCH_TESTS = ["safety", "ipjoin"]
 OFFLINE_TESTS = ["install", "setup"]
 GAME_TESTS = SHARED_TESTS + OWN_LAUNCH_TESTS
