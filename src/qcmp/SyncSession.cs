@@ -28,7 +28,7 @@ internal static unsafe partial class Sync
             var save = Il2Cpp.Invoke(_gameGetSave, 0);
             if (save == 0) return;
             byte has = File.Exists(Mod.WorldSavePath) ? (byte)1 : (byte)0;
-            if (has != 0) Il2Cpp.Invoke(_saveTryReadWorld, save);
+            if (has != 0) Il2Cpp.Invoke(_saveTryReadWorld, save, (nint)(&has)); // requireExisting: without it the game reads a null argument
             Il2Cpp.Invoke(_saveSetHasSavedWorld, save, (nint)(&has));
             Log.Info($"save reloaded from {Mod.WorldSavePath} (exists={has})");
         }
