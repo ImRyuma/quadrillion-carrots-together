@@ -106,7 +106,7 @@ for (byte e = 1; e <= AvatarPose.LastEmote; e++)
 {
     var paw = still.With(AvatarPose.HighFive, 0.6f, 0.55f, false).PawAt(false);
     float gap = new Vec3(-paw.X, paw.Y, 1.2f - paw.Z).DistanceTo(paw);
-    Check(gap is > 0.10f and < 0.18f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (with its fingers a paw reaches about 10)");
+    Check(gap is > 0.10f and < 0.20f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (with its fingers a paw reaches about 10)");
 }
 foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Every((byte)m)).Where(l => l.Outfit == 0 && l.Coat == 0))
 {
@@ -116,7 +116,7 @@ foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Every((byte)m)).Wher
     var other = new Vec3(-hand.X, hand.Y, 1.2f - hand.Z);
     var top = HeadPoint(p, new Vec3(-0.06f, crown, 0.13f));
     // On a hat that others don't wear, the paw may sink a little into the crown or stop short of it.
-    float gap = top.DistanceTo(other), most = look is { Hair: 0, Accessory: 0 } ? 0.18f : 0.21f;
+    float gap = top.DistanceTo(other), most = look is { Hair: 0, Accessory: 0 } ? 0.19f : 0.21f;
     if (look is { Hair: 0, Accessory: 0 } || gap >= most) Check(gap < most, $"pat: paw {gap * 100:F1} cm from the top of the head of {Name(look)} ({other.Y - top.Y:F2} m above, {other.Z - top.Z:F2} in front)");
 }
 

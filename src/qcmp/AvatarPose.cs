@@ -48,7 +48,7 @@ internal struct AvatarPose
         p.Body.X = 12f * m.Crouch + digBow * 0.5f + 6f * walk * (m.Speed > 6 ? 1 : 0);
         p.LegL.X = sw + legBend - 20f * m.Air;
         p.LegR.X = -sw + legBend + 25f * m.Air;
-        p.Tail.X = MathF.Sin(m.Time * 2.1f) * 4f - 14f * walk + 13f * m.Air;
+        p.Tail.X = MathF.Sin(m.Time * 2.1f) * 4f - (m.Speed > 6 ? 0 : 14f) * walk + 13f * m.Air; // up when it sprints, out of the way of the legs
         p.Tail.Y = MathF.Sin(m.Time * 1.7f) * 12f + MathF.Sin(m.Phase) * 10f * walk;
 
         // Head follows the camera pitch (positive pitch looks down).
@@ -60,7 +60,8 @@ internal struct AvatarPose
         // a pulling/digging motion while the tool is in use.
         float sway = MathF.Sin(m.Time * 1.6f) * 3f;
         float armL = -sw * 0.9f - 30f * m.Air, armR = sw * 0.9f - 30f * m.Air;
-        float armLz = -6f - sway - 35f * m.Air, armRz = 6f + sway + 35f * m.Air;
+        float wide = 6f + sway + 35f * m.Air + (m.Speed > 6 ? 5f * walk : 0);
+        float armLz = -wide, armRz = wide;
         if (m.Holding)
         {
             armR = -70f + pitch * 0.5f;
@@ -204,12 +205,13 @@ internal struct AvatarPose
             case HighFive: // the paws meet at 0.45 s
                 float swing = Ease(t, 0.25f, 0.45f), back = Ease(t, 0.8f, 1.15f);
                 float near = swing * (1 - back);
-                p.At = new Vec3(p.At.X, p.At.Y + 0.05f * near, 0.135f * near);
+                p.At = new Vec3(p.At.X, p.At.Y + 0.05f * near, 0.110f * near);
                 p.LegRise -= 0.05f * near;
                 p.Body.Y += Mix(16f, -28f, swing) * (1 - back);
+                float aside = Ease(t, 0, 0.25f) * (1 - back); // before the arm comes past
                 p.Head.X -= 5f * near;
-                p.Head.Y += 18f * near;
-                p.Head.Z += 9f * near;
+                p.Head.Y += 24f * aside;
+                p.Head.Z += 12f * aside;
                 p.Tail.Y += Sin(t * 2f) * 14f;
                 p.ReachFrom(false, Vec3.Lerp(new Vec3(0.40f, 1.12f, -0.05f), new Vec3(0, 1.13f, 0.508f), swing));
                 break;
@@ -219,14 +221,14 @@ internal struct AvatarPose
                 p.At = new Vec3(-0.08f * up, p.At.Y + 0.12f * up, 0.21f * up);
                 p.LegRise -= 0.12f * up;
                 p.Body = new Vec3(p.Body.X + 2f * up, -36f * up, 0);
-                p.Head = new Vec3(0, 24f * up, 9f * up);
+                p.Head = new Vec3(0, 34f * up, 15f * up);
                 p.Tail.Y += Sin(t * 1.4f) * 12f;
                 p.ReachFrom(false, new Vec3(0.13f + 0.05f * Sin(t * 1.7f), 1.285f, 0.62f));
                 break;
 
             case Patted: // bows into it; the taller the hat, the deeper, so the paw always finds the top
                 float bow = Ease(t, 0f, 0.35f) * (1 - Ease(t, 2.05f, 2.35f));
-                float sink = (0.17f + 0.6f * (crown - 0.54f)) * bow;
+                float sink = (0.195f + 0.85f * (crown - 0.54f)) * bow;
                 p.At = new Vec3(p.At.X, p.At.Y - sink, 0);
                 p.LegRise += sink;
                 p.Skirt = MathF.Min(p.Skirt, 1 - 0.2f * bow);
@@ -236,8 +238,8 @@ internal struct AvatarPose
                 p.Tail = new Vec3(14f, 26f * Sin(t * 2.6f), 0);
                 p.EarL = new Vec3(-12f * bow, 0, 24f * bow);
                 p.EarR = new Vec3(-12f * bow, 0, -24f * bow);
-                p.Reach(false, new Vec3(0.09f, 0.68f, 0.38f));
-                p.Reach(true, new Vec3(-0.09f, 0.68f, 0.38f));
+                p.Reach(false, new Vec3(0.36f, 0.50f, 0.12f)); // beside the legs, which go up into the clothes
+                p.Reach(true, new Vec3(-0.36f, 0.50f, 0.12f));
                 break;
 
             case Hug: // a step to the left and in: chests a hand apart, heads side by side, the right arm over, the left arm under
@@ -248,8 +250,8 @@ internal struct AvatarPose
                 p.Head = new Vec3(4f * close, -30f * close, 8f * close);
                 p.Tail.Y += Sin(t * 1.8f) * 18f;
                 p.EarL.X = p.EarR.X = -10f * close;
-                p.Reach(false, new Vec3(Mix(0.46f, 0.38f, squeeze), 0.94f, 0.40f));
-                p.Reach(true, new Vec3(Mix(-0.36f, -0.17f, squeeze), 0.70f, 0.40f));
+                p.Reach(false, new Vec3(Mix(0.46f, 0.38f, squeeze), 1.02f, 0.40f));
+                p.Reach(true, new Vec3(Mix(-0.36f, -0.17f, squeeze), 0.61f, 0.40f));
                 break;
 
             case Give:
@@ -320,7 +322,11 @@ internal struct AvatarPose
     /// </summary>
     public void KeepClear(AvatarShape shape, ref (Vec3 L, Vec3 R) turned, float dt)
     {
-        Head.X = MathF.Max(Head.X, -HeadBack);
+        float nod = Head.X;
+        Head.X = Math.Clamp(Head.X, -HeadBack, shape.HeadDown);
+        View.X += nod - Head.X; // what is in hand still goes where the player looks
+        Tail.X = Math.Clamp(Tail.X, -shape.TailDown, shape.TailUp);
+        Tail.Y = Math.Clamp(Tail.Y, -shape.TailAside, shape.TailAside);
         var (wasL, was) = (ArmL, ArmR);
         Span<(float Depth, Vec3 Away)> hits = stackalloc (float, Vec3)[4];
         for (int side = 0; side < 2; side++)
@@ -337,7 +343,7 @@ internal struct AvatarPose
                 {
                     var p = Turn(q, new Vec3((Paw.X * at - inwards) * s, Paw.Y * at, Paw.Z * at));
                     p = new Vec3(p.X + Shoulder.X * s, p.Y + Shoulder.Y, p.Z + Shoulder.Z);
-                    (hits[0], hits[1], hits[2], hits[3]) = (InBody(shape, p, radius), InHead(p, radius), InLeg(shape, p, radius, true), InLeg(shape, p, radius, false));
+                    (hits[0], hits[1], hits[2], hits[3]) = (InBody(shape, p, radius), InHead(shape, p, radius), InLeg(shape, p, radius, true), InLeg(shape, p, radius, false));
                     foreach (var (depth, away) in hits)
                         if (depth / at > most) (most, push) = (depth / at, away);
                 }
@@ -357,7 +363,7 @@ internal struct AvatarPose
     }
 
     /// <summary>How deep a ball at p is in an upright oval, and the way out.</summary>
-    private readonly (float, Vec3) InBody(AvatarShape shape, Vec3 p, float radius)
+    internal readonly (float Depth, Vec3 Away) InBody(AvatarShape shape, Vec3 p, float radius)
     {
         // The skirt shortens towards the waist, which is where the slices are then to be looked for.
         float y = p.Y < 0.62f && Skirt < 1 ? 0.62f - (0.62f - p.Y) / Skirt : p.Y;
@@ -370,12 +376,24 @@ internal struct AvatarPose
         return Oval(p.X, 0, p.Z, a + radius, 1, b + radius);
     }
 
-    private readonly (float, Vec3) InHead(Vec3 p, float radius)
+    /// <summary>The skull is an oval; hair and hats are points on them.</summary>
+    private readonly (float, Vec3) InHead(AvatarShape shape, Vec3 p, float radius)
     {
         var q = Unity.Euler(Head.X, Head.Y, Head.Z);
         var back = new Quat(-q.X, -q.Y, -q.Z, q.W);
         var v = Turn(back, new Vec3(p.X, p.Y - 0.93f, p.Z));
         var (depth, away) = Oval(v.X, v.Y - 0.26f, v.Z - 0.01f, 0.345f + radius, 0.265f + radius, 0.315f + radius);
+        if (v.DistanceTo(default) < shape.HeadSize + radius)
+        {
+            float near = radius;
+            foreach (var h in shape.Head) near = MathF.Min(near, v.DistanceTo(h));
+            // Always away from the middle of the head: the shortest way out of a lock would change sides.
+            if (radius - near > depth)
+            {
+                float far = v.DistanceTo(new Vec3(0, 0.26f, 0));
+                (depth, away) = (radius - near, new Vec3(v.X / far, (v.Y - 0.26f) / far, v.Z / far));
+            }
+        }
         return (depth, Turn(q, away));
     }
 

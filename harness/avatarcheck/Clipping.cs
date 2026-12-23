@@ -77,6 +77,9 @@ internal sealed class Clipping(AvatarData data)
             for (int i = 0; i < _far.Length; i++) if (_far[i] == 9f && !open[i]) _far[i] = 0;
         }
 
+        /// <summary>Whether a ball is all outside of the box around this.</summary>
+        public bool Beyond(Vector3 p, float radius) => Vector3.Distance(p, Vector3.Clamp(p, _min, _min + new Vector3(_x, _y, _z) * Cell)) > radius;
+
         public float At(Vector3 p)
         {
             p = (p - _min) / Cell;
@@ -112,7 +115,19 @@ internal sealed class Clipping(AvatarData data)
 
     private readonly record struct Frame(string Name, float Time, byte Emote, AvatarPose Pose);
     /// <summary>What one joint of a dressed animal carries. Key: which meshes.</summary>
-    private sealed record Part(string Joint, string Key, Vector3[] Points, Lazy<Solid> Solid);
+    private sealed record Part(string Joint, string Key, Vector3[] Points, Lazy<Solid> Solid)
+    {
+        public readonly (Vector3, float) Ball = Clipping.Ball(Points);
+    }
+
+    /// <summary>One around all the points.</summary>
+    private static (Vector3, float) Ball(Vector3[] points)
+    {
+        if (points.Length == 0) return default;
+        var middle = (points.Aggregate(Vector3.Min) + points.Aggregate(Vector3.Max)) / 2;
+        return (middle, points.Max(p => Vector3.Distance(p, middle)));
+    }
+
 
     private readonly ConcurrentDictionary<string, Lazy<Part>> _parts = new();
 
@@ -123,25 +138,7 @@ internal sealed class Clipping(AvatarData data)
         string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))}";
         return _parts.GetOrAdd(key, _ => new(() =>
         {
-            // Points all over the surface, one in every centimetre and a half: the corners alone are far apart where it is flat.
-            var points = new Dictionary<(int, int, int), Vector3>();
-            foreach (var p in on)
-            {
-                var m = data.Meshes[p.Mesh];
-                Vector3 At(int i) => new(p.Mirrored ? -m.Vertices[i * 3] : m.Vertices[i * 3], m.Vertices[i * 3 + 1], m.Vertices[i * 3 + 2]);
-                foreach (var t in m.Triangles.Chunk(3))
-                {
-                    var (a, b, c) = (At(t[0]), At(t[1]), At(t[2]));
-                    int n = 1 + (int)(MathF.Max(Vector3.Distance(a, b), MathF.Max(Vector3.Distance(b, c), Vector3.Distance(c, a))) / 0.015f);
-                    for (int i = 0; i <= n; i++)
-                        for (int j = 0; i + j <= n; j++)
-                        {
-                            var q = a + (b - a) * (i / (float)n) + (c - a) * (j / (float)n);
-                            points.TryAdd(((int)MathF.Floor(q.X / 0.015f), (int)MathF.Floor(q.Y / 0.015f), (int)MathF.Floor(q.Z / 0.015f)), q);
-                        }
-                }
-            }
-            return new Part(joint, key, [.. points.Values], new(() => new Solid(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)))));
+            return new Part(joint, key, [.. AvatarShape.Spread(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)), 0.015f).Select(p => new Vector3(p.X, p.Y, p.Z))], new(() => new Solid(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)))));
         })).Value;
     }
 
@@ -226,11 +223,12 @@ internal sealed class Clipping(AvatarData data)
     }
 
     /// <summary>The deepest of the points in the solid, and how many are deeper than `least`.</summary>
-    private static (float Depth, int Count, Vector3 Where) Sunk(Vector3[] points, in Matrix4x4 place, Solid solid, in Matrix4x4 solidPlace, float least)
+    private static (float Depth, int Count, Vector3 Where) Sunk(Vector3[] points, Vector3 middle, float size, in Matrix4x4 place, Solid solid, in Matrix4x4 solidPlace, float least)
     {
         Matrix4x4.Invert(solidPlace, out var back);
         var m = place * back;
         (float depth, int count, Vector3 where) = (0, 0, default);
+        if (points.Length == 0 || solid.Beyond(Vector3.Transform(middle, m), size)) return default;
         foreach (var p in points)
         {
             float d = -solid.At(Vector3.Transform(p, m));
@@ -277,8 +275,8 @@ internal sealed class Clipping(AvatarData data)
         float Crown(Look l) => data.Animals[l.Model] is var animal ? animal.Pieces.Where(p => l.Shows(p, animal.Covers)).Max(p => p.Crown) : 0;
         var done = new ConcurrentDictionary<string, bool>();
         long frames = 0;
-        var shapes = models.SelectMany(m => Enumerable.Range(0, Look.Outfits(m).Length).SelectMany(o => Enumerable.Range(0, Look.Accessories(m).Length).Select(a => new Look { Model = m, Outfit = (byte)o, Accessory = (byte)a }))).ToDictionary(l => l, l => new AvatarShape(data, l));
-        AvatarShape Shape(Look l) => shapes[l with { Hair = 0 }];
+        var shapes = looks.AsParallel().ToDictionary(l => l, l => new AvatarShape(data, l));
+        AvatarShape Shape(Look l) => shapes[l];
         // The frames as RemoteAvatar shows them: each animation starts from standing still.
         Frame[] Shown(IEnumerable<Frame> of, Look l)
         {
@@ -298,15 +296,16 @@ internal sealed class Clipping(AvatarData data)
             foreach (var (moving, into, socket) in Pairs)
             {
                 Part a = Carried(look, moving), b = Carried(look, into);
-                if (a.Points.Length == 0 || b.Points.Length == 0 || !done.TryAdd($"{look.Model} {a.Key} {b.Key}", true)) continue;
+                if (a.Points.Length == 0 || b.Points.Length == 0 || !done.TryAdd($"{look.Model} {a.Key} {b.Key} {(moving[0] == 'A' || into[0] == 'A' || moving == "Head" ? look : look with { Hair = 0, Accessory = 0 })}", true)) continue; // how the arms are held depends on all it wears
                 // Buried when it stands still, or in the socket: not counted.
                 Matrix4x4 rest = Place(look.Model, moving, still), restB = Place(look.Model, into, still);
                 Matrix4x4.Invert(restB, out var back);
                 var free = a.Points.Where(p => p.Length() > socket && b.Solid.Value.At(Vector3.Transform(p, rest * back)) > -0.002f || moving[0] == 'A' && p.Length() > socket).ToArray();
+                var (middle, size) = Ball(free);
                 foreach (var f in all ??= Shown(Frames(Crown(look)), look))
                 {
                     Interlocked.Increment(ref frames);
-                    var (depth, count, where) = Sunk(free, Place(look.Model, moving, f.Pose), b.Solid.Value, Place(look.Model, into, f.Pose), least);
+                    var (depth, count, where) = Sunk(free, middle, size, Place(look.Model, moving, f.Pose), b.Solid.Value, Place(look.Model, into, f.Pose), least);
                     if (depth > least)
                         Note(found, $"{Look.Models[look.Model]}: {moving} in {into}, {f.Name}", depth, count, () => $"at {f.Time:F2} s, {where:F2}, {Look.Outfits(look.Model)[look.Outfit]}, {Look.Hairs(look.Model)[look.Hair]}, {Look.Accessories(look.Model)[look.Accessory]}");
                 }
@@ -333,7 +332,7 @@ internal sealed class Clipping(AvatarData data)
                             if (a.Points.Length == 0 || b.Points.Length == 0) continue;
                             if (!done.TryAdd($"{e} {i} {x.Model} {y.Model} {a.Key} {b.Key} {(e == AvatarPose.Pat ? Crown(y) : 0)}", true)) continue;
                             Interlocked.Increment(ref frames);
-                            var (depth, count, where) = Sunk(a.Points, Place(x.Model, j, ours[i].Pose), b.Solid.Value, Place(y.Model, k, theirs[i].Pose) * across, least);
+                            var (depth, count, where) = Sunk(a.Points, a.Ball.Item1, a.Ball.Item2, Place(x.Model, j, ours[i].Pose), b.Solid.Value, Place(y.Model, k, theirs[i].Pose) * across, least);
                             if (depth > least)
                                 Note(found, $"{Look.Models[x.Model]} and {Look.Models[y.Model]}, {Names[e]}: {j} in the other's {k}", depth, count, () => $"at {ours[i].Time:F2} s, {where:F2}, {Look.Outfits(x.Model)[x.Outfit]} / {Look.Outfits(y.Model)[y.Outfit]}, {Look.Hairs(x.Model)[x.Hair]} / {Look.Hairs(y.Model)[y.Hair]}, {Look.Accessories(x.Model)[x.Accessory]} / {Look.Accessories(y.Model)[y.Accessory]}");
                         }

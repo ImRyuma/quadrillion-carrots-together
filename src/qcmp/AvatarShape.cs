@@ -13,6 +13,12 @@ internal sealed class AvatarShape
     public readonly float[] Side = new float[Slices], Front = new float[Slices], Back = new float[Slices];
     /// <summary>How thick a leg is with what it wears.</summary>
     public readonly float Leg;
+    /// <summary>Points all over the head with its hair and hat, from its joint.</summary>
+    public readonly Vec3[] Head;
+    /// <summary>How far from its joint the head reaches.</summary>
+    public readonly float HeadSize;
+    /// <summary>In degrees, how far head and tail turn before they sink into the clothes: down, and down, up and aside.</summary>
+    public readonly float HeadDown, TailDown, TailUp, TailAside;
 
     public AvatarShape(AvatarData data, Look look)
     {
@@ -49,7 +55,60 @@ internal sealed class AvatarShape
             else if (x < 0.12f) Back[k] = MathF.Max(Back[k], MathF.Min(-z, 0.30f));
         }
         Leg = leg;
+
+        Vec3 neck = animal.Joints[Array.FindIndex(animal.Joints, j => j.Name == "Head")].At, rump = animal.Joints[Array.FindIndex(animal.Joints, j => j.Name == "Tail")].At;
+        Head = On("Head", 0.03f);
+        HeadSize = Head.Max(Length);
+        var tail = On("Tail", 0.02f).Where(p => Length(p) > 0.09f).ToArray();
+        HeadDown = Free(Head.Where(p => p.Y < 0.05f).ToArray(), neck, a => new Vec3(a, 0, 0), 70, 0.015f);
+        TailDown = Free(tail, rump, a => new Vec3(-a, 0, 0), 40);
+        TailUp = Free(tail, rump, a => new Vec3(a, 0, 0), 40);
+        TailAside = MathF.Min(Free(tail, rump, a => new Vec3(0, a, 0), 40), Free(tail, rump, a => new Vec3(0, -a, 0), 40));
+
+        Vec3[] On(string joint, float cell) => Spread(animal.Pieces.Where(p => animal.Joints[p.Joint].Name == joint && look.Shows(p, animal.Covers)).Select(p => (data.Meshes[p.Mesh], p.Mirrored)), cell);
+
+        // The turn at which the first point goes that much deeper into body or skirt than it is anyway.
+        float Free(Vec3[] points, Vec3 joint, Func<float, Vec3> turn, float most, float deeper = 0.003f)
+        {
+            var pose = new AvatarPose { Skirt = 1 };
+            float Deep(Vec3 p) => pose.InBody(this, new Vec3(p.X + joint.X, p.Y + joint.Y, p.Z + joint.Z), 0).Depth;
+            var rest = points.Select(Deep).ToArray();
+            for (float a = 2; a <= most; a += 2)
+            {
+                var t = turn(a);
+                var q = Unity.Euler(t.X, t.Y, t.Z);
+                for (int i = 0; i < points.Length; i++)
+                    if (Deep(AvatarPose.Turn(q, points[i])) > rest[i] + deeper) return a - 2;
+            }
+            return most;
+        }
     }
+
+    /// <summary>Points all over the surface of some meshes, one in every cell of that size.</summary>
+    public static Vec3[] Spread(IEnumerable<(AvatarData.Mesh Mesh, bool Mirrored)> parts, float cell)
+    {
+        var points = new Dictionary<(int, int, int), Vec3>();
+        foreach (var (m, mirrored) in parts)
+        {
+            Vec3 Of(float[] v, int i) => new(mirrored ? -v[i * 3] : v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
+            for (int t = 0; t < m.Triangles.Length; t += 3)
+            {
+                var (i, j, k) = (m.Triangles[t], m.Triangles[t + 1], m.Triangles[t + 2]);
+                Vec3 a = Of(m.Vertices, i), b = Of(m.Vertices, j), c = Of(m.Vertices, k);
+                int n = 1 + (int)(MathF.Max(a.DistanceTo(b), MathF.Max(b.DistanceTo(c), c.DistanceTo(a))) / cell);
+                for (int u = 0; u <= n; u++)
+                    for (int v = 0; u + v <= n; v++)
+                    {
+                        float x = u / (float)n, y = v / (float)n;
+                        var p = new Vec3(a.X + (b.X - a.X) * x + (c.X - a.X) * y, a.Y + (b.Y - a.Y) * x + (c.Y - a.Y) * y, a.Z + (b.Z - a.Z) * x + (c.Z - a.Z) * y);
+                        points.TryAdd(((int)MathF.Floor(p.X / cell), (int)MathF.Floor(p.Y / cell), (int)MathF.Floor(p.Z / cell)), p);
+                    }
+            }
+        }
+        return [.. points.Values];
+    }
+
+    private static float Length(Vec3 v) => v.DistanceTo(default);
 
     private static float Mix(float a, float b, float k) => a + (b - a) * k;
 }
