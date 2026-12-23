@@ -110,11 +110,11 @@ internal static unsafe partial class Sync
                 if (matrices == 0) continue;
                 for (int i = 0; i < len; i++)
                 {
-                    int id = ((int*)ptr)[i];
-                    if (!IsCollected(m, id)) continue;
                     var mat = (float*)(*(nint*)matrices) + i * 16; // Matrix4x4, column-major: translation at 12..14
                     var at = new Vec3(mat[12], mat[13], mat[14]);
-                    if (at.DistanceTo(pos) <= LooseRadius) res[(name, id)] = at;
+                    if (!(at.DistanceTo(pos) <= LooseRadius)) continue; // first: IsCollected is a managed call
+                    int id = ((int*)ptr)[i];
+                    if (IsCollected(m, id)) res[(name, id)] = at;
                 }
             }
         return res;
@@ -258,18 +258,10 @@ internal static unsafe partial class Sync
     private static bool RemoveFromChunks(nint manager, int pid)
     {
         if (!IsCollected(manager, pid)) return false;
-        foreach (var chunk in Il2Cpp.ListItems(*(nint*)(manager + _cmbChunkListOff)))
-        {
-            var (ptr, len) = NativeIntList(chunk, _chunkPersistentIdOff);
-            for (int i = 0; i < len; i++)
-            {
-                if (((int*)ptr)[i] != pid) continue;
-                int index = i;
-                TakeLying(manager, chunk, index, pid);
-                return true;
-            }
-        }
-        return false;
+        var (chunk, index) = FindCarrot(manager, pid);
+        if (chunk == 0) return false;
+        TakeLying(manager, chunk, index, pid);
+        return true;
     }
 
     /// <summary>Takes a lying carrot away for good. The game also keeps every lying carrot it has ever saved in a
@@ -360,7 +352,9 @@ internal static unsafe partial class Sync
             var m = ManagerByName(name);
             if (m == 0) continue;
             var wanted = new PidSet();
-            foreach (var p in PendingTaken) if (p.manager == name) wanted.Add(p.pid);
+            // Only lying ones can be taken, and an id out of the network must not size the set.
+            foreach (var p in PendingTaken) if (p.manager == name && IsCollected(m, p.pid)) wanted.Add(p.pid);
+            if (wanted.Count == 0) continue;
             var taken = RemoveFromChunks(m, wanted);
             if (taken.Count == 0) continue;
             LyingTakenRemotely += PendingTaken.RemoveAll(p => p.manager == name && taken.Contains(p.pid));

@@ -414,7 +414,7 @@ internal sealed class SteamTransport : ITransport
         long now = Environment.TickCount64;
         while (Steam.SessionRequests.TryDequeue(out var who)) _waiting.TryAdd(who, now);
         // A friend who just entered our lobby may knock before the member list reaches us: retry for a while.
-        foreach (var (who, since) in _waiting.ToList())
+        if (_waiting.Count > 0) foreach (var (who, since) in _waiting.ToList())
         {
             if (Allow?.Invoke(who) == true)
             {

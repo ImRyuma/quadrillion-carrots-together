@@ -48,8 +48,14 @@ internal sealed class UdpTransport : ITransport
         return ((ulong)b[0] << 40) | ((ulong)b[1] << 32) | ((ulong)b[2] << 24) | ((ulong)b[3] << 16) | (ushort)ep.Port;
     }
 
-    private static IPEndPoint Decode(ulong a) =>
-        new(new IPAddress(new[] { (byte)(a >> 40), (byte)(a >> 32), (byte)(a >> 24), (byte)(a >> 16) }), (int)(a & 0xFFFF));
+    private static readonly Dictionary<ulong, IPEndPoint> Decoded = new(); // main thread only
+
+    private static IPEndPoint Decode(ulong a)
+    {
+        if (Decoded.TryGetValue(a, out var ep)) return ep;
+        if (Decoded.Count >= 256) Decoded.Clear(); // strangers' addresses land here too
+        return Decoded[a] = new(new IPAddress(new[] { (byte)(a >> 40), (byte)(a >> 32), (byte)(a >> 24), (byte)(a >> 16) }), (int)(a & 0xFFFF));
+    }
 
     private void ReceiveLoop()
     {

@@ -12,6 +12,8 @@ namespace Qcmp;
 internal static unsafe partial class Sync
 {
     private const int ChunkSize = 1000;
+    /// <summary>More than any world (they are a few MB): a bad host can't make us unpack or collect without end.</summary>
+    private const int MaxWorldBytes = 256 * 1024 * 1024;
     private const Ev EvWorldPad = (Ev)14;
     /// <summary>Tests only (control "tune": join_pad_kb): filler sent with the world, as if it were that much bigger.</summary>
     public static int JoinPadKb;
@@ -306,7 +308,9 @@ internal static unsafe partial class Sync
     {
         using var z = new System.IO.Compression.BrotliStream(new MemoryStream(data), System.IO.Compression.CompressionMode.Decompress);
         var ms = new MemoryStream();
-        z.CopyTo(ms);
+        var buf = new byte[81920];
+        for (int n; (n = z.Read(buf)) > 0; ms.Write(buf, 0, n))
+            if (ms.Length + n > MaxWorldBytes) throw new InvalidDataException("the world is too big");
         return ms.ToArray();
     }
 
@@ -353,9 +357,10 @@ internal static unsafe partial class Sync
             case Ev.WorldChunk:
                 if (_join != JoinState.Receiving || _incoming == null) return true;
                 int off = r.ReadInt32();
-                var bytes = r.ReadBytes(payload.Length - 5);
-                _incoming.Position = off;
-                _incoming.Write(bytes);
+                // They come in order. Seeking to any other place would allocate everything up to it; leaving the chunk
+                // out makes WorldDone find the file corrupt.
+                if (off != _incoming.Length || off + payload.Length > MaxWorldBytes) return true;
+                _incoming.Write(payload, 5, payload.Length - 5);
                 WorldBytesReceived = _incoming.Length;
                 return true;
             case Ev.WorldDone:

@@ -1,0 +1,210 @@
+// Compares ReliableLink with the one of 1.1.4 (OldReliableLink.cs). No game needed:
+//   dotnet run -c Release --project harness/linkcheck
+// Same events, same bad network, same clock: every datagram must be the same byte for byte, and every event must arrive
+// once and in order. Then time and allocated bytes of each.
+using System.Diagnostics;
+using Qcmp;
+
+int bad = 0;
+void Check(bool ok, string what) { Console.WriteLine((ok ? "ok   " : "FAIL ") + what); if (!ok) bad++; }
+
+foreach (var (loss, jitter) in new[] { (0.0, 0), (0.0, 80), (0.05, 40), (0.25, 120) })
+{
+    var a = Run(new OldEnd(), new OldEnd(), 20_000, loss, jitter, true, bigEvents: true);
+    var b = Run(new NewEnd(), new NewEnd(), 20_000, loss, jitter, true, bigEvents: true);
+    var name = $"loss {loss:P0}, up to {jitter} ms out of order: ";
+    Check(a.InOrder && b.InOrder, name + $"{b.Delivered} events in order (old and new)");
+    Check(a.Wire.SequenceEqual(b.Wire), name + $"same {b.Wire.Count} datagrams and acks, {b.Resends} resent");
+}
+
+// What no healthy sender does.
+{
+    var ready = new List<(byte, byte[])>();
+    var from = new ReliableLink();
+    from.Enqueue(1, [1, 2, 3]);
+    from.Enqueue(1, [4, 5, 6]);
+    var packet = from.Flush(0)[0];
+    var to = new ReliableLink();
+    int threw = 0;
+    for (int n = 1; n < packet.Length; n++)
+        try { to.Receive(packet.AsSpan(0, n), ready); } catch (Exception) { threw++; }
+    Check(threw == packet.Length - 1 && ready.Count == 0 && to.Delivered == 0, "a batch cut short anywhere is refused whole");
+    var far = (byte[])packet.Clone();
+    BitConverter.TryWriteBytes(far.AsSpan(1), 1_000_000u);
+    to.Receive(far, ready);
+    to.Receive(packet, ready);
+    to.Receive(packet, ready);
+    Check(ready.Count == 2 && to.Delivered == 2, "events far ahead are dropped, a repeated batch counts once");
+
+    // The most a sender can have in flight: a full window of empty events, the first batch lost.
+    var many = new ReliableLink();
+    to = new ReliableLink();
+    ready.Clear();
+    const int events = 200_000;
+    for (int i = 0; i < events; i++) many.Enqueue(1, []);
+    byte[]? first = null;
+    int widest = 0;
+    for (long t = 0; ready.Count < events && t < 100_000; t += 10)
+    {
+        foreach (var p in many.Flush(t).ToArray())
+            // Once the window is wide open, hold one batch back until all behind it is there.
+            if (many.Window == 256 && first == null) first = p; else to.Receive(p, ready);
+        widest = Math.Max(widest, many.Window);
+        many.OnAck(to.Delivered, t);
+    }
+    // Anything dropped would have to be resent too.
+    Check(ready.Count == events && widest == 256 && many.Resends == 1, "a full window of the smallest events, one batch late: only that one is resent");
+}
+
+Console.WriteLine();
+Console.WriteLine("host to 7 players, 30-byte events                    old                      new");
+foreach (var (loss, jitter) in new[] { (0.0, 0), (0.05, 40) })
+{
+    Measure(true, loss, jitter); Measure(false, loss, jitter); // warm up
+    var o = Measure(true, loss, jitter);
+    var n = Measure(false, loss, jitter);
+    Console.WriteLine($"20000 events, loss {loss,3:P0}, up to {jitter,2} ms: {o.ms,7:F1} ms {o.bytes / 1048576.0,7:F1} MB    {n.ms,7:F1} ms {n.bytes / 1048576.0,7:F1} MB");
+}
+{
+    long Idle(End e) { e.Flush(0); long x = GC.GetAllocatedBytesForCurrentThread(); for (int i = 0; i < 1000; i++) e.Flush(i); return (GC.GetAllocatedBytesForCurrentThread() - x) / 1000; }
+    Console.WriteLine($"a frame with nothing to send, per player: {Idle(new OldEnd())} bytes, {Idle(new NewEnd())} bytes");
+}
+Console.WriteLine(bad == 0 ? "RESULT: PASS" : $"RESULT: {bad} FAILED");
+return bad == 0 ? 0 : 1;
+
+static (double ms, long bytes) Measure(bool old, double loss, int jitter)
+{
+    GC.Collect();
+    double ms = 0;
+    long bytes = 0;
+    for (int k = 0; k < 7; k++)
+    {
+        var r = old ? Run(new OldEnd(), new OldEnd(), 20_000, loss, jitter, false, false) : Run(new NewEnd(), new NewEnd(), 20_000, loss, jitter, false, false);
+        if (!r.InOrder) throw new Exception("lost events");
+        ms += r.LinkMs;
+        bytes += r.LinkBytes;
+    }
+    return (ms, bytes);
+}
+
+// One link through a network that loses, repeats and reorders, 10 ms per step. Only what happens inside the links is
+// timed and counted.
+static Result Run(End from, End to, int events, double loss, int jitter, bool record, bool bigEvents)
+{
+    var res = new Result();
+    var rng = new Random(4711);
+    var sent = new List<byte[]>(events);
+    var wire = new PriorityQueue<(bool ack, byte[] data), (long due, long n)>();
+    var got = new List<(byte origin, byte[] payload)>(events);
+    long n = 0;
+    long ticks = 0, bytes = 0;
+
+    void Post(bool ack, byte[] data, long now)
+    {
+        if (record) res.Wire.Add(Convert.ToHexString(data));
+        for (int copies = rng.NextDouble() < loss / 4 ? 2 : 1; copies > 0; copies--)
+            if (rng.NextDouble() >= loss) wire.Enqueue((ack, data), (now + 20 + rng.Next(jitter + 1), n++));
+    }
+    void Timed(Action work)
+    {
+        long b = GC.GetAllocatedBytesForCurrentThread(), t = Stopwatch.GetTimestamp();
+        work();
+        ticks += Stopwatch.GetTimestamp() - t;
+        bytes += GC.GetAllocatedBytesForCurrentThread() - b;
+    }
+
+    long now = 0;
+    byte[][] fresh = [];
+    byte[] data = [], ack = [];
+    List<byte[]> flushed = [];
+    Action enqueue = () => { foreach (var p in fresh) from.Enqueue((byte)(p.Length & 15), p); };
+    Action flush = () => flushed = from.Flush(now);
+    Action receive = () => to.Receive(data, got);
+    Action onAck = () => from.OnAck(BitConverter.ToUInt32(ack), now);
+    for (; got.Count < events && now < 10_000_000; now += 10)
+    {
+        fresh = new byte[Math.Min(events - sent.Count, rng.Next(200))][];
+        for (int i = 0; i < fresh.Length; i++)
+        {
+            int size = !bigEvents ? 30 : rng.Next(100) switch { 0 => rng.Next(1100, 3000), < 5 => 0, _ => rng.Next(1, 60) };
+            rng.NextBytes(fresh[i] = new byte[size]);
+        }
+        sent.AddRange(fresh);
+        Timed(enqueue);
+        Timed(flush);
+        foreach (var p in flushed) Post(false, p, now);
+        while (wire.TryPeek(out var m, out var at) && at.due <= now)
+        {
+            wire.Dequeue();
+            if (m.ack) { ack = m.data; Timed(onAck); continue; }
+            data = m.data;
+            Timed(receive);
+            Post(true, BitConverter.GetBytes(to.Delivered), now);
+        }
+    }
+    res.Delivered = got.Count;
+    res.InOrder = got.Count == events;
+    for (int i = 0; i < got.Count && res.InOrder; i++)
+        res.InOrder = got[i].origin == (byte)(sent[i].Length & 15) && got[i].payload.AsSpan().SequenceEqual(sent[i]);
+    res.LinkMs = ticks * 1000.0 / Stopwatch.Frequency;
+    res.LinkBytes = bytes;
+    res.Resends = from.Resends;
+    return res;
+}
+
+sealed class Result
+{
+    public List<string> Wire = new();
+    public int Delivered;
+    public bool InOrder;
+    public long Resends, LinkBytes;
+    public double LinkMs;
+}
+
+/// <summary>One end of either link, used as Net.cs of that version does.</summary>
+abstract class End
+{
+    public abstract void Enqueue(byte origin, byte[] payload);
+    public abstract List<byte[]> Flush(long now);
+    public abstract void OnAck(uint upTo, long now);
+    public abstract void Receive(byte[] packet, List<(byte origin, byte[] payload)> got);
+    public abstract uint Delivered { get; }
+    public abstract long Resends { get; }
+}
+
+sealed class OldEnd : End
+{
+    private readonly OldReliableLink _l = new();
+    public override void Enqueue(byte origin, byte[] payload) => _l.Enqueue(origin, payload);
+    public override List<byte[]> Flush(long now) => _l.Flush(now);
+    public override void OnAck(uint upTo, long now) => _l.OnAck(upTo, now);
+    public override void Receive(byte[] packet, List<(byte origin, byte[] payload)> got)
+    {
+        using var r = new BinaryReader(new MemoryStream(packet));
+        r.ReadByte();
+        foreach (var (seq, origin, payload) in OldReliableLink.Unpack(r)) got.AddRange(_l.Receive(seq, origin, payload));
+    }
+    public override uint Delivered => _l.Delivered;
+    public override long Resends => _l.Resends;
+}
+
+sealed class NewEnd : End
+{
+    private readonly ReliableLink _l = new();
+    public override void Enqueue(byte origin, byte[] payload) => _l.Enqueue(origin, payload);
+    public override List<byte[]> Flush(long now) => _l.Flush(now);
+    public override void OnAck(uint upTo, long now) => _l.OnAck(upTo, now);
+    public override void Receive(byte[] packet, List<(byte origin, byte[] payload)> got)
+    {
+        using var r = new BinaryReader(new MemoryStream(packet)); // Net.cs still makes one for every packet
+        r.ReadByte();
+        _l.Receive(packet, got);
+    }
+    public override uint Delivered => _l.Delivered;
+    public override long Resends => _l.Resends;
+}
+
+namespace Qcmp
+{
+    internal enum MsgType : byte { Event = 6 } // as in Net.cs
+}

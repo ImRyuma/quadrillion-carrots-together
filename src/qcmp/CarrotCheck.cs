@@ -141,7 +141,8 @@ internal static unsafe partial class Sync
             bool launching = WaitingToLaunch(m) > 0;
             var look = new PidSet();
             foreach (var k in Followed.Keys) if (k.name == name && !moving.Contains(k.pid)) look.Add(k.pid);
-            foreach (var k in PendingMoves.Keys) if (k.name == name && !moving.Contains(k.pid)) look.Add(k.pid);
+            // Those still planted here are left alone below; asking first keeps an id out of the network from sizing the set.
+            foreach (var k in PendingMoves.Keys) if (k.name == name && !moving.Contains(k.pid) && IsCollected(m, k.pid)) look.Add(k.pid);
             var found = look.Count > 0 ? FindInChunks(m, look) : new();
             foreach (var (key, f) in Followed.Where(p => p.Key.name == name).ToList())
             {
@@ -366,10 +367,10 @@ internal static unsafe partial class Sync
             case EvCarrotWant:
             {
                 var wanted = new PidSet();
-                for (int n = r.ReadUInt16(); n > 0; n--) wanted.Add(r.ReadInt32());
+                for (int n = r.ReadUInt16(); n > 0; n--)
+                    if (r.ReadInt32() is var id && IsCollected(m, id)) wanted.Add(id); // also bounds the set
                 foreach (var (pid, (chunk, index)) in FindInChunks(m, wanted))
                 {
-                    if (!IsCollected(m, pid)) continue;
                     var pose = PoseAt(chunk, index);
                     _net.SendEventTo(origin, Packet(EvCarrotRestore, w => { w.Write(name); w.Write(pid); WritePose(w, pose); }));
                 }
@@ -414,9 +415,7 @@ internal static unsafe partial class Sync
         var ghosts = new PidSet();
         var want = new List<int>();
         int dug = 0, hostDug = 0;
-        var all = new PidSet();
-        foreach (var (pid, _) in wrong) all.Add(pid);
-        var places = wrong.Count > 0 ? FindInChunks(m, all) : new();
+        Dictionary<int, (nint chunk, int index)>? places = null; // a walk over the world, and rarely needed
         if (_fixFrame != Unity.FrameCount) { _fixFrame = Unity.FrameCount; _fixedPlanted = 0; }
         foreach (var (pid, what) in wrong)
         {
@@ -440,6 +439,12 @@ internal static unsafe partial class Sync
                 {
                     // The host digs it up too. If it lies here it is knocked out there, to lie there as well.
                     // (-1: the host knows its field.)
+                    if (places == null)
+                    {
+                        var all = new PidSet();
+                        foreach (var (id, _) in wrong) all.Add(id);
+                        places = FindInChunks(m, all);
+                    }
                     SendDug(name, pid, -1, places.ContainsKey(pid) ? DugDropped : DugPlain);
                     hostDug++;
                     break;
