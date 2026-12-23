@@ -40,7 +40,9 @@ internal static unsafe partial class Sync
         {
             var p = new PlayerInv { Rev = r.ReadInt64(), Name = r.ReadString(), Carrots = r.ReadInt32(), Mandragoras = r.ReadInt32(),
                 Ultimate = r.ReadInt32(), Keys = r.ReadInt32() };
-            p.ByField = new int[r.ReadInt32()];
+            int fields = r.ReadInt32();
+            if (fields < 0 || fields > (r.BaseStream.Length - r.BaseStream.Position) / 4) throw new InvalidDataException($"inventory with {fields} fields");
+            p.ByField = new int[fields];
             for (int i = 0; i < p.ByField.Length; i++) p.ByField[i] = r.ReadInt32();
             return p;
         }
@@ -107,6 +109,8 @@ internal static unsafe partial class Sync
 
     private static bool NotRelayed(byte[] payload) => payload.Length > 0 && (payload[0] == EvInvReport || payload[0] == (byte)EvElevatorCall
         || payload[0] == (byte)EvPropTakeAsk || payload[0] == (byte)EvPropInstallAsk
+        // Only the host sends these, so one from a client is never passed on to the others.
+        || payload[0] == EvInvAssign || payload[0] is (byte)Ev.WorldSnapshot or (byte)Ev.WorldChunk or (byte)Ev.WorldDone or (byte)EvWorldPad
         || payload[0] == (byte)EvCarrotAsk || payload[0] == (byte)EvCarrotWant);
 
     // ---------------------------------------------------------------- game inventory <-> PlayerInv
@@ -291,7 +295,15 @@ internal static unsafe partial class Sync
 
     private static void OnInvAssign(BinaryReader r)
     {
-        _assignedRunId = r.ReadString();
+        if (_net is not { IsHost: false }) return;
+        var runId = r.ReadString();
+        // It becomes a file name here, and it comes from another PC.
+        if (runId.Length > 64 || !runId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        {
+            Log.Warn("players: the host sent an unusable run id; ignoring its inventory assignment");
+            return;
+        }
+        _assignedRunId = runId;
         _assignedInv = r.ReadBoolean() ? PlayerInv.Read(r) : null;
         _assigned = true;
         _invApplied = false;
