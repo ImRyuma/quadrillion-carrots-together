@@ -15,9 +15,13 @@ meshes and materials opened read-only) was only looked at, to match the followin
 Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin
 underneath, so they shade as one coat instead of as scales. Hair is thick smooth strands over a shell of the same colour.
 
-The player's colour (`PlayerColors.cs`) is always one large piece of clothing plus something on the head, except on the
-rabbit in the dress, whose dress is all of it. It is a different piece on each: dungarees, pinafore, waistcoat, dress,
-shirt, cape. Ears, muzzle and tail tell the species apart from afar.
+The outfit's colour, by default the player's own (`PlayerColors.cs`), is always one large piece of clothing, and any hat
+but the daisies. It is a different piece on each: dungarees, pinafore, waistcoat, dress, shirt, cape. Ears, muzzle and
+tail tell the species apart from afar.
+
+Players dress their animal (`src/qcmp/Look.cs`): coat, outfit, accent, eyes and headgear. A colour is a row of the
+model's little texture, so another colour is another row and the meshes stay. Every hat is made to measure for each of
+the six heads, over the hair; the cap takes the place of a short fringe, the headscarf that of a short nape.
 
 All six share their joints, height of the shoulders and paws, so every pose fits every pair. Poses can't bend a mesh:
 each joint carries rigid pieces whose ends hide inside their neighbour, and crouching slides the legs up into the

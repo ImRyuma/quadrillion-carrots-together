@@ -1,6 +1,6 @@
 // Checks the farm animals other players see, as the mod reads and moves them. No game needed:
 //   dotnet run -c Release --project harness/avatarcheck [-- build/qcmp/qcmp.dll]   checks (and that the built mod holds this data)
-//   dotnet run -c Release --project harness/avatarcheck -- --poses poses.json      poses for assets/avatar/render_avatars.py
+//   dotnet run -c Release --project harness/avatarcheck -- --poses poses.json      poses and looks for assets/avatar/render_avatars.py
 using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
@@ -16,7 +16,7 @@ if (args is ["--poses", var file]) { WritePoses(file); return 0; }
 
 // ---------------- meshes
 
-Check(data.TextureWidth == 32 && data.Looks.All(l => l.Pixels.Length == data.TextureWidth * data.TextureHeight * 4), $"textures {data.TextureWidth}x{data.TextureHeight}");
+Check(data.TextureWidth == 32 && data.Animals.All(l => l.Pixels.Length == data.TextureWidth * data.TextureHeight * 4), $"textures {data.TextureWidth}x{data.TextureHeight}");
 for (int k = 0; k < data.Meshes.Length; k++)
 {
     var m = data.Meshes[k];
@@ -40,17 +40,16 @@ for (int k = 0; k < data.Meshes.Length; k++)
 Check(true, $"{data.Meshes.Length} meshes looked at");
 
 string[] always = ["Body", "LegL", "LegR", "ArmL", "ArmR", "Head", "Tail", "Grip", "View", "EarL", "EarR", "Eyes", "HappyEyes", "SadEyes", "Thumb"];
-for (int id = 0; id < data.Looks.Length; id++)
+for (int id = 0; id < data.Animals.Length; id++)
 {
-    var look = data.Looks[id];
+    var look = data.Animals[id];
     var joints = look.Joints.ToDictionary(j => j.Name);
     Vec3 Place(string j) => j == "" ? default : Add(joints[j].At, Place(joints[j].Parent));
     Check(always.All(joints.ContainsKey) && look.Joints.Select((j, i) => j.Parent == "" || Array.FindIndex(look.Joints, x => x.Name == j.Parent) < i).All(x => x),
         $"model {id}: joints {string.Join(" ", joints.Keys)}");
     Check(Near(Place("ArmR"), AvatarPose.Shoulder) && Near(joints["Grip"].At, AvatarPose.Paw), $"model {id}: shoulder and paw where AvatarPose has them");
     int tris = 0;
-    // Every part is a closed shell: each edge is used as often one way as the other. A shell can wear both materials, so
-    // look at a joint's meshes together. The volume is positive when the shells face outwards.
+    // Every part is a closed shell: each edge is used as often one way as the other. The volume is positive when the shells face outwards.
     foreach (var group in look.Parts.GroupBy(p => look.Joints[p.Joint].Name))
     {
         var edges = new Dictionary<(Vector3, Vector3), int>();
@@ -58,7 +57,7 @@ for (int id = 0; id < data.Looks.Length; id++)
         Vector3 lo = new(9), hi = new(-9);
         foreach (var m in group.Select(p => data.Meshes[p.Mesh]))
         {
-            if (group.Key is not ("HappyEyes" or "SadEyes" or "Thumb")) tris += m.Triangles.Length / 3;
+            if (group.Key is not ("HappyEyes" or "SadEyes" or "Thumb") && (!Look.Wearable.Contains(group.Key) || default(Look).Worn(look.OwnHat).Contains(group.Key))) tris += m.Triangles.Length / 3;
             for (int t = 0; t < m.Triangles.Length; t += 3)
             {
                 var p = Enumerable.Range(0, 3).Select(k => m.Triangles[t + k] * 3).Select(i => new Vector3(m.Vertices[i], m.Vertices[i + 1], m.Vertices[i + 2])).ToArray();
@@ -104,13 +103,65 @@ for (byte e = 1; e <= AvatarPose.LastEmote; e++)
     float gap = new Vec3(-paw.X, paw.Y, 1.2f - paw.Z).DistanceTo(paw);
     Check(gap is > 0.10f and < 0.17f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (each is 7 cm thick each way)");
 }
-foreach (var (look, id) in data.Looks.Select((l, i) => (l, i)))
+foreach (var look in Every(Look.Accessories.Length))
 {
-    var p = still.With(AvatarPose.Patted, 1.2f, look.Crown, false);
+    float crown = Crown(look);
+    var p = still.With(AvatarPose.Patted, 1.2f, crown, false);
     var hand = still.With(AvatarPose.Pat, 1.2f, 0.55f, false).PawAt(false);
     var other = new Vec3(-hand.X, hand.Y, 1.2f - hand.Z);
-    var top = HeadPoint(p, new Vec3(-0.06f, look.Crown, 0.13f));
-    Check(top.DistanceTo(other) < 0.17f, $"pat: paw {top.DistanceTo(other) * 100:F1} cm from the top of model {id}'s head ({other.Y - top.Y:F2} m above, {other.Z - top.Z:F2} in front)");
+    var top = HeadPoint(p, new Vec3(-0.06f, crown, 0.13f));
+    // On a hat that others don't wear, the paw may sink a little into the crown or stop short of it.
+    float gap = top.DistanceTo(other), most = look.Accessory == 0 ? 0.17f : 0.21f;
+    if (look.Accessory == 0 || gap >= most) Check(gap < most, $"pat: paw {gap * 100:F1} cm from the top of the head of {Look.Models[look.Model]}, {Look.Accessories[look.Accessory]} ({other.Y - top.Y:F2} m above, {other.Z - top.Z:F2} in front)");
+}
+
+// ---------------- looks
+
+{
+    // Clamp takes whatever another player sends: each field, every byte.
+    Func<byte, Look>[] fields = [v => new Look { Model = v }, v => new Look { Fur = v }, v => new Look { Outfit = v }, v => new Look { Accent = v }, v => new Look { Eyes = v }, v => new Look { Accessory = v }];
+    int[] counts = [Look.Models.Length, 8, Look.Outfits.Length, Look.Accents.Length, Look.EyeColors.Length, Look.Accessories.Length];
+    bool right = true;
+    for (int f = 0; f < fields.Length; f++)
+        for (int v = 0; v < 256; v++)
+            right &= fields[f]((byte)v).Clamp() == (v < counts[f] ? fields[f]((byte)v) : default);
+    for (int v = 0; v < 256; v++) // all at once, and nothing in what comes out is out of range
+    {
+        var c = new Look { Model = (byte)v, Fur = (byte)v, Outfit = (byte)v, Accent = (byte)v, Eyes = (byte)v, Accessory = (byte)v }.Clamp();
+        right &= c.Clamp() == c && c.Model < 6 && c.Fur < Look.Furs(c.Model).Length;
+        Look.Furs((byte)v);
+    }
+    unsafe { Check(right && sizeof(Look) == Look.Size, $"Clamp over every byte of every field; {sizeof(Look)} bytes"); }
+
+    string[][] lists = [Look.Models, Look.Outfits, Look.Accents, Look.EyeColors, Look.Accessories, .. Enumerable.Range(0, 6).Select(m => Look.Furs((byte)m))];
+    Check(lists.All(l => l.All(n => n is { Length: > 1 and < 20 }) && l.Distinct().Count() == l.Length) && Look.Models.Length == data.Animals.Length,
+        $"names: {string.Join(", ", lists.Select(l => l.Length))}, all different");
+
+    // Every entry of every palette, on every model: it changes the rows it should, only those, and is no other entry's.
+    int painted = 0;
+    var player = PlayerColors.For(0);
+    foreach (var (field, count, rows) in new (int, int, string[])[] { (1, 8, ["fur", "mark", "stripe", "white", "pink", "hair"]), (2, 13, ["player", "player2", "player3"]), (3, 13, ["player2", "player3", "trim"]), (4, 7, ["iris"]) })
+        for (byte m = 0; m < 6; m++)
+        {
+            var plain = new Look { Model = m }.Paint(data, player);
+            var seen = new HashSet<string>();
+            for (int v = 0; v < count; v++, painted++)
+            {
+                var pixels = (fields[field]((byte)v) with { Model = m }).Paint(data, player);
+                bool alone = true;
+                for (int i = 0; i < pixels.Length; i++)
+                    alone &= pixels[i] == plain[i] || rows.Contains(data.Rows[i / (data.TextureWidth * 4) * data.Rows.Length / data.TextureHeight]);
+                if (!alone || !seen.Add(Convert.ToHexString(pixels)) || pixels.Length != plain.Length || pixels.Where((_, i) => i % 4 == 3).Any(a => a != 255))
+                    Check(false, $"palette {field} entry {v} on model {m}");
+            }
+        }
+    Check(true, $"{painted} palette entries painted");
+
+    // Hair or skin through a hat: from the middle of the head outwards, nothing under a hat may lie beyond it.
+    // Except the cat's own headscarf, which her parted fringe is combed over.
+    foreach (var look in Every(Look.Accessories.Length - 1).Where(l => l is not { Model: 1, Accessory: 0 or 5 }).AsParallel().AsOrdered().Select(l => (Look: l, Out: Through(l))))
+        if (look.Out.Count > 0) Check(false, $"{Look.Models[look.Look.Model]}, {Look.Accessories[look.Look.Accessory]}: {look.Out.Count} points through it, {look.Out.Max * 1000:F0} mm at most, at {look.Out.Where:F2}");
+    Check(true, "hats looked at for hair coming through");
 }
 
 if (args.Length > 0)
@@ -122,6 +173,57 @@ if (args.Length > 0)
 }
 Console.WriteLine(bad == 0 ? "PASS" : $"FAIL ({bad})");
 return bad == 0 ? 0 : 1;
+
+IEnumerable<Look> Every(int accessories) => from m in Enumerable.Range(0, 6) from a in Enumerable.Range(0, accessories) select new Look { Model = (byte)m, Accessory = (byte)a };
+
+float Crown(Look look)
+{
+    var animal = data.Animals[look.Model];
+    var worn = look.Worn(animal.OwnHat);
+    return animal.Joints.Where(j => !Look.Wearable.Contains(j.Name) || worn.Contains(j.Name)).Max(j => j.Crown);
+}
+
+(int Count, float Max, Vector3 Where) Through(Look look)
+{
+    var animal = data.Animals[look.Model];
+    var worn = look.Worn(animal.OwnHat);
+    string hat = worn[0] == "Daisies" ? "" : worn[0];
+    IEnumerable<AvatarData.Mesh> Of(string joint) => animal.Parts.Where(p => animal.Joints[p.Joint].Name == joint).Select(p => data.Meshes[p.Mesh]);
+    Vector3 V(AvatarData.Mesh m, int i) => new(m.Vertices[i * 3], m.Vertices[i * 3 + 1], m.Vertices[i * 3 + 2]);
+    var middle = new Vector3(0, 0.30f, 0);
+    var shell = Of(hat).SelectMany(m => m.Triangles.Chunk(3).Select(t => (A: V(m, t[0]) - middle, B: V(m, t[1]) - middle, C: V(m, t[2]) - middle))).ToArray();
+    var skin = new[] { "Head", "Fringe", "Nape" }.Where(j => j == "Head" || worn.Contains(j)).SelectMany(Of).SelectMany(m => Enumerable.Range(0, m.Vertices.Length / 3).Select(i => V(m, i) - middle)).Where(v => v.Y > 0.05f).Distinct();
+    int count = 0; float most = 0; Vector3 where = default;
+    float Far(Vector3 d) // where a ray from the middle leaves the hat, 0 = misses it
+    {
+        float far = 0;
+        foreach (var (a, b, c) in shell)
+        {
+            Vector3 ab = b - a, ac = c - a, p = Vector3.Cross(d, ac);
+            float det = Vector3.Dot(ab, p);
+            if (MathF.Abs(det) < 1e-12f) continue;
+            float u = -Vector3.Dot(a, p) / det;
+            if (u is < 0 or > 1) continue;
+            var q = Vector3.Cross(-a, ab);
+            float w = Vector3.Dot(d, q) / det;
+            if (w >= 0 && u + w <= 1) far = MathF.Max(far, Vector3.Dot(ac, q) / det);
+        }
+        return far;
+    }
+    foreach (var v in shell.Length == 0 ? [] : skin)
+    {
+        float r = v.Length(), far = Far(v / r);
+        if (far <= 0 || r < far) continue;
+        // Hair coming out from under an edge is as it should be: look 8 degrees below and to the sides for more hat.
+        var side = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, v)) * 0.14f;
+        var down = Vector3.Cross(v / r, side);
+        if (down.Y > 0) down = -down;
+        if (new[] { side, -side, down }.Any(t => Far(Vector3.Normalize(v / r + t)) <= 0)) continue;
+        count++;
+        if (r - far > most) (most, where) = (r - far, v + middle);
+    }
+    return (count, most, where);
+}
 
 static Vec3 Add(Vec3 a, Vec3 b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
 static bool Near(Vec3 a, Vec3 b) => a.DistanceTo(b) < 0.001f;
@@ -162,13 +264,28 @@ void WritePoses(string path)
     order = 0;
     foreach (var (a, b, t) in new (byte, byte, float)[] { (8, 8, 0.25f), (8, 8, 0.6f), (9, 12, 0.6f), (9, 12, 1.33f), (10, 10, 0.3f), (10, 10, 1.2f), (11, 0, 0.9f) })
     {
-        for (int id = 0; id < data.Looks.Length; id++)
+        for (int id = 0; id < data.Animals.Length; id++)
         {
             order = 0;
             Put($"pair A {t:F2}", names[a], still.With(a, t, 0, false), a);
             order = 0;
-            Put($"pair B {id} {t:F2}", names[a], still.With(b, t, data.Looks[id].Crown, false), b);
+            Put($"pair B {id} {t:F2}", names[a], still.With(b, t, Crown(new Look { Model = (byte)id }), false), b);
         }
     }
+    // Looks as the renderer names them: the six fields, then whose colour it is.
+    var looks = new Dictionary<string, object>();
+    void Dress(Look l, int p) => looks[$"{l.Model} {l.Fur} {l.Outfit} {l.Accent} {l.Eyes} {l.Accessory} {p}"] = new
+    {
+        pixels = Convert.ToBase64String(l.Paint(data, PlayerColors.Palette[p])), worn = l.Worn(data.Animals[l.Model].OwnHat),
+    };
+    for (int m = 0; m < 6; m++)
+    {
+        for (int p = 0; p < 8; p++) Dress(new Look { Model = (byte)m }, p);
+        for (int f = 0; f < 8; f++) Dress(new Look { Model = (byte)m, Fur = (byte)f }, m);
+        for (int a = 0; a < 8; a++) Dress(new Look { Model = (byte)m, Accessory = (byte)a }, m);
+        for (int k = 1; k < 8; k++) // eight that differ in everything
+            Dress(new Look { Model = (byte)m, Fur = (byte)((k + m / 2) % 8), Outfit = (byte)((k * 5 + m * 2) % 12 + 1), Accent = (byte)((k * 7 + m) % 12 + 1), Eyes = (byte)(k % 7), Accessory = (byte)((k * 3 + m) % 8) }, m);
+    }
+    all["looks"] = looks;
     File.WriteAllText(path, JsonSerializer.Serialize(all));
 }
