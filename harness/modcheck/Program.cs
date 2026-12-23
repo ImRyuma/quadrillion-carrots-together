@@ -1,0 +1,395 @@
+// Proves the mod loader without the game: real zips, real DLLs, a fake IL2CPP and hook API.
+// Usage: modcheck <testmod.dll> <HelloCarrots.zip> <scratch dir, emptied first>
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text;
+using Qcmp;
+
+unsafe static class Check
+{
+    static int _bad;
+    static string _dir = "", _mods = "";
+    static byte[] _dll = [];
+
+    static void Is(bool ok, string what) { Console.WriteLine((ok ? "ok   " : "FAIL ") + what); if (!ok) _bad++; }
+
+    [UnmanagedCallersOnly] static int Double(int x) => x * 2;
+    static readonly HashSet<nint> Hooked = new();
+    static readonly List<nint> Disabled = new();
+    [UnmanagedCallersOnly] static int Create(nint target, nint detour, nint* original)
+    {
+        if (!Hooked.Add(target)) return 3;
+        *original = target;
+        return 0;
+    }
+    [UnmanagedCallersOnly] static int Enable(nint target) => 0;
+    [UnmanagedCallersOnly] static int Disable(nint target) { Disabled.Add(target); return 0; }
+
+    static string Manifest(string name, string version = "1.0.0") =>
+        $$"""{"name":"{{name}}","version_number":"{{version}}","description":"","website_url":"","dependencies":[]}""";
+
+    static byte[] Text(string s) => Encoding.UTF8.GetBytes(s);
+
+    static void Zip(string file, params (string name, byte[] data)[] entries)
+    {
+        using var z = ZipFile.Open(Path.Combine(_mods, file), ZipArchiveMode.Create);
+        foreach (var (name, data) in entries)
+        {
+            using var s = z.CreateEntry(name, CompressionLevel.Fastest).Open();
+            s.Write(data);
+        }
+    }
+
+    static List<(string label, Action action)> _items = new();
+    static string Page(int buttons = 100) { _items = new(); return Mods.Page(_items, buttons); }
+    static void Press(string start) => _items.First(i => i.label.StartsWith(start)).action();
+    static bool Has(string start) => _items.Any(i => i.label.StartsWith(start));
+
+    /// <summary>A game start in a new process, as loading can't be undone. Returns its exit code and output.</summary>
+    static (int code, string text) Run(string what, string mode = "")
+    {
+        var p = new ProcessStartInfo(Environment.ProcessPath!, ["--child", what, _dir]) { RedirectStandardOutput = true, RedirectStandardError = true };
+        p.Environment["QCMOD_TEST"] = mode;
+        using var c = Process.Start(p)!;
+        var err = c.StandardError.ReadToEndAsync();
+        var text = c.StandardOutput.ReadToEnd();
+        c.WaitForExit();
+        return (c.ExitCode, text);
+    }
+
+    static void Start(string dir)
+    {
+        _dir = dir;
+        _mods = Path.Combine(dir, "mods");
+        Hooks.Api = new HostApi { Version = 2, CreateHook = &Create, EnableHook = &Enable, DisableHook = &Disable };
+        Il2Cpp.Code = (nint)(delegate* unmanaged<int, int>)&Double;
+        Environment.SetEnvironmentVariable("QCMP_LOG_DIR", Path.Combine(dir, "logs"));
+        Log.Init(dir, "check");
+        Mods.LoadEnabled(dir);
+    }
+
+    static int Child(string what)
+    {
+        var text = Page();
+        switch (what)
+        {
+            case "enable-all": // turn on everything that can be
+                foreach (var i in _items.Where(i => i.label.StartsWith("[OFF]")).ToList()) i.action();
+                text = Page();
+                break;
+            case "frames":
+                for (int i = 0; i < 1200; i++) Mods.Tick();
+                break;
+        }
+        Console.WriteLine(text);
+        foreach (var i in _items) Console.WriteLine(i.label);
+        Console.WriteLine($"LOADED {string.Join(",", Mods.Loaded.Select(z => z.Name))} DISABLED {Disabled.Count}");
+        return 0;
+    }
+
+    static string Logs()
+    {
+        var sb = new StringBuilder();
+        foreach (var f in Directory.GetFiles(Path.Combine(_dir, "logs")))
+        {
+            using var r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            sb.Append(r.ReadToEnd());
+        }
+        return sb.ToString();
+    }
+
+    static int Main(string[] a)
+    {
+        if (a[0] == "--child") { Start(a[2]); return Child(a[1]); }
+        _dll = File.ReadAllBytes(a[0]);
+        var root = Path.GetFullPath(a[2]);
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        void Fresh(string name) { _dir = Path.Combine(root, name); _mods = Path.Combine(_dir, "mods"); Directory.CreateDirectory(_mods); }
+
+        // ---- unusable zips
+        Fresh("invalid");
+        var exe = _dll;
+        void Bad(string file, string reason, params (string, byte[])[] entries)
+        {
+            Zip(file, entries);
+            var (_, text) = Run("list");
+            Is(text.Contains($"{file}: {reason}") && text.Contains($"[!] {file}") && text.Contains("LOADED  "), $"{file}: {reason}");
+            File.Delete(Path.Combine(_mods, file));
+        }
+        var m = ("manifest.json", Text(Manifest("Bad")));
+        Bad("nomanifest.zip", "no manifest.json", ("a.dll", exe));
+        Bad("nodll.zip", "no DLL", m);
+        Bad("twodlls.zip", "several DLLs", m, ("a.dll", exe), ("plugins/b.dll", exe));
+        Bad("deep.zip", "its DLL must be", m, ("other/a.dll", exe));
+        Bad("dotdot.zip", "unsafe file name", m, ("../../evil.dll", exe));
+        Bad("dotdot2.zip", "unsafe file name", m, ("plugins\\..\\..\\evil.dll", exe));
+        Bad("rooted.zip", "unsafe file name", m, ("/evil.dll", exe));
+        Bad("drive.zip", "unsafe file name", m, ("C:\\evil.dll", exe));
+        Bad("stream.zip", "unsafe file name", m, ("a.dll:x", exe), ("a.dll", exe));
+        Bad("device.zip", "unsafe file name", m, ("plugins/NUL.dll", exe));
+        Bad("device2.zip", "unsafe file name", m, ("a.dll", exe), ("com1.txt", exe));
+        Bad("badname.zip", "bad name", ("manifest.json", Text(Manifest("<size=900>"))), ("a.dll", exe));
+        Bad("badversion.zip", "bad version_number", ("manifest.json", Text(Manifest("Bad", "1.0"))), ("a.dll", exe));
+        Bad("badjson.zip", "manifest.json can't be read", ("manifest.json", Text("[1")), ("a.dll", exe));
+        Bad("arrayjson.zip", "manifest.json can't be read", ("manifest.json", Text("[]")), ("a.dll", exe));
+        Bad("bigmanifest.zip", "manifest.json is too large", ("manifest.json", new byte[70000]), ("a.dll", exe));
+        Bad("bigdll.zip", "its DLL is larger", m, ("a.dll", new byte[Mods.MaxDll + 1]));
+        Bad("bigtotal.zip", "larger than 256 MB", m, ("a.dll", exe), ("1", new byte[Mods.MaxTotal / 2]), ("2", new byte[Mods.MaxTotal / 2]));
+        Bad("many.zip", "more than 1000", [m, ("a.dll", exe), .. Enumerable.Range(0, 1000).Select(i => ($"f{i}", new byte[1]))]);
+        File.WriteAllText(Path.Combine(_mods, "junk.zip"), "not a zip");
+        Is(Run("list").text.Contains("junk.zip: not a readable zip file"), "junk.zip: not a readable zip file");
+        File.Delete(Path.Combine(_mods, "junk.zip"));
+        using (var f = File.Create(Path.Combine(_mods, "huge.zip"))) f.SetLength(Mods.MaxZip + 1);
+        Is(Run("list").text.Contains("huge.zip: larger than 64 MB"), "huge.zip: larger than 64 MB");
+        File.Delete(Path.Combine(_mods, "huge.zip"));
+
+        // A zip whose directory claims a small manifest: what comes out counts, not what it says.
+        Zip("liar.zip", ("manifest.json", new byte[70000]), ("a.dll", exe));
+        var liar = File.ReadAllBytes(Path.Combine(_mods, "liar.zip"));
+        for (int i = 0; i + 4 < liar.Length; i++)
+            if (BitConverter.ToInt32(liar, i) == 70000) BitConverter.GetBytes(100).CopyTo(liar, i);
+        File.WriteAllBytes(Path.Combine(_mods, "liar.zip"), liar);
+        Is(Run("list").text.Contains("[!] liar.zip"), "liar.zip: wrong size in the zip's directory is refused");
+        Is(!Directory.Exists(Path.Combine(_mods, ".cache")) && Directory.GetFiles(root, "*evil*", SearchOption.AllDirectories).Length == 0,
+            "listing extracts nothing");
+
+        // ---- the example mod: off at first, on, loaded at the next start
+        Fresh("good");
+        File.Copy(a[1], Path.Combine(_mods, "HelloCarrots.zip"));
+        var t = Run("list").text;
+        Is(t.Contains("[OFF] HelloCarrots 1.0.0") && t.Contains("LOADED  "), "a new mod is off");
+        t = Run("enable-all").text;
+        Is(t.Contains("[ON] HelloCarrots 1.0.0") && t.Contains("Restart the game") && t.Contains("LOADED  "), "turned on: asks for a restart");
+        t = Run("frames").text;
+        Is(t.Contains("LOADED HelloCarrots ") && !t.Contains("Restart the game"), "the next start loads the example");
+        Is(Logs().Contains("[HelloCarrots] hello from a mod") && Logs().Contains("[HelloCarrots] 1200 frames"), "the example logs and counts frames");
+        Is(!File.Exists(Path.Combine(_mods, ".loading")), "no marker left behind");
+
+        // ---- a tampered copy in the cache is replaced
+        var cached = Directory.GetFiles(Path.Combine(_mods, ".cache"), "mod.dll", SearchOption.AllDirectories).Single();
+        Is(Directory.GetFiles(Path.GetDirectoryName(cached)!).Length == 2, "only the manifest and the DLL are extracted");
+        var original = File.ReadAllBytes(cached);
+        File.WriteAllBytes(cached, _dll);
+        Is(Run("list").text.Contains("LOADED HelloCarrots ") && File.ReadAllBytes(cached).SequenceEqual(original), "a changed extracted DLL is replaced");
+
+        // ---- a changed zip goes back to off, and its old copy goes away
+        using (var z = ZipFile.Open(Path.Combine(_mods, "HelloCarrots.zip"), ZipArchiveMode.Update)) z.CreateEntry("note.txt");
+        t = Run("list").text;
+        Is(t.Contains("[OFF] HelloCarrots") && t.Contains("the file has changed") && t.Contains("LOADED  "), "a changed zip is off again");
+        Is(!File.Exists(cached), "the old extracted copy is removed");
+        Is(Run("list").text.Contains("[OFF] HelloCarrots"), "and stays off");
+
+        // ---- API, failure, crash, duplicates
+        Fresh("api");
+        Zip("Test.zip", ("manifest.json", [0xEF, 0xBB, 0xBF, .. Text(Manifest("Test", "1.2.0"))]), ("plugins\\Test\\Test.dll", _dll), ("icon.png", [1]));
+        Run("enable-all");
+        t = Run("frames").text;
+        Is(t.Contains("LOADED Test DISABLED 0"), "every API function (BOM manifest, backslash names): " + t.ReplaceLineEndings(" | "));
+        Is(Logs().Contains("[Test] testmod frame"), "frame callback");
+        Zip("A-Test.zip", ("manifest.json", Text(Manifest("test", "9.0.0"))), ("a.dll", _dll));
+        t = Run("list").text;
+        Is(t.Contains("A-Test.zip: another zip here is the same mod") && t.Contains("LOADED Test "), "duplicate name: the one that's on stays");
+        File.Delete(Path.Combine(_mods, "A-Test.zip"));
+
+        t = Run("frames", "fail").text;
+        Is(t.Contains("it reported error 7") && t.Contains("LOADED  DISABLED 1"), "failed init: named, not loaded, its hook is off");
+        Zip("Hello2.zip", ("manifest.json", Text(Manifest("Zed"))), ("z.dll", original));
+        Run("enable-all");
+        var (code, _) = Run("list", "crash");
+        Is(code != 0 && File.Exists(Path.Combine(_mods, ".loading")), $"a crashing mod takes the process down (exit {code:X}) and leaves the marker");
+        t = Run("list", "crash").text;
+        Is(t.Contains("Test 1.2.0 crashed the game") && t.Contains("[OFF] Test") && t.Contains("LOADED Zed "), "next start: it's off and named, the other mod loads");
+        Is(!Run("list", "crash").text.Contains("crashed the game"), "the start after that is clean");
+        using (new FileStream(Path.Combine(_mods, ".loading"), FileMode.Create, FileAccess.Write, FileShare.None))
+            Is(Run("list").text.Contains("another copy of the game") , "a marker held by a running game isn't a crash");
+        File.Delete(Path.Combine(_mods, ".loading"));
+
+        Fresh("dlls");
+        Zip("NoExport.zip", ("manifest.json", Text(Manifest("NoExport"))), ("a.dll", File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "version.dll"))));
+        Zip("NotDll.zip", ("manifest.json", Text(Manifest("NotDll"))), ("a.dll", Text("hello")));
+        Run("enable-all");
+        t = Run("list").text;
+        Is(t.Contains("NoExport 1.0.0: not a mod for this loader") && t.Contains("NotDll 1.0.0: its DLL isn't") && t.Contains("LOADED  "), "no export, not a DLL");
+
+        // ---- the panel page
+        Fresh("page");
+        for (int i = 0; i < 7; i++) Zip($"P{i}.zip", ("manifest.json", Text(Manifest($"P{i}"))), ("a.dll", _dll));
+        Start(_dir);
+        Page(5);
+        Is(_items.Count == 5 && Has("[OFF] P0") && Has("[OFF] P1") && Has("More mods (1/4)") && Has("Open mods folder") && Has("Refresh"), "paging: 2 of 7 in 5 buttons");
+        for (int i = 0; i < 3; i++) { Press("More"); Page(5); }
+        Is(_items.Count == 4 && Has("[OFF] P6") && Has("More mods (4/4)"), "last page");
+        Press("More"); Page(5);
+        Is(Has("[OFF] P0"), "back to the first page");
+        Press("[OFF] P0"); Is(Page(5).Contains("Restart the game") && Has("[ON] P0"), "turning on is saved: " + File.ReadAllText(Path.Combine(_mods, "enabled.txt")).Trim());
+        Press("[ON] P0"); Is(!Page(5).Contains("Restart the game") && File.ReadAllText(Path.Combine(_mods, "enabled.txt")).Length == 0, "and off again");
+        using (new FileStream(Path.Combine(_mods, "enabled.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+        { Press("[OFF] P0"); Is(Page(5).Contains("Couldn't save") && Has("[OFF] P0"), "a failed save changes nothing and says so"); }
+
+        Content(Fresh);
+        Match();
+        Console.WriteLine(_bad == 0 ? "all good" : $"{_bad} FAILED");
+        return _bad;
+    }
+
+    // ---------------------------------------------------------------- pictures, models and sounds
+
+    static byte[] Png(int w, int h)
+    {
+        byte[] d = [0x89, .. Text("PNG\r\n\x1a\n"), 0, 0, 0, 13, .. Text("IHDR"), .. new byte[20]];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(d.AsSpan(16), w);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(d.AsSpan(20), h);
+        return d;
+    }
+
+    static byte[] Wav(int format, int channels, int rate, int bits, byte[] data, int claims = -1) =>
+        [.. Text("RIFF"), .. new byte[4], .. Text("WAVEfmt "), 16, 0, 0, 0, (byte)format, 0, (byte)channels, 0, .. BitConverter.GetBytes(rate), .. new byte[6], (byte)bits, 0,
+         .. Text("LIST"), 3, 0, 0, 0, 1, 2, 3, 0, .. Text("data"), .. BitConverter.GetBytes(claims < 0 ? data.Length : claims), .. data];
+
+    static void Content(Action<string> fresh)
+    {
+        const string triangle = "v 1 0 0\nv 0 2 0\nv 0 0 3\nf 1 2 3\n";
+        fresh("content");
+        var m = ("manifest.json", Text(Manifest("Paint")));
+        Zip("Paint.zip", m, ("textures/A.png", Png(4, 4)), ("Models/B.obj", Text(triangle)), ("sounds/C.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
+        var t = Run("list").text;
+        Is(t.Contains("[OFF] Paint 1.0.0") && t.Contains("has no code"), "a mod without a DLL is allowed, and off at first");
+        Run("enable-all");
+        Is(Run("list").text.Contains("LOADED Paint ") && !Directory.Exists(Path.Combine(_mods, ".cache")), "it loads and nothing is extracted");
+        Zip("Second.zip", ("manifest.json", Text(Manifest("Second"))), ("textures/A.jpg", Png(4, 4)));
+        Run("enable-all");
+        t = Run("list").text;
+        Is(t.Contains("LOADED Paint,Second ") && t.Contains("another mod already replaces A"), "two mods for the same picture: the first one counts, and the page says so");
+        foreach (var (what, file, data, why) in new (string, string, byte[], string)[]
+        {
+            ("no picture", "textures/A.png", Text("hello"), "not a PNG or JPEG"),
+            ("a huge picture", "textures/A.png", Png(100000, 100000), "4096 pixels"),
+            ("another type", "sounds/A.ogg", Text("OggS"), ".wav sounds can be used"),
+            ("no model", "models/A.obj", Text("# empty"), "no model in it"),
+            ("a point that isn't there", "models/A.obj", Text(triangle + "f 1 2 9"), "the face on line 5"),
+            ("a compressed sound", "sounds/A.wav", Wav(2, 1, 44100, 4, new byte[64]), "16-bit PCM"),
+        })
+        {
+            fresh("bad");
+            foreach (var f in Directory.GetFiles(_mods)) File.Delete(f);
+            Zip("Bad.zip", ("manifest.json", Text(Manifest("Bad"))), ("textures/fine.png", Png(4, 4)), (file, data));
+            Run("enable-all");
+            t = Run("list").text;
+            Is(t.Contains(why) && t.Contains("LOADED  "), $"{what}: refused");
+        }
+
+        var o = ContentFiles.Obj(Text(triangle));
+        Is(o.Vertices.SequenceEqual([-1f, 0, 0, 0, 2, 0, 0, 0, 3]) && o.Parts[0].SequenceEqual([0, 2, 1]) && o.Colours == null, "OBJ: x and the winding are mirrored");
+        Is(o.Normals[0] < 0 && o.Normals[1] > 0 && o.Normals[2] > 0, "OBJ: missing normals point out of the face");
+        o = ContentFiles.Obj(Text("v 0 0 0 0.5 0 1\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 1\nusemtl a\nf 1/1 2/1 3/2 4/2\nusemtl b\nf -4/1 -3/1 -2/2\nusemtl a\nf 1/2 2/2 3/2\n"));
+        Is(o.Parts.Length == 2 && o.Parts[0].Length == 9 && o.Parts[1].Length == 3 && o.Vertices.Length == 18 && o.Colours!.AsSpan(0, 8).SequenceEqual([0.5f, 0, 1, 1, 1, 1, 1, 1]), "OBJ: quads, materials, shared corners, colours, counting from the end");
+        var s = ContentFiles.Wav(Wav(1, 2, 44100, 24, [0, 0, 0x40, 0, 0, 0x80, 9], claims: 1 << 30));
+        Is(s.Channels == 2 && s.Rate == 44100 && s.Samples.SequenceEqual([0.5f, -1f]), "WAV: 24 bits, stereo, a wrong size and a cut end");
+        Is(ContentFiles.Wav(Wav(1, 1, 8000, 8, [128, 255, 0])).Samples is [0, > 0.99f, -1], "WAV: 8 bits");
+        Is(ContentFiles.Wav(Wav(3, 1, 8000, 32, [0, 0, 0xC0, 0x7F, 0, 0, 0, 0x3F])).Samples.SequenceEqual([0f, 0.5f]), "WAV: float, not-a-number is silence");
+
+        // Damaged files may only ever be refused.
+        var rnd = new Random(1);
+        byte[][] good = [Png(4, 4), [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 4, 0, 4, 1, 1, 0x11, 0], Wav(1, 2, 44100, 16, new byte[40]), Text("v 1 2 3 1 1 1\nv 1 0 0\nv 0 1 0\nvt 0 1\nvn 0 0 1\nusemtl x\nf 1/1/1 2//1 -1/1\n")];
+        int read = 0;
+        string? wrong = null;
+        for (int i = 0; i < 200000 && wrong == null; i++)
+        {
+            var d = (byte[])good[i % 4].Clone();
+            for (int k = rnd.Next(4); k >= 0; k--) d[rnd.Next(d.Length)] = (byte)rnd.Next(256);
+            if (rnd.Next(3) == 0) d = d[..rnd.Next(d.Length)];
+            try { if (i % 4 < 2) ContentFiles.Picture(d); else if (i % 4 == 2) ContentFiles.Wav(d); else ContentFiles.Obj(d); read++; }
+            catch (ContentFiles.BadFile) { }
+            catch (Exception e) { wrong = $"{e.GetType().Name} for {Convert.ToHexString(d)}"; }
+        }
+        Is(wrong == null, $"200000 damaged files: read ({read}) or refused {wrong}");
+    }
+
+    // ---------------------------------------------------------------- the same mods as the host
+
+    static Mods.Zip Mod(string name, string version = "1.0.0", char sha = 'a') => new() { File = name + ".zip", Name = name, Version = version, Sha = new string(sha, 64) };
+    static void Set(params Mods.Zip[] mods) { Mods.Loaded.Clear(); Mods.Loaded.AddRange(mods); }
+
+    static byte[] List(int header = 0)
+    {
+        var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(new byte[header]);
+        Mods.WriteHostList(w);
+        w.Flush();
+        return ms.ToArray()[header..];
+    }
+    static string Parse(byte[] data) => Mods.ParseMismatch(new BinaryReader(new MemoryStream(data)));
+
+    /// <summary>The text a client with these loaded mods gets from a host with those.</summary>
+    static string Differ(Mods.Zip[] host, Mods.Zip[] client)
+    {
+        Set(host); var list = List(); var hash = Mods.SetHash();
+        Set(client);
+        return hash.SequenceEqual(Mods.SetHash()) ? "same" : Parse(list);
+    }
+
+    static void Match()
+    {
+        // The seven zips of the page test (P0..P6) are installed here and off.
+        _dir = Path.Combine(Path.GetDirectoryName(_dir)!, "page"); _mods = Path.Combine(_dir, "mods");
+        Is(Differ([], []) == "same", "no mods on either side");
+        Set(); Is(Convert.ToHexString(Mods.SetHash()) == "DF3F619804A92FDB4057192DC43DD748EA778ADC52BC498CE80524C014B81119", "the empty set's hash is fixed");
+        Is(Differ([Mod("A"), Mod("B", sha: 'b')], [Mod("A"), Mod("B", sha: 'b')]) == "same", "same set");
+        Is(Differ([Mod("A"), Mod("B", sha: 'b')], [Mod("B", sha: 'b'), Mod("A")]) == "same", "order doesn't matter");
+        void Says(string what, string text, params string[] parts) => Is(parts.All(text.Contains), $"{what}: {text.ReplaceLineEndings(" | ")}");
+        Says("missing", Differ([Mod("A")], []), "A 1.0.0: missing here");
+        Says("extra", Differ([], [Mod("A")]), "A 1.0.0: not on the host");
+        Says("version", Differ([Mod("A", "1.2.0")], [Mod("A", "1.1.0", 'b')]), "A 1.2.0: you have 1.1.0");
+        Says("same version, other file", Differ([Mod("A")], [Mod("A", sha: 'b')]), "A 1.0.0: your file is different");
+
+        Page(100);
+        var p0 = Mod("P0");
+        p0.Sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(_mods, "P0.zip"))));
+        Says("disabled", Differ([p0], []), "P0 1.0.0: turned off here");
+        Press("[OFF] P0");
+        Says("turned on, not loaded yet", Differ([p0], []), "P0 1.0.0: needs a game restart here");
+        Says("installed with another file", Differ([Mod("P1")], []), "P1 1.0.0: your file is different");
+
+        Says("many", Differ([.. Enumerable.Range(0, 9).Select(i => Mod($"M{i}"))], []), "M3 1.0.0", "and 5 more");
+        Is(!Differ([.. Enumerable.Range(0, 9).Select(i => Mod($"M{i}"))], []).Contains("M4"), "only the first four are listed");
+
+        Mods.Zip[] big = [.. Enumerable.Range(0, 100).Select(i => Mod($"{i:000}" + new string('x', 125), "10000.10000.1000"))];
+        Set(big);
+        var list = List(header: 20);
+        Is(list.Length + 20 <= ReliableLink.MaxDatagram && list[0] > 10 && list[0] + BitConverter.ToUInt16(list, 1) == 100, $"100 long names: {list.Length + 20} bytes, {list[0]} listed");
+        Set(Mod("Mine"));
+        Says("too long a list", Parse(list), $"The host has {100 - list[0]} more mods");
+        Is(!Parse(list).Contains("Mine"), "and nothing is called extra when the list is incomplete");
+        Set(big); Is(!Parse(list).Contains("xxx"), "cut names still match");
+
+        Set(Mod("A"), Mod("B")); list = List();
+        Set();
+        Is(Enumerable.Range(0, list.Length).All(n => Parse(list[..n]).Contains("can't be read")), "cut short anywhere");
+        Is(Parse([255, 0, 0]).Contains("can't be read") && Parse([1, 0, 0, 255, .. new byte[300]]).Contains("can't be read"), "counts and lengths over the limit");
+        byte[] evil = [1, 0, 0, 24, .. Text("<size=900>\n\0\u001b[1m</a>Ev\x7Fil"), 5, .. Text("1.0.0"), .. new byte[8]];
+        evil[3] = (byte)(evil.Length - 3 - 1 - 6 - 8);
+        var shown = Parse(evil);
+        Is(shown.Contains("size9001maEvil 1.0.0: missing here") && !shown.Any(c => c is '<' or '>' or '\0' or '\u001b' or '\x7f'), "tags and control characters are stripped");
+        var rnd = new Random(1);
+        for (int i = 0; i < 200000; i++) { var b = new byte[rnd.Next(64)]; rnd.NextBytes(b); if (b.Length > 0) b[0] &= 3; Parse(b); }
+        Is(true, "200000 random packets: no exception");
+    }
+}
+
+// ---------------------------------------------------------------- the fake game
+namespace Qcmp
+{
+    internal static class Il2Cpp
+    {
+        public static nint Code; // the "native code" of the one method there is
+        public static nint Class(string image, string ns, string name) => name == "Known" ? 0x100 : throw new InvalidOperationException("class not found");
+        public static nint Method(nint klass, string name, int argc) => name == "Update" ? 0x200 : throw new InvalidOperationException("method not found");
+        public static int FieldOffset(nint klass, string name) => name == "_speed" ? 24 : throw new InvalidOperationException("field not found");
+        public static nint MethodPointer(nint method) => Code;
+    }
+    internal enum MsgType : byte { Event = 6 } // for Reliable.cs
+    internal sealed class Net { public bool IsHost => true; public bool Connected => true; }
+    internal static class Session { public static Net? Net = new(); }
+}

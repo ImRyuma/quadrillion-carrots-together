@@ -378,10 +378,13 @@ internal static unsafe partial class Sync
             }
             case "upgrades":
             {
+                InitPurchases();
                 w.WriteStartArray("items");
                 foreach (var u in AllUpgrades())
                 {
                     w.WriteStartObject();
+                    if (!Flag(_upgradeIsMax, u) && Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(Il2Cpp.Virtual(u, _upgradeCurrency), u)) == 0)
+                        w.WriteNumber("coins", Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(Il2Cpp.Virtual(u, _upgradeNextCost), u)));
                     w.WriteString("id", Il2Cpp.ReadString(Il2Cpp.Invoke(_upgradeGetId, u)));
                     w.WriteNumber("level", UpgradeLevel(u));
                     w.WriteEndObject();

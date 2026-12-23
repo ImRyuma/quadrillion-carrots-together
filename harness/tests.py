@@ -402,7 +402,7 @@ def _stand_up(name, proc, ctl) -> None:
     for attempt in range(20):
         if not ctl.call("state")["player"]["sitting"]:
             break
-        winshot.key(winshot.main_window(proc.pid), ord("E"), hold=0.15)
+        ctl.call("stand")  # without the real key, so the PC stays free
         time.sleep(1.5)
     _log(f"{name}: {'STILL SEATED' if ctl.call('state')['player']['sitting'] else 'standing'}")
 
@@ -875,7 +875,6 @@ def _wait_until(pred, timeout: float, interval: float = 0.3):
 
 from tests_movers import *  # noqa: E402,F401,F403  robots, drones, creatures, boxes, flying carrots
 from tests_interactables import *  # noqa: E402,F401,F403  doors, coin piles, sell points, teleports, great gates, safes
-from tests_avatar import *  # noqa: E402,F401,F403  other players' figures, scene probe
 
 
 
@@ -1174,3 +1173,10 @@ def test_purchases(keep: bool = False) -> bool:
 from tests_safety import *  # noqa: E402,F401,F403  reconnecting, bad settings, mod off, install/uninstall
 from tests_chat import *  # noqa: E402,F401,F403  chat and versions
 from tests_release import *  # noqa: E402,F401,F403  propellers, robots collecting drops, big joins, big field gaps, hatches
+from tests_avatar import *  # noqa: E402,F401,F403  other players' figures, scene probe
+from tests_emotes import *  # noqa: E402,F401,F403  emotes, interactions, giving carrots
+from tests_menu import *  # noqa: E402,F401,F403  the Multiplayer screen with real keys and clicks, the figures
+from tests_difficulty import *  # noqa: E402,F401,F403  what Easy and Hard change
+from tests_ownbody import *  # noqa: E402,F401,F403  the player's own animal in first person
+from tests_content import *  # noqa: E402,F401,F403  pictures, models and sounds from mods
+from tests_mods import *  # noqa: E402,F401,F403  the Mods page, same-mods check

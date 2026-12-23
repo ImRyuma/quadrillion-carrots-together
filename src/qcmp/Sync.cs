@@ -95,6 +95,7 @@ internal static unsafe partial class Sync
         _loadingDepth++;
         ForgetLooseCarrots(); // carrot ids repeat from world to world: nothing pending may carry over
         ForgetManagers();
+        _ownGiftsKnown = false;
         try { ((delegate* unmanaged<nint, nint, nint, nint, void>)_regenerateOrig)(managers, fields, save, method); }
         finally { _loadingDepth--; }
     }
@@ -103,9 +104,10 @@ internal static unsafe partial class Sync
     {
         _net = net;
         net.OnEvent = OnEvent;
-        net.ShouldRelay = p => !NotRelayed(p) && p[0] != Tweaks.EvTweaks; // options only ever come from the host itself
+        net.ShouldRelay = p => !NotRelayed(p) && p[0] is not (Tweaks.EvTweaks or EmoteNode.Event); // these only ever come from the host itself
         net.OnStream = OnStream;
         net.OnReconnected = OnHostReconnected;
+        Emotes.Start(net);
     }
 
     // ---------------------------------------------------------------- outgoing (hooks)
@@ -182,6 +184,7 @@ internal static unsafe partial class Sync
                 case Ev.CoinsDelta:
                 {
                     var delta = r.ReadSingle();
+                    if (!float.IsFinite(delta)) { Log.Warn($"coins {delta} from {origin} ignored"); return; } // NaN would stay in the wallet and the save
                     var inv = Inventory();
                     if (inv == 0) { Log.Warn($"coins {delta:+0.##;-0.##} from {origin} dropped: no inventory"); return; }
                     var stat = *(nint*)(inv + _invCoinsOff);

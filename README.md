@@ -52,8 +52,8 @@ and hooks game methods with [MinHook](https://github.com/TsudaKageyu/minhook) (t
 
 ### With Steam friends (default)
 
-Start the game through Steam as usual. A **Multiplayer** panel sits in the top-right corner of the main menu
-and the pause menu (Esc).
+Start the game through Steam as usual. The main menu and the pause menu (Esc) have a **Multiplayer** button. Its screen
+works like the game's Settings: Q and E change the tab, Esc goes back.
 
 - **Host:** press **Host a game** (from the main menu or while playing), then **Host on Steam (invite friends)**
   and **Invite friends** to open
@@ -64,7 +64,10 @@ and the pause menu (Esc).
 - Everything goes through Steam's relay network: no port forwarding, and nobody sees anyone's IP address.
 - **Chat:** press **Enter**, type, **Enter** sends (**Esc** cancels). Lines show at the bottom left for a few
   seconds, along with who joined or left. While the line is open the game ignores the keyboard and mouse.
-- **Versions:** everyone needs the same mod version (in the panel's title). Joining a host with another version
+- **Emotes:** press **B**, then a number: wave, dance, clap, laugh, sit, sad or thumbs up. With another player in front
+  of you, also high five, pat, hug (they press **B** to agree to a high five or hug) and **Space** to give them up to 10
+  of your carrots. What they have no room for stays with you. `emote_key` in `qcmp.ini` changes the key.
+- **Versions:** everyone needs the same mod version (on the Play tab). Joining a host with another version
   says which version the host has.
 - While you play in a friend's world, saves go to `QCMP\client-save`; your own save is untouched and comes back
   when you return to the main menu. **Leave** disconnects you.
@@ -87,11 +90,24 @@ The same works from settings alone, without the panel:
 - Over the internet the host forwards UDP port 1234 (or uses a VPN such as Tailscale/ZeroTier).
 - `role = off` (or the `QCMP_DISABLE` environment variable) turns the mod off.
 
+## Your character
+
+Everyone is an animal in farm clothes. The **Character** tab of the Multiplayer screen changes yours: which animal, its
+coat, hair, clothes and accessory, and all their colours, or **Surprise me** for anything at all. A figure beside it
+shows the result, and the other players see it at once, also in the middle of a game. `look` in `qcmp.ini` keeps it.
+
 ## Options
 
-The panel's **Options** button (main menu, pause menu) has two pages. Each click on a setting moves it to its next
-value, **Reset to default** puts the page back, and everything is saved in `QCMP\qcmp.ini`, where you can also type
-values in between (with a point: `1.5`).
+The Multiplayer screen has them on two tabs, **Difficulty** and **Options**. Everything is saved in `QCMP\qcmp.ini`,
+where you can also type values in between (with a point: `1.5`).
+
+**Difficulty** sets the six gameplay options at once; change one yourself and it says Custom:
+
+| | Coins earned | Prices | Tool damage | Mandragora toughness | Player speed | Robot speed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Easy | x1.5 | x0.75 | x1.5 | x0.75 | x1.25 | x1.25 |
+| Normal (the game as it is) | x1 | x1 | x1 | x1 | x1 | x1 |
+| Hard | x0.75 | x1.5 | x0.75 | x1.5 | x1 | x0.75 |
 
 | Setting in `qcmp.ini` | Values | Default | What it does |
 | --- | --- | --- | --- |
@@ -99,18 +115,30 @@ values in between (with a point: `1.5`).
 | `coin_multiplier` | 0.1 to 10 | 1 | Coins earned |
 | `price_multiplier` | 0.1 to 10 | 1 | Prices of upgrades paid in coins, robots and sell points (not tools) |
 | `tool_damage` | 0.1 to 10 | 1 | Damage dealt by tools |
-| `creature_toughness` | 0.1 to 10 | 1 | 2 = mandragoras take half the damage |
+| `creature_toughness` | 0.1 to 10 | 1 | 2 = mandragoras take twice as many hits |
 | `player_speed` | 0.5 to 3 | 1 | Walking and sprinting |
 | `robot_speed` | 0.5 to 3 | 1 | How fast robots travel |
 | `max_players` | 2 to 17 | 17 | Players in a game you host, you included. On Steam a higher number counts from the next time you host |
 | `name_tags` | 0 or 1 | 1 | Names above the other players |
 | `chat` | 0 or 1 | 1 | In-game chat |
+| `emotes` | 0 or 1 | 1 | Emotes and interactions. At 0 there is no picker, and nobody can pat or hug you or give you carrots |
+| `own_body` | 0 or 1 | 1 | Your own animal in first person: its paws on the tools, its body when you look down |
 
 - In multiplayer the **host's** gameplay options count for everyone. Friends see them in their panel but can't change
-  them, and get their own back when they leave. The last three settings are each player's own.
+  them, and get their own back when they leave. The last five settings are each player's own.
 - **The coins are real:** what you earn, save or lose through the multipliers goes into the host's saved world and stays
   there, also after you turn the options off. Copy your save first if that matters to you.
 - An option a game update broke shows "not available" and does nothing; the log says why.
+
+## Mods
+
+The **Mods** page of the Multiplayer panel lists the .zip files in `QCMP\mods` (its **Open mods folder** button opens
+it). Turn a mod on or off there and restart the game. Only turn on mods you trust: a mod with code can do anything on your PC.
+A mod can also just replace the game's pictures, models and sounds, which takes no programming.
+[docs/MODS.md](docs/MODS.md) says how to make both kinds; BepInEx and MelonLoader mods don't work.
+
+Everyone in a game needs the same mods as the host. Whoever has others is turned away, and the panel says which ones
+are missing, turned off, different or not on the host. Mods are never downloaded or sent to anyone.
 
 ## When something goes wrong
 
@@ -172,6 +200,8 @@ uninstalls with QCMP-Setup.exe in a scratch folder.
 open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
 `test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing
 changes while they're off.
+`test emotes` checks emotes, interactions and giving carrots, also when a connection drops halfway.
+`dotnet run -c Release --project harness/emotecheck` checks their messages and thousands of cut-off gifts without the game.
 `test avatar` checks the other player's figure (walk, crouch, jump, pulling, held tools) and saves screenshots of each pose.
 
 ## License

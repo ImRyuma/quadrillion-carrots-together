@@ -1,7 +1,7 @@
 Quadrillion Carrots multiplayer mod (QCMP)
 ==========================================
 
-Everyone who plays together needs the mod, in the same version. The version is in the Multiplayer panel's title,
+Everyone who plays together needs the mod, in the same version. The version is on the Multiplayer screen, under Play,
 in Windows' Installed apps, and in the setup.
 
 Install
@@ -13,8 +13,8 @@ By hand, from the zip:
 1. In Steam, right-click Quadrillion Carrots > Manage > Browse local files. That opens the game folder
    (the one with Quadrillion_Carrots.exe).
 2. Copy everything from this zip into that folder: version.dll next to the exe, and the QCMP folder beside it.
-3. Start the game from Steam as usual. A "Multiplayer" panel appears in the top-right corner of the main menu
-   and of the pause menu (Esc).
+3. Start the game from Steam as usual. The main menu and the pause menu (Esc) have a new
+   "Multiplayer" button.
 
 Play
 ----
@@ -27,6 +27,8 @@ Play
   "Join <name>" in the panel. Your own save is never touched: a friend's world is kept in QCMP\client-save.
 - Chat: press Enter, type, Enter sends (Esc cancels). Lines show at the bottom left for a few seconds; the game
   also says there when someone joins or leaves.
+- Emotes: press B, then a number. With another player in front of you there is more: high five, pat, hug, and Space
+  to give them some of your carrots. Another key: emote_key in QCMP\qcmp.ini.
 - Through Steam everything goes over Steam's relay network: no port forwarding needed.
 
 Settings are in QCMP\qcmp.ini (role = off turns multiplayer off). Logs are in QCMP\logs; please include them

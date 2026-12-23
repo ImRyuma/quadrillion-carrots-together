@@ -172,6 +172,12 @@ def focus(hwnd: int) -> None:
     time.sleep(0.15)
 
 
+def at(us_key: str) -> int:
+    """The key where a US keyboard has this letter: the game goes by position (W is Z on a French one)."""
+    scan = {"Q": 0x10, "W": 0x11, "E": 0x12, "A": 0x1E, "S": 0x1F, "D": 0x20}[us_key]
+    return user32.MapVirtualKeyW(scan, 1)
+
+
 def key(hwnd: int, vk: int, hold: float = 0.08) -> None:
     """Press a key in the game window using scan codes (what Unity's Input System reads)."""
     focus(hwnd)

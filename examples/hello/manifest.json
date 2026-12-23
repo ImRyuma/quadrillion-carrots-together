@@ -1,0 +1,7 @@
+{
+  "name": "HelloCarrots",
+  "version_number": "1.0.0",
+  "website_url": "",
+  "description": "Example QCMP mod: logs a line and counts frames.",
+  "dependencies": []
+}

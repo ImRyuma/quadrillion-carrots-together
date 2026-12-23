@@ -80,9 +80,9 @@ public static unsafe class Mod
             while (!Il2Cpp.TryBind()) Thread.Sleep(1);
             Log.Info($"GameAssembly.dll loaded after {sw.ElapsedMilliseconds} ms");
             if (Il2Cpp.IsInitialized) Log.Warn("il2cpp already initialized when we got here (late attach)");
-            _runtimeInvokeOrig = Hooks.InstallAt(Il2Cpp.RuntimeInvokeExport,
-                (nint)(delegate* unmanaged<nint, nint, void**, nint*, nint>)&RuntimeInvokeHook, "il2cpp_runtime_invoke");
-            Il2Cpp.UseRuntimeInvoke(_runtimeInvokeOrig);
+            Hooks.InstallAt(Il2Cpp.RuntimeInvokeExport,
+                (nint)(delegate* unmanaged<nint, nint, void**, nint*, nint>)&RuntimeInvokeHook, "il2cpp_runtime_invoke",
+                orig => { _runtimeInvokeOrig = orig; Il2Cpp.UseRuntimeInvoke(orig); });
         }
         catch (Exception e)
         {
@@ -139,6 +139,8 @@ public static unsafe class Mod
             if (_cfg.Role != "off")
             {
                 Tweaks.Init(_cfg, Path.Combine(_modDir, "qcmp.ini"));
+                Wardrobe.Init(_cfg);
+                Emotes.OpenKey = _cfg.EmoteKey;
                 Session.Init(_cfg, _modDir);
                 try
                 {
@@ -150,8 +152,11 @@ public static unsafe class Mod
                 if (Session.SaveRedirect.Length > 0) Log.Info($"saves redirected: {_persistentPath} -> {Session.SaveRedirect}");
                 try { Menu.Init(); }
                 catch (Exception e) { Log.Error("multiplayer panel unavailable", e); }
+                try { OwnBody.Init(); }
+                catch (Exception e) { Log.Error("own body unavailable", e); }
             }
             else Session.InitSavesOnly(_cfg);
+            if (_cfg.Role != "off") Mods.LoadEnabled(_modDir); // before the first Hello, which says which mods run
             _ready = true;
             Log.Info("boot complete");
         }
@@ -250,10 +255,13 @@ public static unsafe class Mod
         }
 
         _control?.Pump();
+        Mods.Tick();
+        Content.Tick();
         if (_cfg.Role != "off")
         {
             Session.Tick(_scene);
             Menu.Tick(_scene, frame);
+            Menu.PreviewTick();
             Menu.ChatTick();
         }
 
@@ -274,6 +282,7 @@ public static unsafe class Mod
             }
             UpdateAvatars(dt);
             Sync.JoinTick(_scene, player != 0);
+            Emotes.Tick();
             if (player != 0) Sync.MoversTick(dt);
         }
         else if (Avatars.Count > 0)
@@ -293,7 +302,7 @@ public static unsafe class Mod
     private static nint _refGetAction, _actionIsPressed;
 
     /// <summary>Movement and tool state the remote avatar animates from.</summary>
-    private static (byte flags, byte tool) LocalFlags(nint player)
+    public static (byte flags, byte tool) LocalFlags(nint player)
     {
         var f = StateFlags.InGame;
         byte tool = 255;
@@ -347,7 +356,14 @@ public static unsafe class Mod
     /// <summary>The player is walking around in a world (not in a menu or loading).</summary>
     public static bool InGameplay => LivePlayer() != 0;
 
-    private static nint LivePlayer()
+    public static string Scene => _scene;
+    public static float Yaw(nint player) => *(float*)(player + _yawOffset);
+
+    /// <summary>The ToolSelector and the tool in hand, 0 if there is none. After LocalFlags.</summary>
+    public static (nint selector, nint tool) SelectedTool() =>
+        Il2Cpp.Target(_selectorHandle) is var s && Unity.Alive(s) ? (s, Il2Cpp.Invoke(_selectorSelected, s)) : (0, 0);
+
+    public static nint LivePlayer()
     {
         var p = Il2Cpp.Target(_playerHandle);
         return Unity.Alive(p) ? p : 0;
@@ -367,6 +383,9 @@ public static unsafe class Mod
         Il2Cpp.Invoke(_playerTeleport, p, (nint)(&v));
     }
 
+    /// <summary>Where the player stands and which way they look (degrees), or null outside the world.</summary>
+    public static (Vec3 pos, float yaw)? LocalLook() => LivePlayer() is var p && p != 0 ? (PlayerPosition(p), *(float*)(p + _yawOffset)) : null;
+
     private static Vec3 PlayerPosition(nint player) => Unity.GetPosition(Unity.ComponentTransform(player));
 
     private static void UpdateAvatars(float dt)
@@ -383,7 +402,7 @@ public static unsafe class Mod
         }
         foreach (var peer in net.Peers.Values)
         {
-            bool show = inGame && peer.HasState && (peer.Last.Flags & 1) != 0;
+            bool show = inGame && peer is { HasState: true, Look: not null } && (peer.Last.Flags & 1) != 0;
             Avatars.TryGetValue(peer.Id, out var av);
             if (av != null && !av.Alive)
             {
@@ -401,12 +420,20 @@ public static unsafe class Mod
             }
             if (av == null)
             {
-                av = RemoteAvatar.Create(peer.Id);
+                av = RemoteAvatar.Create(peer.Id, peer.Look!.Value);
                 Avatars[peer.Id] = av;
+                if (Emotes.Node.Looping.TryGetValue(peer.Id, out var emote)) av.PlayEmote(emote); // still sitting or dancing
             }
+            av.SetLook(peer.Look!.Value);
             av.Update(peer.Last, dt, local);
             av.UpdateTag(peer.Name, camera);
         }
+    }
+
+    public static void PlayEmote(byte player, byte emote)
+    {
+        if (player == _net?.MyId) OwnBody.PlayEmote(emote);
+        else if (Avatars.TryGetValue(player, out var av) && av.Alive) av.PlayEmote(emote);
     }
 
     // ---------------- control commands (main thread) ----------------
@@ -430,6 +457,9 @@ public static unsafe class Mod
                     w.WriteNumber("yaw", *(float*)(p + _yawOffset));
                     w.WriteNumber("pitch", *(float*)(p + _pitchOffset));
                     w.WriteBoolean("sitting", Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_playerIsSitting, p)) != 0);
+                    var going = Il2Cpp.UnboxValue<Vec3>(Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "GetVelocity", 0), p));
+                    w.WriteNumber("speed", MathF.Sqrt(going.X * going.X + going.Z * going.Z));
+                    w.WriteNumber("max_speed", Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "GetMaxSpeed", 0), p)));
                     var (lf, lt) = LocalFlags(p);
                     w.WriteNumber("flags", lf);
                     w.WriteNumber("tool", lt);
@@ -442,6 +472,7 @@ public static unsafe class Mod
                     w.WriteString("role", _net.IsHost ? "host" : "client");
                     w.WriteBoolean("connected", _net.Connected);
                     w.WriteNumber("my_id", _net.MyId);
+                    w.WriteString("look", Wardrobe.Text(Wardrobe.Own));
                     w.WriteNumber("packets_in", _net.PacketsIn);
                     w.WriteNumber("packets_out", _net.PacketsOut);
                     w.WriteBoolean("lost", _net.Lost);
@@ -458,6 +489,7 @@ public static unsafe class Mod
                         w.WriteString("name", peer.Name);
                         if (peer.Version.Length > 0) w.WriteString("version", peer.Version);
                         w.WriteBoolean("has_state", peer.HasState);
+                        if (peer.Look is { } worn) w.WriteString("look", Wardrobe.Text(worn));
                         w.WriteBoolean("in_game", (peer.Last.Flags & 1) != 0);
                         w.WriteVec("pos", peer.Last.Pos);
                         w.WriteNumber("yaw", peer.Last.Yaw);
@@ -471,6 +503,7 @@ public static unsafe class Mod
                             w.WriteNumber("avatar_tool", av.Tool);
                             w.WriteNumber("tool_parts", av.ToolParts);
                             w.WriteString("name_tag", av.TagText);
+                            w.WriteString("avatar_look", Wardrobe.Text(av.Look));
                         }
                         w.WriteEndObject();
                     }
@@ -478,7 +511,10 @@ public static unsafe class Mod
                     Sync.WriteJoin(w);
                     w.WriteEndObject();
                 }
+                OwnBody.WriteState(w);
                 Tweaks.WriteState(w);
+                Mods.WriteState(w);
+                Content.WriteState(w);
                 if (LivePlayer() != 0) Sync.WriteState(w);
                 if (_cfg.Role != "off") { Session.WriteState(w); Chat.WriteState(w); }
                 return true;
@@ -490,6 +526,14 @@ public static unsafe class Mod
                 var v = req.GetProperty("pos").ReadVec();
                 Il2Cpp.Invoke(_playerTeleport, p, (nint)(&v));
                 w.WriteVec("pos", PlayerPosition(p));
+                return true;
+            }
+            case "stand": // leave the chair, as with its key
+            {
+                var p = LivePlayer();
+                var chair = p != 0 ? Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "get_CurrentChair", 0), p) : 0;
+                if (chair == 0) { w.WriteString("error", "not sitting"); return false; }
+                Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(chair), "StandUp", 0), chair);
                 return true;
             }
             case "call":
@@ -515,7 +559,11 @@ public static unsafe class Mod
                 var p = LivePlayer();
                 if (p == 0) { w.WriteString("error", "no player"); return false; }
                 if (req.TryGetProperty("yaw", out var yaw)) *(float*)(p + _yawOffset) = yaw.GetSingle();
-                if (req.TryGetProperty("pitch", out var pitch)) *(float*)(p + _pitchOffset) = pitch.GetSingle();
+                if (req.TryGetProperty("pitch", out var pitch))
+                {
+                    var chair = Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "get_CurrentChair", 0), p);
+                    *(float*)(chair != 0 ? chair + Il2Cpp.FieldOffset(Il2Cpp.ObjectClass(chair), "_lookPitch") : p + _pitchOffset) = pitch.GetSingle();
+                }
                 return true;
             }
             case "mp_press":
@@ -529,6 +577,7 @@ public static unsafe class Mod
             case "mp_button":
             {
                 // Where a panel button is on screen (client-area pixels, origin top-left), for real mouse clicks.
+                Menu.Open();
                 var c = Menu.ButtonCenter(req.GetProperty("label").GetString()!);
                 if (c == null) { w.WriteString("error", "no such button"); return false; }
                 w.WriteNumber("x", c.Value.x);
@@ -552,13 +601,22 @@ public static unsafe class Mod
                 w.WriteBoolean("equipped", ok);
                 return true;
             }
+            case "wear": // {"cmd":"wear","look":"4 0 0 0 0 0"}: as if chosen on the Character tab
+                if (Wardrobe.Parse(req.GetProperty("look").GetString()!) is not { } look) { w.WriteString("error", "not a look"); return false; }
+                Wardrobe.Wear(look);
+                return true;
+            case "content_sound":
+                return Content.WriteSound(req.GetProperty("name").GetString()!, w);
+            case "content_names":
+                Content.WriteNames(w);
+                return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);
             case "quit":
                 Unity.Quit();
                 return true;
             default:
-                if (_cfg.Role != "off" && (Session.HandleCommand(cmd!, req, w) || Chat.HandleCommand(cmd!, req, w))) return true;
+                if (_cfg.Role != "off" && (Session.HandleCommand(cmd!, req, w) || Chat.HandleCommand(cmd!, req, w) || Emotes.HandleCommand(cmd!, req, w))) return true;
                 if (Probe.Handle(cmd!, req, w, LivePlayer())) return true;
                 return Sync.HandleCommand(cmd!, req, w);
         }

@@ -112,7 +112,7 @@ def test_chat(keep: bool = False) -> bool:
 
         # The player walks again.
         before = c.call("state")["player"]["pos"]
-        winshot.key(hwnd, ord("W"), hold=0.8)
+        winshot.key(hwnd, winshot.at("W"), hold=0.8)
         time.sleep(0.5)
         moved = _dist(before, c.call("state")["player"]["pos"])
         ok &= _check(moved > 0.5, f"W walks again after chatting ({moved:.2f} m)")

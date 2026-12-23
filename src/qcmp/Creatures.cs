@@ -24,7 +24,7 @@ internal static unsafe partial class Sync
     public static long CatchesAnnounced, CatchesRefused, CatchesGivenBack;
     private static nint _spawnMandragora, _closestSpawnArea, _spawnMandragorasOrig;
     public static long CreaturesSpawnedFromHost, CreatureSpawnsSkipped;
-    private static nint _mandraUpdateOrig, _mandraLateUpdateOrig, _mandraDamageOrig, _mandraDamage2;
+    private static nint _mandraUpdateOrig, _mandraLateUpdateOrig, _mandraDamageOrig, _mandraDamage1Orig, _mandraDamage2;
     private static int _wsMandragorasOff, _wsMandragoraSpawnsOff, _mandraAnimatorOff, _mandraAgentOff, _mandraCollectedOff;
     private static float _nextCreatureStream;
     public static long CreaturePosesApplied, CreatureHitsForwarded;
@@ -45,7 +45,9 @@ internal static unsafe partial class Sync
             (nint)(delegate* unmanaged<nint, nint, void>)&MandraUpdateHook, "Mandragora.Update");
         _mandraLateUpdateOrig = Hooks.Install(Il2Cpp.Method(_mandragoraClass, "LateUpdate", 0),
             (nint)(delegate* unmanaged<nint, nint, void>)&MandraLateUpdateHook, "Mandragora.LateUpdate");
-        _mandraDamageOrig = Hooks.Install(_mandraDamage2,
+        _mandraDamage1Orig = Hooks.Install(Il2Cpp.Method(_mandragoraClass, "ReceiveDamage", "System.Single"), // most tools
+            (nint)(delegate* unmanaged<nint, float, nint, float>)&MandraDamage1Hook, "Mandragora.ReceiveDamage(float)");
+        _mandraDamageOrig = Hooks.Install(_mandraDamage2, // grenades
             (nint)(delegate* unmanaged<nint, float, byte, nint, float>)&MandraDamageHook, "Mandragora.ReceiveDamage(float,bool)");
         // What Mandragora.Interact runs once the pickup is done: +1 mandragora, then the creature is destroyed.
         var done = Il2Cpp.Nested(_mandragoraClass, "<>c__DisplayClass69_0");
@@ -133,20 +135,27 @@ internal static unsafe partial class Sync
         ((delegate* unmanaged<nint, nint, void>)_mandraLateUpdateOrig)(self, method);
     }
 
-    [UnmanagedCallersOnly]
-    private static float MandraDamageHook(nint self, float damage, byte lethal, nint method)
+    /// <summary>The host owns this creature's health: the hit is sent there instead of applied here.</summary>
+    private static bool HitSentToHost(nint self, float damage, byte lethal)
     {
         try
         {
-            // The host owns this creature's health: send the hit there instead of applying it here.
-            if (!_applyingRemote && IsMandraPuppet(self) && LiveMandragoras().FirstOrDefault(kv => kv.Value == self).Key is string id)
-            {
-                Send(EvMandraDamage, w => { w.Write(id); w.Write(damage); w.Write(lethal); });
-                CreatureHitsForwarded++;
-                return 0;
-            }
+            if (_applyingRemote || !IsMandraPuppet(self) || LiveMandragoras().FirstOrDefault(kv => kv.Value == self).Key is not string id) return false;
+            Send(EvMandraDamage, w => { w.Write(id); w.Write(damage); w.Write(lethal); });
+            CreatureHitsForwarded++;
+            return true;
         }
-        catch (Exception e) { Log.Error("Mandragora.ReceiveDamage hook", e); }
+        catch (Exception e) { Log.Error("Mandragora.ReceiveDamage hook", e); return false; }
+    }
+
+    [UnmanagedCallersOnly]
+    private static float MandraDamage1Hook(nint self, float damage, nint method) => HitSentToHost(self, damage, 0) ? 0
+        : ((delegate* unmanaged<nint, float, nint, float>)_mandraDamage1Orig)(self, damage, method);
+
+    [UnmanagedCallersOnly]
+    private static float MandraDamageHook(nint self, float damage, byte lethal, nint method)
+    {
+        if (HitSentToHost(self, damage, lethal)) return 0;
         return ((delegate* unmanaged<nint, float, byte, nint, float>)_mandraDamageOrig)(self, damage, lethal, method);
     }
 
@@ -387,6 +396,7 @@ internal static unsafe partial class Sync
             w.WriteBoolean("sleeping", *(byte*)(m + _mandraSleepingOff) != 0);
             w.WriteBoolean("dead", *(byte*)(m + _mandraDeadOff) != 0);
             w.WriteBoolean("caught", *(byte*)(m + _mandraCollectedOff) != 0);
+            w.WriteNumber("health", *HealthNow(m));
             w.WriteString("state", StateName(*(nint*)(m + _mandraMachineOff)));
             w.WriteVec("pos", Pos(m));
             w.WriteEndObject();
@@ -401,13 +411,16 @@ internal static unsafe partial class Sync
         w.WriteNumber("catches_given_back", CatchesGivenBack);
     }
 
+    private static float* HealthNow(nint mandragora) => (float*)(*(nint*)(mandragora + _mandraHealthOff) + _healthNowOff);
+
     private static bool? HandleCreatureCommand(string cmd, JsonElement req, Utf8JsonWriter w)
     {
         switch (cmd)
         {
             case "creature":
             {
-                // {"cmd":"creature","id":"...","action":"hit|catch","damage":50}
+                // {"cmd":"creature","id":"...","action":"hit|catch","damage":50}: a hit kills at once, whatever its damage,
+                // unless "lethal" is false; "short": true uses the other ReceiveDamage, without that choice.
                 var id = req.GetProperty("id").GetString();
                 var m = LiveMandragoras().FirstOrDefault(kv => kv.Key == id).Value;
                 if (m == 0) { w.WriteString("error", $"creature '{id}' not spawned here"); return false; }
@@ -416,11 +429,14 @@ internal static unsafe partial class Sync
                     case "hit":
                     {
                         float dmg = req.TryGetProperty("damage", out var d) ? d.GetSingle() : 50f;
-                        byte lethal = 1;
-                        var res = Il2Cpp.Invoke(_mandraDamage2, m, (nint)(&dmg), (nint)(&lethal));
-                        w.WriteNumber("dealt", Il2Cpp.UnboxValue<float>(res));
+                        byte lethal = req.TryGetProperty("lethal", out var l) && !l.GetBoolean() ? (byte)0 : (byte)1;
+                        if (req.TryGetProperty("short", out _)) Il2Cpp.Invoke(Il2Cpp.Method(_mandragoraClass, "ReceiveDamage", "System.Single"), m, (nint)(&dmg));
+                        else Il2Cpp.Invoke(_mandraDamage2, m, (nint)(&dmg), (nint)(&lethal));
                         return true;
                     }
+                    case "heal": // {"action":"heal","health":7}
+                        *HealthNow(m) = req.GetProperty("health").GetSingle();
+                        return true;
                     case "catch":
                         InteractAsPlayer(Il2Cpp.Method(_mandragoraClass, "Interact", 1), m);
                         return true;

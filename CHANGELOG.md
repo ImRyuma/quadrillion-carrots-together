@@ -1,14 +1,40 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (unreleased)
 
-Everyone needs this version: it doesn't play together with 1.1.4 or older.
+For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't play together with 1.1.4 or older.
 
-- New: **Options** in the Multiplayer panel, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
+- New: **Mods** in the Multiplayer panel, a small mod loader. Put .zip mods in `QCMP\mods`, turn them on or off in the
+  game and restart it. They must be made for this loader (docs/MODS.md); BepInEx mods don't work. A new or changed mod
+  is always off until you turn it on.
+- New: mods can replace the game's pictures, models and sounds with ordinary PNG, OBJ and WAV files, without any code
+  (docs/MODS.md).
+- New: the host only lets in players who run the same mods. Anyone else is told which ones are missing, turned off,
+  different or too many.
+
+- New: **Easy, Normal or Hard** in one go, or your own mix of the gameplay options below.
+- New: **Options**, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
   earned, prices (upgrades, robots, sell points), tool damage, mandragora toughness, player speed and robot speed. In
   multiplayer the host's values count for everyone. Coins won or saved this way stay in the host's saved world.
+- New: emotes. Press **B** and a number to wave, dance, clap, laugh, sit, look sad or give a thumbs up. With a player in
+  front of you, also high five, pat, hug, and give them up to 10 of your carrots. `emote_key` in `qcmp.ini` changes
+  the key; "Emotes and interactions" in the options turns it all off.
+- Fixed: hosting a world that had been saved since the game started could forget the other players' stored inventories,
+  and hosting two worlds in a row could mix them up.
+- New: other players are animals in farm clothes (cat, rabbit, wolf or lynx, each as a male and a female) that walk,
+  jump and play the emotes. The **Character** tab changes yours: its coat, hair, clothes and accessory, with a preview;
+  the others see it at once.
+- New: you see your own animal in first person, alone or with friends: its paws hold the tools, its body is there when
+  you look down. Cutscenes stay as they were. "See your own body" in the options turns it off.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
+- Changed: a **Multiplayer** button in the main menu and the pause menu opens a screen that works like the game's own
+  Settings, with tabs to play, for the difficulty, options and mods. It replaces the panel in the corner.
+- Fixed: a friend's hits on a mandragora only counted with grenades. Now every tool's hits reach the host.
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
+- Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.
+- Fixed: going back to the main menu after a friend's game could crash if you had a save of your own.
+- Safer: a hostile host or player can no longer overwrite .json files, pass for someone else, break the wallet with an
+  invalid amount, or make the game use up its memory in the ways we found.
 
 ## 1.1.4 (2026-12-16)
 

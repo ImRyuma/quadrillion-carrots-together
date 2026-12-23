@@ -23,11 +23,13 @@ internal static unsafe class Hooks
     public static nint Install(nint methodInfo, nint detour, string label) =>
         InstallAt(Il2Cpp.MethodPointer(methodInfo), detour, label);
 
-    public static nint InstallAt(nint target, nint detour, string label)
+    /// <summary>ready gets the trampoline before the hook goes live, for code other threads may be running already.</summary>
+    public static nint InstallAt(nint target, nint detour, string label, Action<nint>? ready = null)
     {
         nint original;
         int rc = Api.CreateHook(target, detour, &original);
         if (rc != 0) throw new InvalidOperationException($"MH_CreateHook({label}) = {rc}");
+        ready?.Invoke(original);
         rc = Api.EnableHook(target);
         if (rc != 0) throw new InvalidOperationException($"MH_EnableHook({label}) = {rc}");
         Log.Info($"hooked {label} @ 0x{target:X}");

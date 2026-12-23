@@ -7,7 +7,7 @@ namespace Qcmp;
 /// pose, head pitch, digging) and by emotes, holding a copy of the game's own mesh for the tool that player has selected,
 /// turned as it is in their first-person view.
 /// </summary>
-internal sealed unsafe class RemoteAvatar
+internal sealed unsafe partial class RemoteAvatar
 {
     private const string Core = "UnityEngine.CoreModule";
 
@@ -486,6 +486,22 @@ internal sealed unsafe class RemoteAvatar
 
         _phase += dt * (3.5f + Speed * 1.1f);
 
+        var pose = AvatarPose.Moving(new AvatarMotion
+        {
+            Time = _time, Phase = _phase, Speed = Speed, Crouch = _crouch, Air = _air, Use = _use, UseTime = _useTime, Pitch = s.Pitch,
+            Tool = s.Tool, Holding = Tool is not (-1 or 255 or 0) && ToolParts > 0, Figure = _figure,
+        });
+        bool emoting = Emoting(ref pose, f, dt);
+        _pose = pose;
+        Apply(pose, emoting);
+
+        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
+            : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
+    }
+
+    /// <summary>Goes on with the emote being played, or the change from one, and puts it on the pose. False without any.</summary>
+    private bool Emoting(ref AvatarPose pose, Mod.StateFlags f, float dt)
+    {
         if (_emote != 0)
         {
             _emoteTime += dt;
@@ -493,24 +509,11 @@ internal sealed unsafe class RemoteAvatar
             bool moved = _emoteTime > 0.4f && (Speed > 0.5f || (f & Mod.StateFlags.Airborne) != 0);
             if (AvatarPose.Loops(_emote) ? moved : _emoteTime >= AvatarPose.Seconds(_emote)) StopEmote();
         }
-        bool emoting = _emote != 0 || _blend < 1;
-
-        var pose = AvatarPose.Moving(new AvatarMotion
-        {
-            Time = _time, Phase = _phase, Speed = Speed, Crouch = _crouch, Air = _air, Use = _use, UseTime = _useTime, Pitch = s.Pitch,
-            Tool = s.Tool, Holding = Tool is not (-1 or 255 or 0) && ToolParts > 0, Figure = _figure,
-        });
-        if (emoting)
-        {
-            if (_emote != 0) pose = pose.With(_emote, _emoteTime, _model?.Crown ?? 0.55f, _figure);
-            _blend = Math.Min(1, _blend + dt / BlendSeconds);
-            pose = AvatarPose.Blend(_from, pose, _blend * _blend * (3 - 2 * _blend));
-        }
-        _pose = pose;
-        Apply(pose, emoting);
-
-        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
-            : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
+        if (_emote == 0 && _blend >= 1) return false;
+        if (_emote != 0) pose = pose.With(_emote, _emoteTime, _model?.Crown ?? 0.55f, _figure);
+        _blend = Math.Min(1, _blend + dt / BlendSeconds);
+        pose = AvatarPose.Blend(_from, pose, _blend * _blend * (3 - 2 * _blend));
+        return true;
     }
 
     private void Apply(in AvatarPose pose, bool emoting)

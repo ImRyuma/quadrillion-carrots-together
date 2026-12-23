@@ -4,107 +4,36 @@ using System.Text.Json;
 namespace Qcmp;
 
 /// <summary>
-/// The in-game Multiplayer panel: a small uGUI canvas of our own in the top-right corner, shown while the game's
-/// main menu or pause menu is open (the cursor is free there). Host, invite, join a friend, leave.
-/// Built from scratch with the game's own TextMeshPro font; clicks come in through a hook on
-/// Button.OnPointerClick, because we can't hand IL2CPP a managed click listener.
+/// The in-game Multiplayer screen, opened with a "Multiplayer" button in the game's main menu and pause menu: play with
+/// friends, how you look, options, mods. This file says what's on it; MenuView.cs makes it out of the game's own Settings screen.
 /// </summary>
 internal static unsafe partial class Menu
 {
     [StructLayout(LayoutKind.Sequential)] private struct Vec2(float x, float y) { public float X = x, Y = y; }
 
     private const string Core = "UnityEngine.CoreModule", UI = "UnityEngine.UI";
-    private const int MaxButtons = 10; // the Difficulty page needs them all
-    private const float Width = 470, Pad = 20, ButtonH = 54, Gap = 10, TitleH = 44;
+    private const float CardEdge = 60; // the game's popup picture has that much empty room around the card, for its shadow
+    private static readonly Unity.Color Dark = new(0.224f, 0.365f, 0.247f); // the game's text on light backgrounds
 
-    private static nint _goClass, _goCtor, _addComponent, _dontDestroy, _rtClass;
-    private static nint _canvasType, _scalerType, _raycasterType, _imageType, _buttonType, _tmpType, _tmpClass;
-    private static nint _rtAnchorMin, _rtAnchorMax, _rtPivot, _rtPos, _rtSize;
-    private static nint _graphicSetColor, _graphicSetRaycast, _tmpSetText, _tmpSetSize, _tmpSetAlign, _tmpSetFont,
-        _tmpGetFont, _tmpSetWrap, _tmpSetStyle, _selSetTarget;
-    private static nint _menuScreenClass, _pauseScreenClass, _pauseOnMenu;
-    private static nint _clickOrig;
+    private enum Tab { Play, Character, Difficulty, Options, Mods }
+    private enum View { Main, HostChoice, Join } // steps of the Play tab
+    private enum Kind { Button, Switch, Choice }
 
-    private static nint _root;      // gchandle: canvas GameObject
-    private static nint _panelRt, _title, _status;
-    private static readonly nint[] _buttons = new nint[MaxButtons];  // gchandles of Button components
-    private static readonly nint[] _buttonGo = new nint[MaxButtons];
-    private static readonly nint[] _labels = new nint[MaxButtons];
-    private static readonly string[] _labelText = new string[MaxButtons];
-    private static readonly bool[] _buttonOn = new bool[MaxButtons];
-    private static readonly Action?[] _actions = new Action?[MaxButtons];
-    private static string _statusText = "";
-    private static float _panelH = -1;
-    private static bool _visible, _shown;
+    /// <summary>A line of a tab. A Switch has two choices (off, on).</summary>
+    private sealed record Row(Kind Kind, string Label, string[] Choices, int Value, Action<int> Do)
+    {
+        public string Shown => Kind == Kind.Button ? Label : $"{Label}: {Choices[Value]}";
+    }
+
+    private static readonly string[] OffOn = ["off", "on"];
+    private static Tab _tab;
+    private static View _view;
+    private static List<Row> _rows = [];
+    private static string _status = "", _alert = "";
+    private static bool _visible, _broken; // _visible: the main menu or the pause menu is there
     private static int _lastCheckFrame;
-    private static bool _broken;
-
-    public static void Init()
-    {
-        var go = Il2Cpp.Class(Core, "UnityEngine", "GameObject");
-        _goClass = go;
-        _goCtor = Il2Cpp.Method(go, ".ctor", "System.String");
-        _addComponent = Il2Cpp.Method(go, "AddComponent", "System.Type");
-        _dontDestroy = Il2Cpp.Method(Il2Cpp.Class(Core, "UnityEngine", "Object"), "DontDestroyOnLoad", 1);
-        _rtClass = Il2Cpp.Class(Core, "UnityEngine", "RectTransform");
-        _rtAnchorMin = Il2Cpp.Method(_rtClass, "set_anchorMin", 1);
-        _rtAnchorMax = Il2Cpp.Method(_rtClass, "set_anchorMax", 1);
-        _rtPivot = Il2Cpp.Method(_rtClass, "set_pivot", 1);
-        _rtPos = Il2Cpp.Method(_rtClass, "set_anchoredPosition", 1);
-        _rtSize = Il2Cpp.Method(_rtClass, "set_sizeDelta", 1);
-
-        _canvasType = Il2Cpp.TypeObject(Il2Cpp.Class("UnityEngine.UIModule", "UnityEngine", "Canvas"));
-        _scalerType = Il2Cpp.TypeObject(Il2Cpp.Class(UI, "UnityEngine.UI", "CanvasScaler"));
-        _raycasterType = Il2Cpp.TypeObject(Il2Cpp.Class(UI, "UnityEngine.UI", "GraphicRaycaster"));
-        _imageType = Il2Cpp.TypeObject(Il2Cpp.Class(UI, "UnityEngine.UI", "Image"));
-        var button = Il2Cpp.Class(UI, "UnityEngine.UI", "Button");
-        _buttonType = Il2Cpp.TypeObject(button);
-        _tmpClass = Il2Cpp.Class("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI");
-        _tmpType = Il2Cpp.TypeObject(_tmpClass);
-        var graphic = Il2Cpp.Class(UI, "UnityEngine.UI", "Graphic");
-        _graphicSetColor = Il2Cpp.Method(graphic, "set_color", 1);
-        _graphicSetRaycast = Il2Cpp.Method(graphic, "set_raycastTarget", 1);
-        var tmpText = Il2Cpp.Class("Unity.TextMeshPro", "TMPro", "TMP_Text");
-        _tmpSetText = Il2Cpp.Method(tmpText, "set_text", 1);
-        _tmpSetSize = Il2Cpp.Method(tmpText, "set_fontSize", 1);
-        _tmpSetAlign = Il2Cpp.Method(tmpText, "set_alignment", 1);
-        _tmpSetFont = Il2Cpp.Method(tmpText, "set_font", 1);
-        _tmpGetFont = Il2Cpp.Method(tmpText, "get_font", 0);
-        _tmpSetWrap = Il2Cpp.Method(tmpText, "set_textWrappingMode", 1);
-        _tmpSetStyle = Il2Cpp.Method(tmpText, "set_fontStyle", 1);
-        _selSetTarget = Il2Cpp.Method(Il2Cpp.Class(UI, "UnityEngine.UI", "Selectable"), "set_targetGraphic", 1);
-
-        _menuScreenClass = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.UI", "MenuScreen");
-        _pauseScreenClass = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.UI", "PauseScreen");
-        _pauseOnMenu = Il2Cpp.Method(_pauseScreenClass, "OnMenuButton", 0);
-
-        _clickOrig = Hooks.Install(Il2Cpp.Method(button, "OnPointerClick", 1),
-            (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnPointerClickHook, "Button.OnPointerClick");
-    }
-
-    [UnmanagedCallersOnly]
-    private static void OnPointerClickHook(nint self, nint eventData, nint method)
-    {
-        try
-        {
-            for (int i = 0; i < MaxButtons; i++)
-                if (_buttons[i] != 0 && Il2Cpp.Target(_buttons[i]) == self)
-                {
-                    Click(i);
-                    return;
-                }
-        }
-        catch (Exception e) { Log.Error("menu click", e); return; }
-        ((delegate* unmanaged<nint, nint, nint, void>)_clickOrig)(self, eventData, method);
-    }
-
-    private static void Click(int i)
-    {
-        Log.Info($"menu: clicked '{_labelText[i]}'");
-        try { _actions[i]?.Invoke(); }
-        catch (Exception e) { Log.Error($"menu action '{_labelText[i]}'", e); }
-        _lastCheckFrame = 0; // refresh right away
-    }
+    private static long _typedMs;
+    private static nint _menuScreenClass, _pauseScreenClass, _pauseOnMenu;
 
     // ---------------------------------------------------------------- per frame
 
@@ -113,36 +42,115 @@ internal static unsafe partial class Menu
         if (_broken) return;
         try
         {
+            if (Chat.FieldOpen) _typedMs = Environment.TickCount64;
             if (frame - _lastCheckFrame < 10) return;
             _lastCheckFrame = frame;
-            bool inMenu = scene == "Menu" && Unity.FindAny(_menuScreenClass) != 0;
-            bool paused = !inMenu && Unity.FindAny(_pauseScreenClass) != 0;
-            _visible = inMenu || paused;
-            if (_visible && !Unity.Alive(Il2Cpp.Target(_root))) Build();
-            if (_root != 0 && _visible != _shown && Unity.Alive(Il2Cpp.Target(_root)))
+            var menu = scene == "Menu" ? Unity.FindAny(_menuScreenClass) : 0;
+            bool inMenu = menu != 0;
+            if (!inMenu) menu = Unity.FindAny(_pauseScreenClass);
+            _visible = menu != 0;
+            if (!_visible) { CloseScreen(); return; }
+            PrepareScreen(inMenu ? 0 : 1, Unity.ComponentTransform(menu));
+            ReadScreen();
+            _rows = [];
+            var net = Session.Net;
+            _status = _tab switch
             {
-                Unity.SetActive(Il2Cpp.Target(_root), _visible);
-                _shown = _visible;
-            }
-            if (_visible) Refresh(inMenu);
+                Tab.Character => CharacterTab(),
+                Tab.Difficulty => DifficultyTab(net),
+                Tab.Options => OptionsTab(),
+                Tab.Mods => ModsTab(),
+                _ => PlayTab(inMenu, net),
+            };
+            // Something the player must see (an accepted invite, a refusal, an error) opens the screen by itself, once.
+            var alert = $"{Session.State is Session.Phase.JoiningLobby or Session.Phase.Client}|{Session.PendingLobby}|" +
+                        $"{net?.RejectedBy}|{net?.ModMismatch}|{Session.LastError}";
+            if (alert != _alert && alert != "False|0|||") Open(Tab.Play);
+            _alert = alert;
+            ShowRows();
         }
         catch (Exception e)
         {
-            _broken = true; // never take the game down over a panel
-            Log.Error("menu tick (panel disabled)", e);
+            _broken = true; // never take the game down over a menu
+            Log.Error("menu tick (screen disabled)", e);
         }
     }
 
-    private static void Refresh(bool inMenu)
+    private static void Do(Row row, int value)
+    {
+        Log.Info($"menu: '{row.Shown}'{(row.Kind == Kind.Button ? "" : $" -> {row.Choices[value]}")}");
+        try { row.Do(value); }
+        catch (Exception e) { Log.Error($"menu action '{row.Label}'", e); }
+        _lastCheckFrame = 0; // refresh right away
+    }
+
+    // ---------------------------------------------------------------- options and mods
+
+    private static void AddButton(string label, Action action) => _rows.Add(new(Kind.Button, label, [], 0, _ => action()));
+
+    private static void AddOption(int option)
+    {
+        var o = Option.All[option];
+        float own = Tweaks.Own(option);
+        if (Tweaks.Problem[option].Length > 0) { _rows.Add(new(Kind.Choice, o.Label, ["not available"], 0, _ => { })); return; }
+        // A value typed in qcmp.ini doesn't have to be one of ours.
+        var steps = o.Steps.Append(own).Distinct().Order().ToArray();
+        bool onOff = o is { Multiplier: false, Max: 1 };
+        _rows.Add(new(onOff ? Kind.Switch : Kind.Choice, o.Label, steps.Select(o.Show).ToArray(), Array.IndexOf(steps, own),
+            i => Tweaks.Choose(option, steps[i])));
+    }
+
+    private static string CharacterTab()
+    {
+        var own = Wardrobe.Own;
+        foreach (var part in Wardrobe.Parts)
+            _rows.Add(new(Kind.Choice, part.Label, part.Choices(own), part.Get(own), i => Wardrobe.Wear(part.With(Wardrobe.Own, (byte)i))));
+        AddButton("Surprise me", Wardrobe.WearRandom);
+        return Saved("This is how the others see you. They see a change right away.");
+    }
+
+    private static string DifficultyTab(Net? net)
+    {
+        if (net is { IsHost: false })
+            return Tweaks.FromHost is not { } host ? "The host decides these; their values haven't arrived yet."
+                : "The host decides these:" + string.Concat(Enumerable.Range(Option.FirstGameplay, Option.LastGameplay)
+                    .Select(i => $"\n{Option.All[i].Label}: {(Tweaks.Problem[i].Length > 0 ? "not available" : Option.All[i].Show(host[i]))}"));
+        int preset = Array.FindIndex(Option.Presets, p => p.Values.Select((v, i) => v == Tweaks.Own(i)).All(same => same));
+        var names = Option.Presets.Select(p => p.Name);
+        _rows.Add(new(Kind.Choice, "Difficulty", (preset < 0 ? names.Append("Custom") : names).ToArray(),
+            preset < 0 ? Option.Presets.Length : preset, i => { if (i < Option.Presets.Length) Tweaks.Use(Option.Presets[i].Values); }));
+        for (int i = Option.Tweaks; i <= Option.LastGameplay; i++) AddOption(i);
+        return Saved(Tweaks.Own(Option.Tweaks) == 0 ? "Off: the game plays as usual, whatever is set below."
+            : "They count for everyone in your game. Coins won or saved this way stay in your saved world.");
+    }
+
+    private static string OptionsTab()
+    {
+        for (int i = Option.MaxPlayers; i < Option.All.Length; i++) AddOption(i);
+        AddButton("Reset to default", () => Tweaks.Reset(Option.MaxPlayers, Option.All.Length - 1));
+        return Saved("The number of players counts for games you host.");
+    }
+
+    private static string Saved(string status) => Tweaks.SaveError.Length > 0 ? status + "\n" + Tweaks.SaveError : status;
+
+    private static string ModsTab()
+    {
+        var items = new List<(string label, Action action)>();
+        var status = Mods.Page(items, int.MaxValue); // the screen scrolls: no pages
+        foreach (var (label, action) in items)
+            if (label.StartsWith("[ON] ")) _rows.Add(new(Kind.Switch, label[5..], OffOn, 1, _ => action()));
+            else if (label.StartsWith("[OFF] ")) _rows.Add(new(Kind.Switch, label[6..], OffOn, 0, _ => action()));
+            else AddButton(label, action);
+        return status;
+    }
+
+    // ---------------------------------------------------------------- hosting and joining
+
+    private static string PlayTab(bool inMenu, Net? net)
     {
         var items = new List<(string label, Action action)>();
         string status;
-        var net = Session.Net;
-        if (_view is View.Difficulty or View.Multiplayer && Session.PendingLobby == 0)
-        {
-            status = OptionsPanel(items, net);
-        }
-        else if (!Session.SteamMode)
+        if (!Session.SteamMode)
         {
             status = net == null ? (Session.LastError.Length > 0 ? Session.LastError : "Multiplayer is off (role = off in QCMP\\qcmp.ini).")
                 : net.IsHost ? $"Hosting over UDP. {Players(net)}"
@@ -168,7 +176,7 @@ internal static unsafe partial class Menu
                     : "Host this world and invite your Steam friends.";
                 items.Add(("Host a game", () => _view = View.HostChoice));
                 if (inMenu) items.Add(("Join by IP address", () => _view = View.Join));
-                foreach (var (_, name, lobby) in Session.Friends.Take(MaxButtons - 1 - items.Count)) // one for Options
+                foreach (var (_, name, lobby) in Session.Friends)
                     items.Add(($"Join {name}", () => Session.Join(lobby, name)));
                 break;
             case Session.Phase.CreatingLobby:
@@ -202,40 +210,16 @@ internal static unsafe partial class Menu
                 break;
         }
 
-        if (_view == View.Main && Session.PendingLobby == 0 && Session.State is Session.Phase.Idle or Session.Phase.Hosting or Session.Phase.Client)
-            items.Add(("Options", () => _view = View.Difficulty));
         if (net != null && !net.IsHost && net.Connected && net.HostVersion != Mod.Version)
             status += $"\nThe host has mod version {(net.HostVersion.Length > 0 ? net.HostVersion : "older than 1.0")}, you have {Mod.Version}.";
-        SetText(_status, ref _statusText, status);
-        int lines = 1 + status.Count(c => c == '\n') + status.Length / 42;
-        float statusH = Math.Max(1, lines) * 30 + 6;
-        float y = -Pad;
-        SetRect(ComponentRt(Il2Cpp.Target(_title)), new Vec2(Pad, y), new Vec2(Width - 2 * Pad, TitleH));
-        y -= TitleH;
-        SetRect(ComponentRt(Il2Cpp.Target(_status)), new Vec2(Pad, y), new Vec2(Width - 2 * Pad, statusH));
-        y -= statusH + Gap;
-        for (int i = 0; i < MaxButtons; i++)
-        {
-            bool on = i < items.Count;
-            _actions[i] = on ? items[i].action : null;
-            if (on != _buttonOn[i]) { Unity.SetActive(Il2Cpp.Target(_buttonGo[i]), on); _buttonOn[i] = on; }
-            if (!on) continue;
-            SetText(_labels[i], ref _labelText[i], items[i].label);
-            SetRect(ComponentRt(Il2Cpp.Target(_buttons[i])), new Vec2(Pad, y), new Vec2(Width - 2 * Pad, ButtonH));
-            y -= ButtonH + Gap;
-        }
-        float h = -y + Pad - Gap;
-        if (h != _panelH) { _panelH = h; Size(_panelRt, new Vec2(Width, h)); }
+        foreach (var (label, action) in items) AddButton(label, action);
+        return $"{status}\n<size=75%><alpha=#99>Multiplayer mod {Mod.Version}";
     }
-
-    // ---------------------------------------------------------------- hosting and joining by IP address
-
-    private enum View { Main, HostChoice, Join, Difficulty, Multiplayer }
-    private static View _view = View.Main;
 
     /// <summary>Test hook and the address box's click: start typing the host's address.</summary>
     public static void OpenAddressBox()
     {
+        _tab = Tab.Play;
         _view = View.Join;
         if (!Chat.FieldOpen) Chat.OpenField(Session.LastAddress);
         _lastCheckFrame = 0;
@@ -247,7 +231,7 @@ internal static unsafe partial class Menu
         _view = View.Main;
     }
 
-    /// <summary>The panel while choosing how to host, typing an address, or playing over an IP address (also when
+    /// <summary>The Play tab while choosing how to host, typing an address, or playing over an IP address (also when
     /// Steam isn't there: playing by IP doesn't need it).</summary>
     private static string IpPanel(bool inMenu, List<(string label, Action action)> items, Net? net)
     {
@@ -264,6 +248,7 @@ internal static unsafe partial class Menu
                        (inMenu ? "\nStart or continue a game: friends join your world." : "");
             }
             items.Add(("Leave", Session.Leave));
+            if (!net.Connected && net.ModMismatch.Length > 0) return net.ModMismatch;
             if (Session.LastError.Length > 0 && !net.Connected) return Session.LastError;
             return !net.Connected ? (net.RejectedBy.Length > 0 ? Mismatch(net, Session.HostName) : $"Connecting to {Session.HostName}...")
                 : Sync.JoinStatus switch
@@ -305,39 +290,7 @@ internal static unsafe partial class Menu
         }
     }
 
-    /// <summary>The two pages of settings: a button each, a click moves to the next value.</summary>
-    private static string OptionsPanel(List<(string label, Action action)> items, Net? net)
-    {
-        bool difficulty = _view == View.Difficulty;
-        string status;
-        if (difficulty && net is { IsHost: false })
-        {
-            status = Tweaks.FromHost is not { } host ? "The host decides these; their values haven't arrived yet."
-                : "The host decides these:" + string.Concat(Enumerable.Range(Option.FirstGameplay, Option.LastGameplay)
-                    .Select(i => $"\n{Option.All[i].Label}: {(Tweaks.Problem[i].Length > 0 ? "not available" : Option.All[i].Show(host[i]))}"));
-        }
-        else
-        {
-            var (first, last) = difficulty ? (Option.Tweaks, Option.LastGameplay) : (Option.MaxPlayers, Option.Chat);
-            for (int i = first; i <= last; i++)
-            {
-                int option = i;
-                var o = Option.All[i];
-                if (Tweaks.Problem[i].Length > 0) items.Add(($"{o.Label}: not available", () => { }));
-                else items.Add(($"{o.Label}: {o.Show(Tweaks.Own(i))}", () => Tweaks.Step(option)));
-            }
-            items.Add(("Reset to default", () => Tweaks.Reset(first, last)));
-            status = !difficulty ? "The number of players counts for games you host."
-                : Tweaks.Own(Option.Tweaks) == 0 ? "Off: the game plays as usual, whatever is set below."
-                : "They count for everyone in your game. Coins won or saved this way stay in your saved world.";
-            if (Tweaks.SaveError.Length > 0) status += "\n" + Tweaks.SaveError;
-        }
-        items.Add(difficulty ? ("Multiplayer options", () => _view = View.Multiplayer) : ("Difficulty options", () => _view = View.Difficulty));
-        items.Add(("Back", Back));
-        return status;
-    }
-
-    private static string Mismatch(Net net, string host) =>
+    private static string Mismatch(Net net, string host) => net.ModMismatch.Length > 0 ? net.ModMismatch :
         $"{host} has multiplayer mod version {net.RejectedBy} and you have {Mod.Version}: everyone needs the same version. " +
         "Update with the newest QCMP-Setup.exe.";
 
@@ -353,191 +306,26 @@ internal static unsafe partial class Menu
         if (pause != 0) Il2Cpp.Invoke(_pauseOnMenu, pause); // the game's own "back to main menu?" popup
     }
 
-    // ---------------------------------------------------------------- building
-
-    /// <summary>A new GameObject. UI children get their RectTransform from the Graphic added next, then a parent.</summary>
-    private static nint NewGo(string name)
-    {
-        var go = Il2Cpp.New(_goClass);
-        Il2Cpp.Invoke(_goCtor, go, Il2Cpp.NewString(name));
-        return go;
-    }
-
-    private static nint Add(nint go, nint type) => Il2Cpp.Invoke(_addComponent, go, type);
-
-    private static nint ComponentRt(nint component) => component == 0 ? 0 : Unity.ComponentTransform(component);
-
-    private static void Size(nint rt, Vec2 size) => Il2Cpp.Invoke(_rtSize, rt, (nint)(&size));
-
-    /// <summary>Top-left anchored rectangle inside the panel (y grows downwards as negative values).</summary>
-    private static void SetRect(nint rt, Vec2 topLeft, Vec2 size)
-    {
-        if (rt == 0) return;
-        var a = new Vec2(0, 1);
-        Il2Cpp.Invoke(_rtAnchorMin, rt, (nint)(&a));
-        Il2Cpp.Invoke(_rtAnchorMax, rt, (nint)(&a));
-        Il2Cpp.Invoke(_rtPivot, rt, (nint)(&a));
-        Il2Cpp.Invoke(_rtPos, rt, (nint)(&topLeft));
-        Size(rt, size);
-    }
-
-    private static void SetColor(nint graphic, Unity.Color c) => Il2Cpp.Invoke(Il2Cpp.Virtual(graphic, _graphicSetColor), graphic, (nint)(&c));
-
-    private static void SetRaycast(nint graphic, bool on)
-    {
-        byte b = on ? (byte)1 : (byte)0;
-        Il2Cpp.Invoke(Il2Cpp.Virtual(graphic, _graphicSetRaycast), graphic, (nint)(&b));
-    }
-
-    private static void SetText(nint handle, ref string current, string text)
-    {
-        if (current == text) return;
-        current = text;
-        var tmp = Il2Cpp.Target(handle);
-        Il2Cpp.Invoke(Il2Cpp.Virtual(tmp, _tmpSetText), tmp, Il2Cpp.NewString(text));
-    }
-
-    private static nint _font;
-
-    private static nint Text(string name, nint parent, float size, bool bold, int align)
-    {
-        var go = NewGo(name);
-        var tmp = Add(go, _tmpType);
-        Unity.SetParent(Unity.GameObjectTransform(go), parent, false);
-        if (_font != 0) Il2Cpp.Invoke(_tmpSetFont, tmp, Il2Cpp.Target(_font));
-        Il2Cpp.Invoke(_tmpSetSize, tmp, (nint)(&size));
-        Il2Cpp.Invoke(_tmpSetAlign, tmp, (nint)(&align));
-        int wrap = 1; // Normal
-        Il2Cpp.Invoke(_tmpSetWrap, tmp, (nint)(&wrap));
-        int style = bold ? 1 : 0;
-        Il2Cpp.Invoke(_tmpSetStyle, tmp, (nint)(&style));
-        SetColor(tmp, new Unity.Color(1f, 0.97f, 0.9f));
-        SetRaycast(tmp, false);
-        return tmp;
-    }
-
-    private static void Build()
-    {
-        Log.Info("menu: building the multiplayer panel");
-        // The game's own TMP font, so we look like part of it.
-        var anyText = Unity.FindAny(_tmpClass);
-        if (anyText != 0 && _font == 0)
-        {
-            var f = Il2Cpp.Invoke(_tmpGetFont, anyText);
-            if (f != 0) _font = Il2Cpp.Pin(f);
-        }
-
-        var root = NewGo("QCMP_Menu");
-        Il2Cpp.Invoke(_dontDestroy, 0, root);
-        var canvas = Add(root, _canvasType);
-        var canvasClass = Il2Cpp.ObjectClass(canvas);
-        int mode = 0; // ScreenSpaceOverlay
-        Il2Cpp.Invoke(Il2Cpp.Method(canvasClass, "set_renderMode", 1), canvas, (nint)(&mode));
-        int order = 30000; // above the game's screens and popups
-        Il2Cpp.Invoke(Il2Cpp.Method(canvasClass, "set_sortingOrder", 1), canvas, (nint)(&order));
-        var scaler = Add(root, _scalerType);
-        var scalerClass = Il2Cpp.ObjectClass(scaler);
-        int scaleMode = 1; // ScaleWithScreenSize
-        Il2Cpp.Invoke(Il2Cpp.Method(scalerClass, "set_uiScaleMode", 1), scaler, (nint)(&scaleMode));
-        var refRes = new Vec2(1920, 1080);
-        Il2Cpp.Invoke(Il2Cpp.Method(scalerClass, "set_referenceResolution", 1), scaler, (nint)(&refRes));
-        float match = 0.5f;
-        Il2Cpp.Invoke(Il2Cpp.Method(scalerClass, "set_matchWidthOrHeight", 1), scaler, (nint)(&match));
-        Add(root, _raycasterType);
-        var rootT = Unity.GameObjectTransform(root);
-
-        // Panel, top-right corner.
-        var panel = NewGo("Panel");
-        var bg = Add(panel, _imageType);
-        var panelT = Unity.GameObjectTransform(panel);
-        Unity.SetParent(panelT, rootT, false);
-        SetColor(bg, new Unity.Color(0.08f, 0.06f, 0.05f, 0.86f));
-        var tr = new Vec2(1, 1);
-        Il2Cpp.Invoke(_rtAnchorMin, panelT, (nint)(&tr));
-        Il2Cpp.Invoke(_rtAnchorMax, panelT, (nint)(&tr));
-        Il2Cpp.Invoke(_rtPivot, panelT, (nint)(&tr));
-        var pos = new Vec2(-30, -30);
-        Il2Cpp.Invoke(_rtPos, panelT, (nint)(&pos));
-        _panelRt = panelT;
-        _panelH = -1;
-
-        var title = Text("Title", panelT, 32, true, 513 /* Left */);
-        Il2Cpp.Invoke(Il2Cpp.Virtual(title, _tmpSetText), title, Il2Cpp.NewString($"Multiplayer <size=60%><alpha=#99>v{Mod.Version}"));
-        SetColor(title, new Unity.Color(1f, 0.62f, 0.2f));
-        Il2Cpp.Free(_title);
-        _title = Il2Cpp.Pin(title);
-        Il2Cpp.Free(_status);
-        _status = Il2Cpp.Pin(Text("Status", panelT, 22, false, 257 /* TopLeft */));
-        _statusText = "";
-
-        for (int i = 0; i < MaxButtons; i++)
-        {
-            var bgo = NewGo($"Button{i}");
-            var img = Add(bgo, _imageType);
-            var btn = Add(bgo, _buttonType);
-            Il2Cpp.Invoke(_selSetTarget, btn, img);
-            SetColor(img, new Unity.Color(0.95f, 0.5f, 0.12f, 1f));
-            var bt = Unity.GameObjectTransform(bgo);
-            Unity.SetParent(bt, panelT, false);
-            var label = Text("Label", bt, 24, true, 514 /* Center */);
-            SetColor(label, new Unity.Color(0.1f, 0.06f, 0.03f));
-            var lt = Unity.ComponentTransform(label);
-            var zero = new Vec2(0, 0);
-            var one = new Vec2(1, 1);
-            Il2Cpp.Invoke(_rtAnchorMin, lt, (nint)(&zero));
-            Il2Cpp.Invoke(_rtAnchorMax, lt, (nint)(&one));
-            Il2Cpp.Invoke(_rtSize, lt, (nint)(&zero));
-            Il2Cpp.Invoke(_rtPos, lt, (nint)(&zero));
-            Il2Cpp.Free(_buttons[i]); Il2Cpp.Free(_buttonGo[i]); Il2Cpp.Free(_labels[i]);
-            _buttons[i] = Il2Cpp.Pin(btn);
-            _buttonGo[i] = Il2Cpp.Pin(bgo);
-            _labels[i] = Il2Cpp.Pin(label);
-            _labelText[i] = "";
-            _buttonOn[i] = true;
-        }
-        Il2Cpp.Free(_root);
-        _root = Il2Cpp.Pin(root);
-        _shown = true;
-    }
-
     // ---------------------------------------------------------------- control port
 
     public static void WriteState(Utf8JsonWriter w)
     {
         w.WriteBoolean("panel_visible", _visible && !_broken);
+        w.WriteBoolean("panel_open", ScreenShown);
         w.WriteBoolean("panel_broken", _broken);
-        w.WriteString("panel_status", _statusText);
+        w.WriteString("panel_tab", _tab.ToString());
+        w.WriteString("panel_status", _status);
         w.WriteStartArray("panel_buttons");
-        for (int i = 0; i < MaxButtons; i++) if (_buttonOn[i] && _actions[i] != null) w.WriteStringValue(_labelText[i]);
+        foreach (var row in _rows) w.WriteStringValue(row.Shown);
         w.WriteEndArray();
     }
 
-    /// <summary>Test hook: press a panel button by its label (goes through the same action as a mouse click).</summary>
+    /// <summary>Test hook: choose a tab by name, or press a line by its text (a choice goes to the next one).</summary>
     public static bool Press(string label)
     {
-        for (int i = 0; i < MaxButtons; i++)
-            if (_buttonOn[i] && _actions[i] != null && _labelText[i] == label) { Click(i); return true; }
-        return false;
-    }
-
-    /// <summary>Screen-space centre of a panel button (for a real mouse click), or null.</summary>
-    public static (float x, float y)? ButtonCenter(string label)
-    {
-        // Panel is pinned top-right at (-30,-30) on a 1920x1080 reference canvas scaled with match 0.5.
-        for (int i = 0; i < MaxButtons; i++)
-        {
-            if (!(_buttonOn[i] && _actions[i] != null && _labelText[i] == label)) continue;
-            var rt = ComponentRt(Il2Cpp.Target(_buttons[i]));
-            var world = Unity.GetPosition(rt); // overlay canvas: world position = screen pixels (pivot top-left)
-            float scale = CanvasScale();
-            return (world.X + (Width - 2 * Pad) * scale / 2, world.Y - ButtonH * scale / 2);
-        }
-        return null;
-    }
-
-    private static float CanvasScale()
-    {
-        float sw = Unity.ScreenWidth, sh = Unity.ScreenHeight;
-        return MathF.Pow(2, (MathF.Log2(sw / 1920f) + MathF.Log2(sh / 1080f)) / 2);
+        if (Enum.TryParse<Tab>(label, out var tab)) { GoTo(tab); return true; }
+        if (_rows.Find(r => r.Shown == label) is not { } row) return false;
+        Do(row, row.Kind == Kind.Button ? 0 : (row.Value + 1) % row.Choices.Length);
+        return true;
     }
 }
