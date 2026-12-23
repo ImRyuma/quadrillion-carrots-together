@@ -1,4 +1,42 @@
+using System.Globalization;
+using System.Text;
+
 namespace Qcmp;
+
+/// <summary>A setting on the panel's Options pages: its key in qcmp.ini, range, default, and the values clicking steps
+/// through. Multipliers can be any number in the range, the others are whole numbers (0..1: off, on).</summary>
+internal sealed record Option(string Key, string Label, bool Multiplier, float Min, float Max, float Default, float[] Steps)
+{
+    public const int Tweaks = 0, Coins = 1, Prices = 2, ToolDamage = 3, Toughness = 4, PlayerSpeed = 5, RobotSpeed = 6,
+        MaxPlayers = 7, NameTags = 8, Chat = 9;
+    /// <summary>The options that follow the host, and only count while Tweaks is on.</summary>
+    public const int FirstGameplay = Coins, LastGameplay = RobotSpeed;
+
+    private static readonly float[] Amounts = [0.5f, 1, 1.5f, 2, 3, 5], Speeds = [0.5f, 0.75f, 1, 1.25f, 1.5f, 2, 3], OffOn = [0, 1];
+
+    public static readonly Option[] All =
+    [
+        new("tweaks", "Gameplay options", false, 0, 1, 0, OffOn),
+        new("coin_multiplier", "Coins earned", true, 0.1f, 10, 1, Amounts),
+        new("price_multiplier", "Prices", true, 0.1f, 10, 1, Amounts),
+        new("tool_damage", "Tool damage", true, 0.1f, 10, 1, Amounts),
+        new("creature_toughness", "Mandragora toughness", true, 0.1f, 10, 1, Amounts),
+        new("player_speed", "Player speed", true, 0.5f, 3, 1, Speeds),
+        new("robot_speed", "Robot speed", true, 0.5f, 3, 1, Speeds),
+        new("max_players", "Players at most", false, 2, 17, 17, [2, 3, 4, 6, 8, 12, 17]),
+        new("name_tags", "Names above players", false, 0, 1, 1, OffOn),
+        new("chat", "Chat", false, 0, 1, 1, OffOn),
+    ];
+
+    public static float[] Defaults() => All.Select(o => o.Default).ToArray();
+
+    public bool InRange(float v) => v >= Min && v <= Max && (Multiplier || v == MathF.Floor(v));
+    public bool TryParse(string s, out float v) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && InRange(v);
+    public float Next(float v) => Steps.Where(s => s > v).DefaultIfEmpty(Steps[0]).First();
+    /// <summary>As written in qcmp.ini: always with a point, whatever the PC's language.</summary>
+    public static string Text(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+    public string Show(float v) => Multiplier ? "x" + Text(v) : Max == 1 ? v != 0 ? "on" : "off" : Text(v);
+}
 
 /// <summary>Settings from QCMP\qcmp.ini, overridable by QCMP_* environment variables (used by the test harness).</summary>
 internal sealed class Config
@@ -16,6 +54,7 @@ internal sealed class Config
     public bool AutoJoin = true;          // client: load the host's world from the main menu
     public int WindowWidth, WindowHeight; // force windowed mode at this size (testing), 0 = leave alone
     public int TimeoutSec = 15;           // silence after which another player (or the host) counts as gone
+    public float[] Options = Option.Defaults(); // the panel's Options, in the order of Option.All
     public string Warning = "";           // a problem with the settings, logged at startup
 
     public static Config Load(string dir)
@@ -25,21 +64,11 @@ internal sealed class Config
         var ini = Path.Combine(dir, "qcmp.ini");
         if (File.Exists(ini))
         {
-            foreach (var raw in File.ReadAllLines(ini))
-            {
-                var line = raw.Trim();
-                if (line.Length == 0 || line[0] is '#' or ';' or '[') continue;
-                var eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                var value = line[(eq + 1)..];
-                // "role = steam   # comment": drop a trailing comment (only after whitespace, so paths with # survive).
-                var hash = value.IndexOfAny(['#', ';']);
-                while (hash > 0 && !char.IsWhiteSpace(value[hash - 1])) hash = value.IndexOfAny(['#', ';'], hash + 1);
-                if (hash >= 0 && (hash == 0 || char.IsWhiteSpace(value[hash - 1]))) value = value[..hash];
-                values[line[..eq].Trim()] = value.Trim();
-            }
+            foreach (var line in File.ReadAllLines(ini))
+                if (ParseLine(line) is var (key, from, to)) values[key] = line[from..to];
         }
-        foreach (var key in new[] { "role", "host", "port", "control_port", "name", "send_rate", "tag", "window", "save_dir", "join", "timeout", "save_all" })
+        foreach (var key in new[] { "role", "host", "port", "control_port", "name", "send_rate", "tag", "window", "save_dir", "join", "timeout", "save_all" }
+                     .Concat(Option.All.Select(o => o.Key)))
         {
             var env = Environment.GetEnvironmentVariable("QCMP_" + key.ToUpperInvariant());
             if (!string.IsNullOrEmpty(env)) values[key] = env;
@@ -68,7 +97,61 @@ internal sealed class Config
             var parts = v.ToLowerInvariant().Split('x');
             if (parts.Length == 2 && int.TryParse(parts[0], out var ww) && int.TryParse(parts[1], out var hh)) { c.WindowWidth = ww; c.WindowHeight = hh; }
         }
+        for (int o = 0; o < Option.All.Length; o++)
+        {
+            var option = Option.All[o];
+            if (!values.TryGetValue(option.Key, out v)) continue;
+            if (option.TryParse(v, out var number)) c.Options[o] = number;
+            else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"{option.Key} = '{v}' in qcmp.ini isn't a {(option.Multiplier ? "" : "whole ")}number " +
+                              $"from {Option.Text(option.Min)} to {Option.Text(option.Max)}: using {Option.Text(option.Default)}";
+        }
         return c;
+    }
+
+    /// <summary>The key of a "key = value   # comment" line and where its value is, or null for any other line.
+    /// A comment only starts after whitespace, so paths with # survive.</summary>
+    private static (string key, int from, int to)? ParseLine(string line)
+    {
+        int eq = line.IndexOf('=');
+        var key = eq < 0 ? "" : line[..eq].Trim();
+        if (key.Length == 0 || key[0] is '#' or ';' or '[') return null;
+        int from = eq + 1, to = from;
+        while (to < line.Length && !(line[to] is '#' or ';' && (to == from || char.IsWhiteSpace(line[to - 1])))) to++;
+        while (to > from && char.IsWhiteSpace(line[to - 1])) to--;
+        while (from < to && char.IsWhiteSpace(line[from])) from++;
+        return (key, from, to);
+    }
+
+    /// <summary>Changes these values in qcmp.ini and nothing else in it (keys it doesn't have go at the end).</summary>
+    public static void SetValues(string ini, IEnumerable<(string key, string value)> changes)
+    {
+        string text = "";
+        // Without a byte order mark, one byte is one character: whatever the encoding, the rest goes back as it was.
+        Encoding encoding = Encoding.Latin1;
+        if (File.Exists(ini))
+        {
+            using var r = new StreamReader(ini, encoding, detectEncodingFromByteOrderMarks: true);
+            text = r.ReadToEnd();
+            encoding = r.CurrentEncoding;
+        }
+        var newline = text.Contains('\n') && !text.Contains("\r\n") ? "\n" : "\r\n";
+        var lines = text.Split('\n').ToList();
+        foreach (var (key, value) in changes)
+        {
+            bool found = false;
+            for (int i = 0; i < lines.Count; i++)
+                if (ParseLine(lines[i]) is var (k, from, to) && k.Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    lines[i] = lines[i][..from] + (from == to && lines[i][from - 1] == '=' ? " " : "") + value + lines[i][to..];
+                    found = true;
+                }
+            if (found) continue;
+            if (lines[^1].Length > 0) { lines[^1] += newline[..^1]; lines.Add(""); }
+            lines[^1] = $"{key} = {value}{newline[..^1]}";
+            lines.Add("");
+        }
+        File.WriteAllText(ini + ".tmp", string.Join('\n', lines), encoding);
+        File.Move(ini + ".tmp", ini, overwrite: true);
     }
 
     public override string ToString() =>

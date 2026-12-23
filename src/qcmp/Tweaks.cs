@@ -1,0 +1,422 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace Qcmp;
+
+/// <summary>
+/// The Options of the Multiplayer panel (Config.cs has the list): this player's own values, and the gameplay
+/// multipliers in force. In someone else's game those are the host's: a client asks for them when it connects and
+/// the host sends them again whenever they change. Main thread only.
+/// </summary>
+internal static class Tweaks
+{
+    /// <summary>Client to host: empty, "send me your values". Host to clients: one float per gameplay option.</summary>
+    public const byte EvTweaks = 90;
+
+    private static float[] _own = Option.Defaults();
+    private static float[]? _host;                      // client: what the host sent
+    private static float[] _active = Vanilla();
+    private static string _ini = "";
+    private static (Net? net, int connection) _asked;
+
+    /// <summary>Why an option can't work in this build of the game ("" = it can).</summary>
+    public static readonly string[] Problem = Option.All.Select(_ => "").ToArray();
+    /// <summary>Game code the option's hooks don't reach (overrides in derived classes), for the log and the tests.</summary>
+    public static readonly List<string>[] Bypass = Option.All.Select(_ => new List<string>()).ToArray();
+    public static string SaveError = "";
+
+    /// <summary>The multiplier in force for a gameplay option (1 = the game as it is).</summary>
+    public static float Active(int option) => _active[option];
+    public static float Own(int option) => _own[option];
+    /// <summary>In a host's game: its values, or null until they arrive.</summary>
+    public static float[]? FromHost => _host;
+    public static int MaxPlayers => (int)_own[Option.MaxPlayers];
+    public static bool NameTags => _own[Option.NameTags] != 0;
+    public static bool ChatOn => _own[Option.Chat] != 0;
+
+    private static float[] Vanilla() => Option.All.Select(_ => 1f).ToArray();
+
+    public static void Init(Config cfg, string ini)
+    {
+        _own = cfg.Options;
+        _ini = ini;
+        Refresh();
+    }
+
+    /// <summary>Works out the values in force; called when a setting, the session or the host's values change.</summary>
+    public static void Refresh()
+    {
+        var net = Session.Net;
+        bool client = net is { IsHost: false };
+        if (!client) _host = null;
+        Net.ClientLimit = MaxPlayers - 1;
+        var now = Vanilla();
+        for (int i = Option.FirstGameplay; i <= Option.LastGameplay; i++)
+            if (Problem[i].Length == 0)
+                now[i] = client ? _host?[i] ?? 1 : _own[Option.Tweaks] != 0 ? _own[i] : 1;
+        if (now.AsSpan().SequenceEqual(_active)) return;
+        bool robots = now[Option.RobotSpeed] != _active[Option.RobotSpeed];
+        _active = now;
+        Log.Info($"options: {(client ? "the host's" : "own")} values in force: " + string.Join(", ",
+            Enumerable.Range(Option.FirstGameplay, Option.LastGameplay).Select(i => $"{Option.All[i].Key}={Option.Text(now[i])}")));
+        if (net is { IsHost: true }) net.SendEvent(Packet());
+        if (robots) Sync.ReapplyRobotSpeed();
+    }
+
+    private static byte[] Packet()
+    {
+        var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms))
+        {
+            w.Write(EvTweaks);
+            for (int i = Option.FirstGameplay; i <= Option.LastGameplay; i++) w.Write(_active[i]);
+        }
+        return ms.ToArray();
+    }
+
+    /// <summary>Every frame. The client asks, rather than the host sending on its own: an event that overtakes the
+    /// host's Welcome would be lost with the link the Welcome replaces, and block every event after it.</summary>
+    public static void Tick()
+    {
+        if (Session.Net is not { IsHost: false, Connected: true } net || _asked == (net, net.Reconnects)) return;
+        _asked = (net, net.Reconnects);
+        net.SendEvent([EvTweaks]);
+    }
+
+    public static void Receive(byte origin, BinaryReader r)
+    {
+        if (Session.Net is not { } net) return;
+        if (net.IsHost) { net.SendEventTo(origin, Packet()); return; }
+        if (origin != 0) return;
+        var v = Vanilla();
+        for (int i = Option.FirstGameplay; i <= Option.LastGameplay; i++)
+        {
+            v[i] = r.ReadSingle();
+            if (Option.All[i].InRange(v[i])) continue;
+            Log.Warn($"options: the host sent {Option.All[i].Key} = {Option.Text(v[i])}, out of range: its values are ignored");
+            return;
+        }
+        _host = v;
+        Refresh();
+    }
+
+    // ---------------------------------------------------------------- changing them
+
+    /// <summary>The panel's click: the option's next value.</summary>
+    public static void Step(int option) => Set([(option, Option.All[option].Next(_own[option]))]);
+
+    public static void Reset(int first, int last) =>
+        Set(Enumerable.Range(first, last - first + 1).Select(i => (i, Option.All[i].Default)).ToArray());
+
+    private static void Set((int option, float value)[] changes, bool save = true)
+    {
+        foreach (var (i, v) in changes) _own[i] = v;
+        if (!ChatOn) { Chat.Lines.Clear(); Chat.Revision++; }
+        Refresh();
+        if (!save) return;
+        try
+        {
+            Config.SetValues(_ini, changes.Select(c => (Option.All[c.option].Key, Option.Text(c.value))));
+            SaveError = "";
+        }
+        catch (Exception e)
+        {
+            SaveError = "Couldn't write QCMP\\qcmp.ini: these settings are lost when the game closes.";
+            Log.Error("options: saving qcmp.ini", e);
+        }
+    }
+
+    // ---------------------------------------------------------------- control port
+
+    /// <summary>{"cmd":"tweaks","set":{"tweaks":1,"coin_multiplier":2}}: changes own values without touching qcmp.ini.</summary>
+    public static bool HandleCommand(JsonElement req, Utf8JsonWriter w)
+    {
+        var changes = new List<(int, float)>();
+        foreach (var p in req.GetProperty("set").EnumerateObject())
+        {
+            int i = Array.FindIndex(Option.All, o => o.Key == p.Name);
+            if (i < 0 || !Option.All[i].InRange(p.Value.GetSingle())) { w.WriteString("error", $"bad option {p.Name}"); return false; }
+            changes.Add((i, p.Value.GetSingle()));
+        }
+        Set(changes.ToArray(), save: false);
+        WriteState(w);
+        return true;
+    }
+
+    public static void WriteState(Utf8JsonWriter w)
+    {
+        w.WriteStartObject("tweaks");
+        for (int i = 0; i < Option.All.Length; i++)
+        {
+            bool gameplay = i is >= Option.FirstGameplay and <= Option.LastGameplay;
+            w.WriteStartObject(Option.All[i].Key);
+            w.WriteNumber("own", _own[i]);
+            w.WriteNumber("active", gameplay ? _active[i] : _own[i]);
+            w.WriteBoolean("available", Problem[i].Length == 0);
+            if (Problem[i].Length > 0) w.WriteString("problem", Problem[i]);
+            if (Bypass[i].Count > 0) w.WriteString("bypassed_by", string.Join(", ", Bypass[i]));
+            w.WriteEndObject();
+        }
+        w.WriteBoolean("from_host", _host != null);
+        w.WriteEndObject();
+    }
+}
+
+/// <summary>The game methods the gameplay options change. Coins are in EarnCoinsHook (Sync.cs) and CompleteSaleHook
+/// (Boxes.cs).</summary>
+internal static unsafe partial class Sync
+{
+    private static nint _nextLevelCostOrig, _unlockedCostOrig, _robotPriceOrig, _sellPointPriceOrig, _toolDamageOrig,
+        _mandraDamage1Orig, _mandraDamageNext, _speedWithBonusOrig, _setTravelSpeed, _setTravelSpeedOrig, _upgradeGetCurrency;
+    private static List<(nint klass, nint method)>? _gameMethods;
+
+    private static void InitTweaks()
+    {
+        const string F = "System.Single", RobotType = "QuadrillionCarrots.AI.RobotType";
+        var player = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots", "PlayerCharacter");
+        var hooks = new (int option, nint klass, string name, string[] types, string signature, Action<nint> install)[]
+        {
+            (Option.Prices, _upgradeClass, "GetNextLevelCost", [], $"{F}()", m => _nextLevelCostOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, nint, float>)&NextLevelCostHook, "Upgrade.GetNextLevelCost")),
+            (Option.Prices, _upgradeClass, "GetUnlockedLevelsCost", [], $"{F}()", m => _unlockedCostOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, nint, float>)&UnlockedCostHook, "Upgrade.GetUnlockedLevelsCost")),
+            (Option.Prices, _worldServiceClass, "GetRobotPurchasePrice", [RobotType, F], $"{F}(System.Int32, {F})", m => _robotPriceOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, int, float, nint, float>)&RobotPriceHook, "WorldService.GetRobotPurchasePrice")),
+            (Option.Prices, _worldServiceClass, "GetSellPointPurchasePrice", [F], $"{F}({F})", m => _sellPointPriceOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, float, nint, float>)&SellPointPriceHook, "WorldService.GetSellPointPurchasePrice")),
+            (Option.ToolDamage, _toolClass, "GetDamage", [], $"{F}()", m => _toolDamageOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, nint, float>)&ToolDamageHook, "Tool.GetDamage")),
+            (Option.Toughness, _mandragoraClass, "ReceiveDamage", [F], $"{F}({F})", m => _mandraDamage1Orig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, float, nint, float>)&MandraDamage1Hook, "Mandragora.ReceiveDamage(float)")),
+            // Creatures.cs has the hook on this one (it sends hits to the host): go between it and the game's code.
+            (Option.Toughness, _mandragoraClass, "ReceiveDamage", [F, "System.Boolean"], $"{F}({F}, System.Boolean)", _ =>
+            {
+                _mandraDamageNext = _mandraDamageOrig;
+                _mandraDamageOrig = (nint)(delegate* unmanaged<nint, float, byte, nint, float>)&ToughMandragora;
+            }),
+            (Option.PlayerSpeed, player, "GetSpeedWithBonus", [F], $"{F}({F})", m => _speedWithBonusOrig = Hooks.Install(m,
+                (nint)(delegate* unmanaged<nint, float, nint, float>)&SpeedWithBonusHook, "PlayerCharacter.GetSpeedWithBonus")),
+            (Option.RobotSpeed, _robotClass, "SetTravelSpeed", [F], $"System.Void({F})", m => _setTravelSpeedOrig = Hooks.Install(_setTravelSpeed = m,
+                (nint)(delegate* unmanaged<nint, float, nint, void>)&SetTravelSpeedHook, "Robot.SetTravelSpeed")),
+        };
+        foreach (var option in hooks.GroupBy(h => h.option))
+        {
+            try
+            {
+                if (option.Key == Option.Prices) _upgradeGetCurrency = Il2Cpp.Method(_upgradeClass, "get_Currency", 0);
+                // All of an option's methods are checked before the first is hooked: half an option is worse than none.
+                foreach (var (h, m) in option.Select(h => (h, CheckedMethod(h.option, h.klass, h.name, h.types, h.signature))).ToList())
+                    h.install(m);
+            }
+            catch (Exception e)
+            {
+                Tweaks.Problem[option.Key] = e.Message;
+                Log.Error($"options: {Option.All[option.Key].Key} not available", e);
+            }
+        }
+        _gameMethods = null;
+    }
+
+    /// <summary>The method, if its real signature is the one our detour has and no other method shares its code.</summary>
+    private static nint CheckedMethod(int option, nint klass, string name, string[] types, string expected)
+    {
+        var label = $"{Il2Cpp.ClassName(klass)}.{name}";
+        var m = Il2Cpp.Method(klass, name, types);
+        uint flags = MethodFlags(m);
+        var actual = ((flags & 0x10) != 0 ? "static " : "") + Signature(m);
+        if (actual != expected) throw new InvalidOperationException($"{label} is {actual}, not {expected}");
+        var code = Il2Cpp.MethodPointer(m);
+        if (code == 0 || (flags & 0x400) != 0) throw new InvalidOperationException($"{label} has no code of its own (abstract)");
+        _gameMethods ??= GameMethods(klass);
+        nint last = 0;
+        bool derived = false;
+        foreach (var (k, other) in _gameMethods)
+        {
+            if (k != last) { last = k; derived = k != klass && Il2Cpp.IsSubclass(k, klass); }
+            // The linker merges methods with identical code: a hook there would change unrelated ones too.
+            if (other != m && Il2Cpp.MethodPointer(other) == code)
+                throw new InvalidOperationException($"{label} shares its code with {Il2Cpp.ClassName(k)}.{MethodName(other)}");
+            if (derived && (MethodFlags(other) & 0x40) != 0 && MethodName(other) == MethodName(m) && Signature(other) == expected)
+            {
+                Tweaks.Bypass[option].Add($"{Il2Cpp.ClassName(k)}.{name}");
+                Log.Warn($"options: {Il2Cpp.ClassName(k)} overrides {label}: {Option.All[option].Key} may not reach it");
+            }
+        }
+        return m;
+    }
+
+    private static List<(nint klass, nint method)> GameMethods(nint anyClass)
+    {
+        var image = ((delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_class_get_image"))(anyClass);
+        var getClass = (delegate* unmanaged<nint, nuint, nint>)Il2Cpp.Export("il2cpp_image_get_class");
+        var getMethods = (delegate* unmanaged<nint, nint*, nint>)Il2Cpp.Export("il2cpp_class_get_methods");
+        nuint n = ((delegate* unmanaged<nint, nuint>)Il2Cpp.Export("il2cpp_image_get_class_count"))(image);
+        var list = new List<(nint, nint)>();
+        for (nuint i = 0; i < n; i++)
+        {
+            var k = getClass(image, i);
+            nint iter = 0, m;
+            while ((m = getMethods(k, &iter)) != 0) list.Add((k, m));
+        }
+        return list;
+    }
+
+    private static uint MethodFlags(nint m)
+    {
+        uint impl;
+        return ((delegate* unmanaged<nint, uint*, uint>)Il2Cpp.Export("il2cpp_method_get_flags"))(m, &impl);
+    }
+
+    private static string MethodName(nint m) =>
+        Marshal.PtrToStringUTF8(((delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_method_get_name"))(m)) ?? "";
+
+    /// <summary>"System.Single(System.Int32, System.Single)", with enums as the number they are.</summary>
+    private static string Signature(nint m)
+    {
+        var getParam = (delegate* unmanaged<nint, uint, nint>)Il2Cpp.Export("il2cpp_method_get_param");
+        uint n = ((delegate* unmanaged<nint, uint>)Il2Cpp.Export("il2cpp_method_get_param_count"))(m);
+        var types = new string[n];
+        for (uint i = 0; i < n; i++) types[i] = TypeName(getParam(m, i));
+        return TypeName(((delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_method_get_return_type"))(m)) + "(" + string.Join(", ", types) + ")";
+    }
+
+    private static string TypeName(nint type)
+    {
+        var getName = (delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_type_get_name");
+        var name = Marshal.PtrToStringUTF8(getName(type)) ?? "";
+        if (name.EndsWith('&')) return name;
+        var klass = ((delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_class_from_type"))(type);
+        if (klass == 0 || ((delegate* unmanaged<nint, byte>)Il2Cpp.Export("il2cpp_class_is_enum"))(klass) == 0) return name;
+        return Marshal.PtrToStringUTF8(getName(((delegate* unmanaged<nint, nint>)Il2Cpp.Export("il2cpp_class_enum_basetype"))(klass))) ?? "";
+    }
+
+    // ---------------------------------------------------------------- coins and prices
+
+    /// <summary>A sale has just set Coins directly: its gain gets the multiplier here, before it's sent to the others.</summary>
+    private static void ScaleSale(double before)
+    {
+        var inv = Inventory();
+        double gain = LocalCoins() - before;
+        if (inv == 0 || gain <= 0 || Tweaks.Active(Option.Coins) == 1) return;
+        double v = before + gain * Tweaks.Active(Option.Coins);
+        Il2Cpp.Invoke(_statFloatSetExact, *(nint*)(inv + _invCoinsOff), (nint)(&v));
+    }
+
+    private static int _priceDepth; // a price worked out from other prices is only scaled as a whole
+
+    private static float Priced(float price) => --_priceDepth > 0 || !(price > 0) ? price : price * Tweaks.Active(Option.Prices);
+
+    /// <summary>Only what is paid in coins: other upgrades cost a few ultimate points.</summary>
+    private static float PricedUpgrade(nint upgrade, float price)
+    {
+        float scaled = Priced(price);
+        if (scaled == price) return price;
+        try { return Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(Il2Cpp.Virtual(upgrade, _upgradeGetCurrency), upgrade)) == 0 ? scaled : price; }
+        catch (Exception e) { LogOnceSync("upgrade currency", e); return price; }
+    }
+
+    [UnmanagedCallersOnly]
+    private static float NextLevelCostHook(nint self, nint method)
+    {
+        _priceDepth++;
+        return PricedUpgrade(self, ((delegate* unmanaged<nint, nint, float>)_nextLevelCostOrig)(self, method));
+    }
+
+    [UnmanagedCallersOnly]
+    private static float UnlockedCostHook(nint self, nint method)
+    {
+        _priceDepth++;
+        return PricedUpgrade(self, ((delegate* unmanaged<nint, nint, float>)_unlockedCostOrig)(self, method));
+    }
+
+    [UnmanagedCallersOnly]
+    private static float RobotPriceHook(nint self, int type, float x, nint method)
+    {
+        _priceDepth++;
+        return Priced(((delegate* unmanaged<nint, int, float, nint, float>)_robotPriceOrig)(self, type, x, method));
+    }
+
+    [UnmanagedCallersOnly]
+    private static float SellPointPriceHook(nint self, float x, nint method)
+    {
+        _priceDepth++;
+        return Priced(((delegate* unmanaged<nint, float, nint, float>)_sellPointPriceOrig)(self, x, method));
+    }
+
+    // ---------------------------------------------------------------- damage
+
+    private static bool _damageScaled; // inside one ReceiveDamage that has done it: the other one mustn't again
+
+    [UnmanagedCallersOnly]
+    private static float ToolDamageHook(nint self, nint method) =>
+        ((delegate* unmanaged<nint, nint, float>)_toolDamageOrig)(self, method) * Tweaks.Active(Option.ToolDamage);
+
+    [UnmanagedCallersOnly]
+    private static float MandraDamage1Hook(nint self, float damage, nint method)
+    {
+        var orig = (delegate* unmanaged<nint, float, nint, float>)_mandraDamage1Orig;
+        // A client's hit on the host's creature goes to the host as it is, and is scaled there.
+        if (_damageScaled || IsMandraPuppet(self)) return orig(self, damage, method);
+        _damageScaled = true;
+        float r = orig(self, damage / Tweaks.Active(Option.Toughness), method);
+        _damageScaled = false;
+        return r;
+    }
+
+    [UnmanagedCallersOnly]
+    private static float ToughMandragora(nint self, float damage, byte lethal, nint method)
+    {
+        var orig = (delegate* unmanaged<nint, float, byte, nint, float>)_mandraDamageNext;
+        if (_damageScaled) return orig(self, damage, lethal, method);
+        _damageScaled = true;
+        float r = orig(self, damage / Tweaks.Active(Option.Toughness), lethal, method);
+        _damageScaled = false;
+        return r;
+    }
+
+    // ---------------------------------------------------------------- speed
+
+    [UnmanagedCallersOnly]
+    private static float SpeedWithBonusHook(nint self, float speed, nint method) =>
+        ((delegate* unmanaged<nint, float, nint, float>)_speedWithBonusOrig)(self, speed, method) * Tweaks.Active(Option.PlayerSpeed);
+
+    /// <summary>The speed the game last gave each robot (object → gchandle, speed), to apply a changed multiplier at once.</summary>
+    private static readonly Dictionary<nint, (nint handle, float speed)> RobotTravel = new();
+
+    [UnmanagedCallersOnly]
+    private static void SetTravelSpeedHook(nint self, float speed, nint method)
+    {
+        try
+        {
+            if (!RobotTravel.TryGetValue(self, out var known))
+            {
+                ForgetDeadRobots();
+                known.handle = Il2Cpp.Pin(self);
+            }
+            RobotTravel[self] = (known.handle, speed);
+        }
+        catch (Exception e) { LogOnceSync("Robot.SetTravelSpeed hook", e); }
+        ((delegate* unmanaged<nint, float, nint, void>)_setTravelSpeedOrig)(self, speed * Tweaks.Active(Option.RobotSpeed), method);
+    }
+
+    private static void ForgetDeadRobots()
+    {
+        foreach (var (robot, (handle, _)) in RobotTravel.ToList())
+            if (!Unity.Alive(robot)) { RobotTravel.Remove(robot); Il2Cpp.Free(handle); }
+    }
+
+    public static void ReapplyRobotSpeed()
+    {
+        try
+        {
+            ForgetDeadRobots();
+            foreach (var (robot, (_, given)) in RobotTravel.ToList())
+            {
+                if (IsPuppet(robot)) continue; // the host drives it
+                float speed = given;
+                Il2Cpp.Invoke(_setTravelSpeed, robot, (nint)(&speed));
+            }
+        }
+        catch (Exception e) { Log.Error("options: robot speed", e); }
+    }
+}

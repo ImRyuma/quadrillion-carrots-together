@@ -87,6 +87,31 @@ The same works from settings alone, without the panel:
 - Over the internet the host forwards UDP port 1234 (or uses a VPN such as Tailscale/ZeroTier).
 - `role = off` (or the `QCMP_DISABLE` environment variable) turns the mod off.
 
+## Options
+
+The panel's **Options** button (main menu, pause menu) has two pages. Each click on a setting moves it to its next
+value, **Reset to default** puts the page back, and everything is saved in `QCMP\qcmp.ini`, where you can also type
+values in between (with a point: `1.5`).
+
+| Setting in `qcmp.ini` | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `tweaks` | 0 or 1 | 0 | Turns the gameplay options below on. At 0 the game plays as usual |
+| `coin_multiplier` | 0.1 to 10 | 1 | Coins earned |
+| `price_multiplier` | 0.1 to 10 | 1 | Prices of upgrades paid in coins, robots and sell points (not tools) |
+| `tool_damage` | 0.1 to 10 | 1 | Damage dealt by tools |
+| `creature_toughness` | 0.1 to 10 | 1 | 2 = mandragoras take half the damage |
+| `player_speed` | 0.5 to 3 | 1 | Walking and sprinting |
+| `robot_speed` | 0.5 to 3 | 1 | How fast robots travel |
+| `max_players` | 2 to 17 | 17 | Players in a game you host, you included. On Steam a higher number counts from the next time you host |
+| `name_tags` | 0 or 1 | 1 | Names above the other players |
+| `chat` | 0 or 1 | 1 | In-game chat |
+
+- In multiplayer the **host's** gameplay options count for everyone. Friends see them in their panel but can't change
+  them, and get their own back when they leave. The last three settings are each player's own.
+- **The coins are real:** what you earn, save or lose through the multipliers goes into the host's saved world and stays
+  there, also after you turn the options off. Copy your save first if that matters to you.
+- An option a game update broke shows "not available" and does nothing; the log says why.
+
 ## When something goes wrong
 
 - **Lost connection:** after 15 seconds without hearing from each other (`timeout` in `qcmp.ini`), the game
@@ -145,6 +170,8 @@ settings and the mod switched off; `test install` deploys and undeploys into a s
 uninstalls with QCMP-Setup.exe in a scratch folder.
 `test chat` sends chat both ways, types into the real game window (typing doesn't move the player, Esc doesn't
 open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
+`test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing
+changes while they're off.
 `test avatar` checks the other player's figure (walk, crouch, jump, pulling, held tools) and saves screenshots of each pose.
 
 ## License

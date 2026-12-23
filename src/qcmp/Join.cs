@@ -346,6 +346,9 @@ internal static unsafe partial class Sync
             case (Ev)EvInvReport:
                 OnInvReport(origin, r);
                 return true;
+            case (Ev)Tweaks.EvTweaks:
+                Tweaks.Receive(origin, r);
+                return true;
             case Ev.WorldSnapshot:
                 if (_join != JoinState.Requested) return true;
                 _join = JoinState.Receiving;
