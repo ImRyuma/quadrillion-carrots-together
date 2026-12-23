@@ -194,7 +194,7 @@ internal static unsafe partial class Sync
         _robotsSeeded = true;
     }
 
-    private static uint Fnv32(string s)
+    private static uint Fnv32(ReadOnlySpan<char> s)
     {
         uint h = 2166136261;
         foreach (var ch in s) { h ^= ch; h *= 16777619; }
@@ -267,7 +267,7 @@ internal static unsafe partial class Sync
     /// <summary>Host: stream working robots. Client: move puppets toward the host's poses.</summary>
     public static void RobotTick(float dt)
     {
-        if (_net == null || WorldBusy()) return;
+        if (_net == null) return;
         float now = Unity.RealTime;
         var table = RobotTable();
         if (now >= _nextPurchaseScan)
@@ -280,7 +280,9 @@ internal static unsafe partial class Sync
         {
             if (now < _nextRobotStream) return;
             _nextRobotStream = now + 0.1f;
-            var batch = new List<byte[]>();
+            const int entry = 4 + 7 * 4 + 2 * 8 + 4; // bytes per robot
+            var batch = new MemoryStream();
+            using var bw = new BinaryWriter(batch);
             foreach (var (key, p) in table)
             {
                 var r = Il2Cpp.Target(p.Handle);
@@ -288,31 +290,28 @@ internal static unsafe partial class Sync
                 // The host streams the robots nobody else carries; a carrier streams the ones it carries.
                 if (_net.IsHost ? p.CarriedBy != Nobody : p.CarriedBy != MyId) continue;
                 var t = Unity.ComponentTransform(r);
-                var ms = new MemoryStream(64);
-                using (var w = new BinaryWriter(ms))
+                bw.Write(key);
+                var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
+                bw.Write(pos.X); bw.Write(pos.Y); bw.Write(pos.Z); bw.Write(q.X); bw.Write(q.Y); bw.Write(q.Z); bw.Write(q.W);
+                var anim = *(nint*)(r + _robotAnimatorOff);
+                int layers = anim != 0 ? LayerCount(anim) : 0;
+                for (int layer = 0; layer < 2; layer++)
                 {
-                    w.Write(key);
-                    var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
-                    w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W);
-                    var anim = *(nint*)(r + _robotAnimatorOff);
-                    for (int layer = 0; layer < 2; layer++)
-                    {
-                        var (h, nt) = anim != 0 && layer < LayerCount(anim) ? AnimState(anim, layer) : (0, 0f);
-                        w.Write(h); w.Write(nt);
-                    }
-                    w.Write(PropMask(r));
+                    var (h, nt) = layer < layers ? AnimState(anim, layer) : (0, 0f);
+                    bw.Write(h); bw.Write(nt);
                 }
-                batch.Add(ms.ToArray());
+                bw.Write(PropMask(r));
             }
-            for (int start = 0; start < batch.Count; start += 20)
+            int robots = (int)batch.Length / entry;
+            for (int start = 0; start < robots; start += 20)
             {
                 var ms = new MemoryStream();
                 using (var w = new BinaryWriter(ms))
                 {
                     w.Write(StreamRobots);
-                    int n = Math.Min(20, batch.Count - start);
+                    int n = Math.Min(20, robots - start);
                     w.Write((ushort)n);
-                    for (int i = start; i < start + n; i++) w.Write(batch[i]);
+                    w.Write(batch.GetBuffer(), start * entry, n * entry);
                 }
                 _net.SendStream(ms.ToArray());
             }
@@ -342,12 +341,12 @@ internal static unsafe partial class Sync
         if (_net == null) return;
         int n = r.ReadUInt16();
         var table = RobotTable();
+        var anim = new (int h, float t)[2];
         for (int i = 0; i < n; i++)
         {
             uint key = r.ReadUInt32();
             var pos = new Vec3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
             var q = new Quat(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            var anim = new (int h, float t)[2];
             for (int l = 0; l < 2; l++) anim[l] = (r.ReadInt32(), r.ReadSingle());
             uint props = r.ReadUInt32();
             if (!table.TryGetValue(key, out var p)) continue;

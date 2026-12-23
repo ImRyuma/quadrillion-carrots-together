@@ -156,9 +156,13 @@ internal static unsafe partial class Sync
     /// The spawned creatures, by save id. WorldService._mandragoras stays empty in this build, so this walks
     /// _mandragoraSpawns (Dictionary&lt;string, CreatureSpawn&gt;) and takes each spawn's Actor when it has one.
     /// </summary>
-    private static List<KeyValuePair<string, nint>> LiveMandragoras()
+    private static List<KeyValuePair<string, nint>> LiveMandragoras() =>
+        LiveCreatures().ConvertAll(c => new KeyValuePair<string, nint>(Il2Cpp.ReadString(c.id) ?? "", c.m));
+
+    /// <summary>LiveMandragoras for every frame: the ids stay the game's string objects instead of a new string each.</summary>
+    private static List<(nint id, nint m)> LiveCreatures()
     {
-        var res = new List<KeyValuePair<string, nint>>();
+        var res = new List<(nint id, nint m)>();
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
         if (world == 0) return res;
         foreach (var (key, value) in DictEntries(*(nint*)(world + _wsMandragoraSpawnsOff)))
@@ -167,16 +171,20 @@ internal static unsafe partial class Sync
             if (_spawnActorOff <= 0) break;
             var actor = *(nint*)(value + _spawnActorOff);
             if (actor == 0 || !Unity.Alive(actor)) continue;
-            res.Add(new(Il2Cpp.ReadString(key) ?? "", actor));
+            res.Add((key, actor));
         }
         // Creatures made through SpawnMandragora (ours from the host) can sit only in _mandragoras.
         foreach (var (key, value) in DictEntries(*(nint*)(world + _wsMandragorasOff)))
         {
-            var id = Il2Cpp.ReadString(key) ?? "";
-            if (!Unity.Alive(value) || res.Any(kv => kv.Key == id)) continue;
-            res.Add(new(id, value));
+            if (Unity.Alive(value) && !Listed(res, key)) res.Add((key, value));
         }
         return res;
+    }
+
+    private static bool Listed(List<(nint id, nint m)> creatures, nint id)
+    {
+        foreach (var c in creatures) if (Il2Cpp.Chars(c.id).SequenceEqual(Il2Cpp.Chars(id))) return true;
+        return false;
     }
 
     private static HashSet<string> KnownMandragoraIds()
@@ -210,11 +218,11 @@ internal static unsafe partial class Sync
     /// <summary>The (key, value) pairs of an IL2CPP Dictionary with reference keys and values.</summary>
     private static List<(nint, nint)> DictEntries(nint dict)
     {
-        var res = new List<(nint, nint)>();
-        if (dict == 0) return res;
+        if (dict == 0) return [];
         var entries = *(nint*)(dict + 0x18);
         int count = *(int*)(dict + 0x20);
-        if (entries == 0) return res;
+        if (entries == 0) return [];
+        var res = new List<(nint, nint)>(count);
         for (int i = 0; i < count; i++)
         {
             var e = entries + 0x20 + i * 24;
@@ -227,14 +235,14 @@ internal static unsafe partial class Sync
 
     private static void CreatureTick(float dt)
     {
-        if (_net == null || WorldBusy()) return;
+        if (_net == null) return;
         float now = Unity.RealTime;
-        var live = LiveMandragoras();
+        var live = LiveCreatures();
         // Anyone: announce creatures caught here.
         foreach (var (id, m) in live)
         {
             if (*(byte*)(m + _mandraCollectedOff) == 0) continue;
-            AnnounceCatch(id);
+            AnnounceCatch(Il2Cpp.ReadString(id) ?? "");
         }
         if (_net.IsHost)
         {
@@ -249,7 +257,7 @@ internal static unsafe partial class Sync
                     if (n == 16) break;
                     var t = Unity.ComponentTransform(m);
                     var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
-                    w.Write(id);
+                    w.Write(Il2Cpp.ReadString(id) ?? "");
                     w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W);
                     var anim = *(nint*)(m + _mandraAnimatorOff);
                     var (h, nt) = anim != 0 && Unity.Alive(anim) ? AnimState(anim, 0) : (0, 0f);
@@ -264,7 +272,7 @@ internal static unsafe partial class Sync
             _net.SendStream(payload.ToArray());
             return;
         }
-        foreach (var (m, p) in MandraPuppets.ToList())
+        foreach (var (m, p) in MandraPuppets) // removing the current one while walking is allowed
         {
             // Pinned while puppeted, so the pointer can't go stale across a world reload.
             if (Il2Cpp.Target(p.Handle) != m || !Unity.Alive(m)) { MandraPuppets.Remove(m); Il2Cpp.Free(p.Handle); continue; }

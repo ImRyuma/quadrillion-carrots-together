@@ -35,7 +35,8 @@ internal static unsafe class Il2Cpp
     private static delegate* unmanaged<byte*, nint> _resolve_icall;
     private static delegate* unmanaged<nint, nint, nint> _value_box;
 
-    private static readonly Dictionary<string, nint> Images = new();
+    private static readonly Dictionary<string, nint> Images = new(), Procs = new();
+    private static readonly Dictionary<(nint klass, string name, int argc), nint> Methods = new();
 
     public static bool TryBind()
     {
@@ -105,10 +106,10 @@ internal static unsafe class Il2Cpp
     /// <summary>Elements of a System.Collections.Generic.List of reference types.</summary>
     public static List<nint> ListItems(nint list)
     {
-        var result = new List<nint>();
-        if (list == 0) return result;
+        if (list == 0) return [];
         var items = *(nint*)(list + 0x10);
         int size = *(int*)(list + 0x18);
+        var result = new List<nint>(size);
         for (int i = 0; i < size; i++) result.Add(*(nint*)(items + 0x20 + i * 8));
         return result;
     }
@@ -116,9 +117,9 @@ internal static unsafe class Il2Cpp
     /// <summary>Elements of a reference-type array.</summary>
     public static List<nint> ArrayItems(nint arr)
     {
-        var list = new List<nint>();
-        if (arr == 0) return list;
+        if (arr == 0) return [];
         long n = *(long*)(arr + 0x18);
+        var list = new List<nint>((int)n);
         for (long i = 0; i < n; i++) list.Add(*(nint*)(arr + 0x20 + i * 8));
         return list;
     }
@@ -165,9 +166,10 @@ internal static unsafe class Il2Cpp
 
     private static nint Proc(string name)
     {
-        var p = GetProcAddress(Module, name);
+        if (Procs.TryGetValue(name, out var p)) return p;
+        p = GetProcAddress(Module, name);
         if (p == 0) throw new InvalidOperationException($"GameAssembly export missing: {name}");
-        return p;
+        return Procs[name] = p;
     }
 
     /// <summary>True once il2cpp_init has finished setting up corlib.</summary>
@@ -212,12 +214,13 @@ internal static unsafe class Il2Cpp
 
     public static nint Method(nint klass, string name, int argc)
     {
-        nint m = Named(klass, name, argc);
+        if (Methods.TryGetValue((klass, name, argc), out var m)) return m;
+        m = Named(klass, name, argc);
         // Scrambled in this build: look up what it's called now, in the class or the ones it derives from.
         for (var k = klass; m == 0 && k != 0; k = Parent(k))
             if (Names.Method(FullName(k), name, argc) is { } now) m = Named(k, now, argc);
         if (m == 0) throw new InvalidOperationException($"method not found: {ClassName(klass)}.{name}/{argc}");
-        return m;
+        return Methods[(klass, name, argc)] = m;
     }
 
     private static nint Named(nint klass, string name, int argc)
@@ -271,7 +274,7 @@ internal static unsafe class Il2Cpp
     public static nint TypeObject(nint klass) => _type_get_object(_class_get_type(klass));
 
     /// <summary>il2cpp_runtime_invoke. Value-type args are passed as pointers to the value.</summary>
-    public static nint Invoke(nint method, nint obj, params nint[] args)
+    public static nint Invoke(nint method, nint obj, params ReadOnlySpan<nint> args)
     {
         nint exc = 0;
         nint result;
@@ -304,6 +307,9 @@ internal static unsafe class Il2Cpp
         int len = *(int*)(str + 0x10);
         return new string((char*)(str + 0x14), 0, len);
     }
+
+    /// <summary>The characters of a System.String object, read in place: only while the game keeps the string alive.</summary>
+    public static ReadOnlySpan<char> Chars(nint str) => new((char*)(str + 0x14), *(int*)(str + 0x10));
 
     // Unity 6 IL2CPP: GC handles are pointer-sized (Il2CppGCHandle).
     /// <summary>Stores a reference in an object's field, telling the garbage collector.</summary>

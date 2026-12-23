@@ -331,36 +331,38 @@ internal static unsafe partial class Sync
     {
         if (_net == null) return;
         float now = Unity.RealTime;
+        int frame = Unity.FrameCount;
         // Host labels boxes it didn't spawn itself (loaded from its save).
-        if (_net.IsHost && Unity.FrameCount % 30 == 0 && !WorldBusy())
+        if (_net.IsHost && frame % 30 == 0 && !WorldBusy())
             foreach (var b in WorldBoxes())
                 if (!BoxByPtr.ContainsKey(b)) Register(b, (MyId << 24) | (++_boxCounter & 0xFFFFFF), MyId);
 
         List<(int id, Vec3 p, Quat q)>? outgoing = null;
         bool sendNow = now >= _nextBoxStream;
         if (sendNow) _nextBoxStream = now + 0.1f;
-        foreach (var nb in NetBoxes.Values.ToList())
+        foreach (var nb in NetBoxes.Values) // removing the current one while walking is allowed
         {
             var box = Il2Cpp.Target(nb.Handle);
             if (!Unity.Alive(box)) { BoxByPtr.Remove(box); NetBoxes.Remove(nb.Id); Il2Cpp.Free(nb.Handle); continue; }
+            bool mine = nb.Owner == MyId;
+            if (mine ? !sendNow : !nb.HasTarget) continue;
             var t = Unity.ComponentTransform(box);
-            if (nb.Owner == MyId)
+            if (mine)
             {
-                if (!sendNow) continue;
                 var p = Unity.GetPosition(t); var q = Unity.GetRotation(t);
                 bool moved = p.DistanceTo(nb.SentPos) > 0.01f || MathF.Abs(Dot(q, nb.SentRot)) < 0.9999f;
                 if (!moved && now - nb.SentAt < 1f) continue;
                 nb.SentPos = p; nb.SentRot = q; nb.SentAt = now;
                 (outgoing ??= new()).Add((nb.Id, p, q));
             }
-            else if (nb.HasTarget)
+            else
             {
                 var cur = Unity.GetPosition(t);
                 float k = Math.Min(1f, dt * 15f);
                 var p = cur.DistanceTo(nb.Target) > 5f ? nb.Target : Vec3.Lerp(cur, nb.Target, k);
                 Unity.SetPosition(t, p);
                 Unity.SetRotation(t, Nlerp(Unity.GetRotation(t), nb.TargetRot, k));
-                if (Unity.FrameCount % 15 == 0) SetKinematic(box, true);
+                if (frame % 15 == 0) SetKinematic(box, true);
             }
         }
         if (outgoing == null) return;

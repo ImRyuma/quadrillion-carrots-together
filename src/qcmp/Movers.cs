@@ -107,12 +107,10 @@ internal static unsafe partial class Sync
     {
         FlightTick();
         BoxTick(dt);
-        RobotTick(dt);
-        CreatureTick(dt);
+        bool busy = WorldBusy(); // asked once for all of them: none of these ticks loads a world
+        if (!busy) { RobotTick(dt); CreatureTick(dt); }
         WalletTick();
-        FieldTick();
-        ElevatorTick();
-        PropellerTick();
+        if (!busy) { FieldTick(); ElevatorTick(); PropellerTick(); }
     }
 
     private static void OnStream(byte origin, byte[] payload)

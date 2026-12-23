@@ -221,7 +221,7 @@ internal static unsafe partial class Sync
 
     private static void PropellerTick()
     {
-        if (!_propInit || _net == null || WorldBusy()) return;
+        if (!_propInit || _net == null) return;
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
         if (world == 0) return;
         if (world != _propWorld)
