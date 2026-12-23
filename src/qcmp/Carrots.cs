@@ -45,7 +45,7 @@ internal static unsafe partial class Sync
     private static bool IsCollected(nint manager, int pid)
     {
         var bits = *(nint*)(manager + _cmbCollectedOff);
-        return bits != 0 && Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_bitsetContains, bits, (nint)(&pid))) != 0;
+        return bits != 0 && pid >= 0 && Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_bitsetContains, bits, (nint)(&pid))) != 0;
     }
 
     private static string ManagerName(nint manager) => Il2Cpp.ReadString(Il2Cpp.Invoke(_objectGetName, manager)) ?? "";
@@ -90,7 +90,7 @@ internal static unsafe partial class Sync
         _managerCheckedFrame = -1;
     }
 
-    private static List<(nint m, string name)> ManagerEntries(bool fresh = false)
+    private static void RefreshManagers(bool fresh = false)
     {
         float now = Unity.RealTime;
         bool stale = fresh || now >= _managerCacheUntil;
@@ -113,6 +113,11 @@ internal static unsafe partial class Sync
             _managerCacheUntil = now + ManagerCacheSeconds;
             _managerCheckedFrame = Unity.FrameCount;
         }
+    }
+
+    private static List<(nint m, string name)> ManagerEntries()
+    {
+        RefreshManagers();
         var res = new List<(nint, string)>(_managerCache.Count);
         foreach (var (h, name) in _managerCache)
         {
@@ -126,11 +131,42 @@ internal static unsafe partial class Sync
 
     private static nint ManagerByName(string name)
     {
-        foreach (var (m, n) in ManagerEntries()) if (n == name) return m;
+        RefreshManagers();
+        if (Kept(name) is not 0 and var m) return m;
         // Not there: maybe a manager came since the last look. Look again, but not more than once a second.
         if (Unity.RealTime < _managerCacheUntil - ManagerCacheSeconds + 1f) return 0;
-        foreach (var (m, n) in ManagerEntries(fresh: true)) if (n == name) return m;
-        return 0;
+        RefreshManagers(fresh: true);
+        return Kept(name);
+
+        static nint Kept(string name)
+        {
+            foreach (var (h, n) in _managerCache)
+                if (n == name && Il2Cpp.Target(h) is not 0 and var m) return m;
+            return 0;
+        }
+    }
+
+    private static int _lastChunkFound;
+
+    /// <summary>The chunk holding a carrot and its place in it (0 = in none). Every carrot event looks, so it starts at
+    /// the chunk of the last one found: carrots dug one after another mostly come from the same place.</summary>
+    private static (nint chunk, int index) FindCarrot(nint manager, int pid)
+    {
+        var list = *(nint*)(manager + _cmbChunkListOff);
+        if (list == 0) return (0, -1);
+        var items = *(nint*)(list + 0x10); // as Il2Cpp.ListItems, without the copy
+        int size = *(int*)(list + 0x18);
+        for (int n = 0; n < size; n++)
+        {
+            int c = (_lastChunkFound + n) % size;
+            var chunk = *(nint*)(items + 0x20 + c * 8);
+            var (ptr, len) = NativeIntList(chunk, _chunkPersistentIdOff);
+            int index = new ReadOnlySpan<int>((void*)ptr, len).IndexOf(pid);
+            if (index < 0) continue;
+            _lastChunkFound = c;
+            return (chunk, index);
+        }
+        return (0, -1);
     }
 
     /// <summary>NativeList&lt;int&gt; field: pointer to UnsafeList&lt;int&gt; { int* Ptr; int Length; ... }.</summary>
@@ -221,38 +257,30 @@ internal static unsafe partial class Sync
             }
             return;
         }
-        bool removed = false;
-        foreach (var chunk in Il2Cpp.ListItems(*(nint*)(manager + _cmbChunkListOff)))
+        var (chunk, index) = FindCarrot(manager, pid);
+        if (chunk != 0)
         {
-            var (ptr, len) = NativeIntList(chunk, _chunkPersistentIdOff);
-            for (int i = 0; i < len; i++)
+            if (fieldId < 0) fieldId = ((int*)NativeIntList(chunk, _chunkFieldIdOff).ptr)[index];
+            if (dropped)
             {
-                if (((int*)ptr)[i] != pid) continue;
-                int index = i;
-                if (fieldId < 0) fieldId = ((int*)NativeIntList(chunk, _chunkFieldIdOff).ptr)[i];
-                if (dropped)
-                {
-                    // The game's own knock-out: the carrot flies, lands and lies here too. RemoveCarrotAt needs a
-                    // tool (null throws, so before this every dropped carrot was lost here): the fork, which knocks
-                    // carrots out without picking them up. If this one did pick it up, give it back.
-                    byte addForce = 0;
-                    int before = LocalCarrotCount();
-                    Il2Cpp.Invoke(_removeCarrotAt, manager, chunk, (nint)(&index), (nint)(&addForce), DropTool(), 0);
-                    var inv = Inventory();
-                    if (before >= 0 && inv != 0 && LocalCarrotCount() > before)
-                        SetStatInt(*(nint*)(inv + _invCarrotsOff), before);
-                    CarrotsDroppedApplied++;
-                    return; // RemoveCarrotAt ran SaveDugUpCarrot itself
-                }
-                Il2Cpp.Invoke(_removeAt, chunk, (nint)(&index));
-                *(byte*)(chunk + _chunkRenderDirtyOff) = 1;
-                *(byte*)(chunk + _chunkSaveDirtyOff) = 1;
-                removed = true;
-                break;
+                // The game's own knock-out: the carrot flies, lands and lies here too. RemoveCarrotAt needs a
+                // tool (null throws, so before this every dropped carrot was lost here): the fork, which knocks
+                // carrots out without picking them up. If this one did pick it up, give it back.
+                byte addForce = 0;
+                int before = LocalCarrotCount();
+                Il2Cpp.Invoke(_removeCarrotAt, manager, chunk, (nint)(&index), (nint)(&addForce), DropTool(), 0);
+                var inv = Inventory();
+                if (before >= 0 && inv != 0 && LocalCarrotCount() > before)
+                    SetStatInt(*(nint*)(inv + _invCarrotsOff), before);
+                CarrotsDroppedApplied++;
+                return; // RemoveCarrotAt ran SaveDugUpCarrot itself
             }
-            if (removed) break;
+            Il2Cpp.Invoke(_removeAt, chunk, (nint)(&index));
+            *(byte*)(chunk + _chunkRenderDirtyOff) = 1;
+            *(byte*)(chunk + _chunkSaveDirtyOff) = 1;
+            CarrotsRemovedRemotely++;
         }
-        if (removed) CarrotsRemovedRemotely++; else CarrotsNotFound++;
+        else CarrotsNotFound++;
         Il2Cpp.Invoke(_saveDugUpCarrot, manager, (nint)(&pid), (nint)(&fieldId));
     }
 

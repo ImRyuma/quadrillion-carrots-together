@@ -100,7 +100,7 @@ internal sealed class Net : IDisposable
     public void SendStream(byte[] payload)
     {
         if (!Connected) return;
-        var data = Build(MsgType.Stream, w => { w.Write(MyId); w.Write(payload); });
+        var data = StreamPacket(payload);
         if (IsHost) Broadcast(data, except: null);
         else Send(_hostEp, data);
     }
@@ -128,7 +128,17 @@ internal sealed class Net : IDisposable
     public void SendStreamTo(byte peerId, byte[] payload)
     {
         if (IsHost && Peers.TryGetValue(peerId, out var p) && p.EndPoint != null)
-            Send(p.EndPoint.Value, Build(MsgType.Stream, w => { w.Write(MyId); w.Write(payload); }));
+            Send(p.EndPoint.Value, StreamPacket(payload));
+    }
+
+    // Streams and acks are most of the packets: written by hand, without Build's stream, writer and closure.
+    private byte[] StreamPacket(byte[] payload)
+    {
+        var data = new byte[payload.Length + 2];
+        data[0] = (byte)MsgType.Stream;
+        data[1] = MyId;
+        payload.CopyTo(data, 2);
+        return data;
     }
 
     /// <summary>Client: the last event from the host applied in order.</summary>
@@ -203,7 +213,10 @@ internal sealed class Net : IDisposable
             Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); }));
         }
 
-        foreach (var p in Peers.Values.Where(p => NowMs - p.LastHeardMs > TimeoutMs).ToList())
+        List<Peer>? gone = null;
+        foreach (var p in Peers.Values)
+            if (NowMs - p.LastHeardMs > TimeoutMs) (gone ??= new()).Add(p);
+        if (gone != null) foreach (var p in gone)
         {
             Log.Info($"net: player {p.Id} ({p.Name}) timed out");
             Peers.Remove(p.Id);
@@ -235,6 +248,13 @@ internal sealed class Net : IDisposable
         Send(ep, Build(MsgType.Reset, _ => { }));
     }
 
+    /// <summary>Host: the client at this address. A loop, as a lambda over the address would allocate for every packet.</summary>
+    private Peer? PeerAt(ulong ep)
+    {
+        foreach (var p in Peers.Values) if (p.EndPoint == ep) return p;
+        return null;
+    }
+
     private byte? FreeId()
     {
         for (int id = 1; id <= MaxClients; id++)
@@ -262,7 +282,7 @@ internal sealed class Net : IDisposable
                     Send(ep, Build(MsgType.Reject, w => { w.Write(ProtocolVersion); w.Write(Mod.Version); }));
                     return;
                 }
-                var peer = Peers.Values.FirstOrDefault(p => p.EndPoint == ep);
+                var peer = PeerAt(ep);
                 if (peer == null)
                 {
                     if (FreeId() is not byte id) { Log.Warn($"net: game full, ignoring {name} at {_transport.Describe(ep)}"); return; }
@@ -337,7 +357,7 @@ internal sealed class Net : IDisposable
                 var s = ReadState(r);
                 if (IsHost)
                 {
-                    var peer = Peers.Values.FirstOrDefault(p => p.EndPoint == ep);
+                    var peer = PeerAt(ep);
                     if (peer == null) { ResetUnknown(ep); return; } // unknown sender: must Hello first
                     if (peer.Id != s.Id) return;
                     Apply(peer, s);
@@ -353,21 +373,22 @@ internal sealed class Net : IDisposable
             }
             case MsgType.Event:
             {
-                var events = ReliableLink.Unpack(r);
                 ReliableLink link;
                 Peer? from = null;
                 if (IsHost)
                 {
-                    from = Peers.Values.FirstOrDefault(p => p.EndPoint == ep);
+                    from = PeerAt(ep);
                     if (from == null) { ResetUnknown(ep); return; }
-                    from.LastHeardMs = NowMs;
                     link = from.Link;
                 }
                 else link = _hostLink;
                 var ready = new List<(byte origin, byte[] payload)>();
-                foreach (var (seq, origin, payload) in events) ready.AddRange(link.Receive(seq, origin, payload));
-                var ack = link.Delivered;
-                Send(ep, Build(MsgType.Ack, w => w.Write(ack)));
+                link.Receive(data, ready);
+                if (from != null) from.LastHeardMs = NowMs;
+                var ack = new byte[5];
+                ack[0] = (byte)MsgType.Ack;
+                BitConverter.TryWriteBytes(ack.AsSpan(1), link.Delivered);
+                Send(ep, ack);
                 foreach (var (o, pl) in ready)
                 {
                     if (IsHost && (ShouldRelay == null || ShouldRelay(pl)))
@@ -387,7 +408,7 @@ internal sealed class Net : IDisposable
                 var payload = r.ReadBytes(data.Length - 2);
                 if (IsHost)
                 {
-                    var from = Peers.Values.FirstOrDefault(p => ep.Equals(p.EndPoint));
+                    var from = PeerAt(ep);
                     if (from == null) { ResetUnknown(ep); return; }
                     if (from.Id != origin) return;
                     from.LastHeardMs = NowMs;
@@ -401,7 +422,7 @@ internal sealed class Net : IDisposable
             case MsgType.Ack:
             {
                 var upTo = r.ReadUInt32();
-                if (IsHost) Peers.Values.FirstOrDefault(p => p.EndPoint == ep)?.Link.OnAck(upTo, NowMs);
+                if (IsHost) PeerAt(ep)?.Link.OnAck(upTo, NowMs);
                 else _hostLink.OnAck(upTo, NowMs);
                 break;
             }
@@ -411,7 +432,7 @@ internal sealed class Net : IDisposable
                 if (IsHost)
                 {
                     // Only a player can say goodbye for itself.
-                    var who = Peers.Values.FirstOrDefault(p => p.EndPoint == ep);
+                    var who = PeerAt(ep);
                     if (who == null) return;
                     Peers.Remove(who.Id);
                     Log.Info($"net: player {who.Id} ({who.Name}) left");
