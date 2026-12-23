@@ -32,12 +32,18 @@ internal record struct Look
             ["Straw hat", "None", "Flat cap", "Knitted hat", "Round glasses", "Bell collar", "Sleepy mouse"]),
         (["Curled bob", "Ponytail", "Plaits", "Pixie cut", "None"], ["Pinafore", "Oilskin", "Berry picker"],
             ["Headscarf", "None", "Straw hat", "Daisy crown", "Round glasses", "Bell collar", "Sleepy mouse"]),
-        (["Bowl cut"], ["Waistcoat"], ["Flat cap", "None", "Straw hat", "Knitted hat", "Headscarf", "Daisy crown", "Round glasses"]),
-        (["Bob"], ["Summer dress"], ["Daisy crown", "None", "Straw hat", "Flat cap", "Knitted hat", "Headscarf", "Round glasses"]),
-        (["Shaggy"], ["Checked shirt"], ["Knitted hat", "None", "Straw hat", "Flat cap", "Headscarf", "Daisy crown", "Round glasses"]),
-        (["Side plait"], ["Hooded cape"], ["None", "Straw hat", "Flat cap", "Knitted hat", "Headscarf", "Daisy crown", "Round glasses"]),
-        (["Mane"], ["Padded waistcoat"], ["None", "Straw hat", "Flat cap", "Knitted hat", "Headscarf", "Daisy crown", "Round glasses"]),
-        (["Pigtails"], ["Poncho"], ["None", "Straw hat", "Flat cap", "Knitted hat", "Headscarf", "Daisy crown", "Round glasses"]),
+        (["Bowl cut", "Curls", "Side sweep", "Top knot", "None"], ["Waistcoat", "Carrot hoodie", "Beekeeper"],
+            ["Flat cap", "None", "Straw hat", "Round glasses", "Carrot for later", "Clover wreath"]),
+        (["Bob", "Twin buns", "Long waves", "Ringlets", "None"], ["Summer dress", "Garden apron", "Cardigan"],
+            ["Daisy crown", "None", "Headscarf", "Round glasses", "Carrot for later", "Clover wreath"]),
+        (["Shaggy", "Wild mane", "Spikes", "Long braid", "None"], ["Checked shirt", "Sheepskin jacket", "Smith's apron"],
+            ["Knitted hat", "None", "Flat cap", "Round glasses", "Sheep's clothing", "Moon pendant"]),
+        (["Side plait", "Wolf cut", "High ponytail", "Crown braid", "None"], ["Hooded cape", "Sheepskin jacket", "Folk dress"],
+            ["None", "Straw hat", "Knitted hat", "Daisy crown", "Sheep's clothing", "Moon pendant"]),
+        (["Mane", "Velvet crop", "Dreadlocks", "Low bun", "None"], ["Padded waistcoat", "Parka", "Backpacker"],
+            ["None", "Knitted hat", "Flat cap", "Round glasses", "Feather band", "Binoculars"]),
+        (["Pigtails", "Long and straight", "Curly puffs", "Asymmetric", "None"], ["Poncho", "Parka", "Forest tunic"],
+            ["None", "Knitted hat", "Headscarf", "Daisy crown", "Feather band", "Binoculars"]),
     ];
 
     /// <summary>A look that came from elsewhere, with anything its model doesn't have set back to the default.</summary>
@@ -163,9 +169,12 @@ internal record struct Look
     [
         [("Tabby", "FMMLMMMFLLFFFD", default), ("Tuxedo", "FLFLFFFLLLFFFD", new("", 0x3B3A46, 0x26252F, 0xF6F1EA, 0x2A2932)),
          ("Calico", "FMMLMDFFLDFMDD", new("", 0xF8EEDF, 0xD9803A, 0xFFFFFF, 0xA9552A, 0x4A3A3C)), ("Siamese", "FMMMMMBMMMBFFB", new("", 0xF0E1C8, 0x6E4C3B, 0xF8EEDC, 0x55382C))],
-        [("Plain", "FMFLFFFFLLFFFD", default)],
-        [("Grey", "FMFLMMFFLLFFFD", default)],
-        [("Spotted", "FMFLFFFFLMFFFD", default)],
+        [("Plain", "FMFLFFFFLLFFFD", default), ("Dutch", "FMFLFFFLLLFFFD", new("", 0x4A4048, 0x2F2830, 0xFAF6F0, 0x33292E)),
+         ("English spot", "LMLLFFLLLLLFLF", new("", 0x5A3D30, 0x3E2A22, 0xFBF6EE, 0x4A2F24)), ("Himalayan", "FMMMMMBMMMFFFB", new("", 0xF6EFE6, 0x7A5A4E, 0xFFFFFF, 0x6B4A40))],
+        [("Grey wolf", "FMFLMMFFLLFFFD", default), ("Arctic wolf", "FFFLLLFLLLFFFD", new("", 0xF1F2F6, 0xC4C9D6, 0xFFFFFF, 0xB9C1D2)),
+         ("Black wolf", "FDFLDDFDDDFFFD", new("", 0x4A4C5A, 0x6E707E, 0xB9BCC8, 0x24252F, 0x22222B)), ("Red wolf", "FMFLMMFMMMFFFM", new("", 0xC0663A, 0x4E2A20, 0xFAE8D2, 0x7E3520))],
+        [("Spotted", "FMFLFFFFLMFFMD", default), ("Plain", "FMFLFFFFLMFFFD", new("", 0xD08F5C, 0x3B2620, 0xFBE9D3, 0x7A4526)),
+         ("Snow lynx", "FMFLFFFLLMFFBD", new("", 0xECEAEC, 0x55525E, 0xFFFFFF, 0xB9B4C2)), ("Striped", "FMMLFFMFLMFFFD", new("", 0xDDA765, 0x4A2E1B, 0xFFF1D6, 0x6B4028))],
     ];
 
     // By species: fur, markings, belly and muzzle, the hair that goes with them.

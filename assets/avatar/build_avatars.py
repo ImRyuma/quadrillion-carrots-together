@@ -117,7 +117,7 @@ PLACES = {
     "cat": {"ear": "mark", "ear2": "mark", "band": "stripe", "paw": "fur", "toe": "white", "tip": "white", "tail": "fur", "back": "fur", "back2": "fur", "mark2": "dark"},
     "rabbit": {"ear": "fur", "ear2": "fur", "band": "stripe", "paw": "fur", "toe": "white", "tip": "white", "tail": "fur", "back": "fur", "back2": "fur", "mark2": "dark"},
     "wolf": {"ear": "mark", "ear2": "mark", "band": "stripe", "paw": "fur", "toe": "white", "tip": "white", "tail": "fur", "back": "fur", "back2": "fur", "mark2": "dark"},
-    "lynx": {"ear": "fur", "ear2": "fur", "band": "stripe", "paw": "fur", "toe": "white", "tip": "mark", "tail": "fur", "back": "fur", "back2": "fur", "mark2": "dark"},
+    "lynx": {"ear": "fur", "ear2": "fur", "band": "stripe", "paw": "fur", "toe": "white", "tip": "mark", "tail": "fur", "back": "fur", "back2": "mark", "mark2": "dark"},
 }
 for k, places in enumerate(PLACES.values()):
     for own in COATS[k * 2:k * 2 + 2]:
@@ -127,9 +127,10 @@ ROWS = list(RAMPS) + list(PLACES["cat"])
 TEX_W, ROW_H = 32, 4
 
 # What a look chooses between (Look in src/qcmp/Look.cs). A part belongs to a group: a slot, the options of that slot it is
-# shown for (a bit each), and what hides it: a hat covers the TOP of the hair, some also its FRINGE or its NAPE.
+# shown for (a bit each), and what hides it: a hat covers the TOP of the hair, some also its FRINGE or its NAPE, and a wreath
+# the curls where its BAND lies.
 SLOTS = ["always", "hair", "coat", "outfit", "accessory"]
-TOP, FRINGE, NAPE = 1, 2, 4
+TOP, FRINGE, NAPE, BAND = 1, 2, 4, 8
 ALWAYS = ("always", 0xFFFF, 0)
 GROUP = ALWAYS
 PARTS = {}  # (pivot, group) -> parts
@@ -419,8 +420,8 @@ def head_shell(species, tilt, reach, lift, color, n=36, m=8, wave=None, crown=0.
     return loft(rings, color, **kw), rim
 
 
-def cuff(ring, r, color, flat=1.0, n=6, **kw):
-    """A roll of cloth along a closed line of points."""
+def cuff(ring, r, color, flat=1.0, n=6, bumps=0.0, **kw):
+    """A roll of cloth along a closed line of points; with bumps, of fleece."""
     c = sum(ring, Vector()) / len(ring)
     out = []
     for i, p in enumerate(ring):
@@ -428,7 +429,8 @@ def cuff(ring, r, color, flat=1.0, n=6, **kw):
         away = p - c
         away = (away - along * away.dot(along)).normalized()
         up = along.cross(away)
-        out.append([p + away * r * flat * cos(2 * pi * k / n) + up * r * sin(2 * pi * k / n) for k in range(n)])
+        q = r * (1 + bumps * (1 if i % 2 else -1))
+        out.append([p + away * q * flat * cos(2 * pi * k / n) + up * q * sin(2 * pi * k / n) for k in range(n)])
     return loft(out, color, closed=True, **kw)
 
 
@@ -529,7 +531,7 @@ def waist(color, z0, z1, off, n=36):
     add("Body", loft(rows, color))
 
 
-def skirt(color, hem=0.265, flare=0.31, folds=0.018, n=42):
+def skirt(color, hem=0.265, flare=0.31, folds=0.018, n=42, shown=True):
     """A flared shell, open below, hung on the Skirt pivot. color: f(ring, segment); ring 5 is the hem."""
     rows = [(0.640, 0.245, 0.222), (0.600, 0.268, 0.246), (0.54, 0.284, 0.264), (0.45, 0.296, 0.280), (0.36, flare * 0.985, flare * 0.955), (hem + 0.028, flare, flare * 0.98),
             (hem, flare * 1.01, flare * 0.99), (hem + 0.004, flare * 0.93, flare * 0.91), (0.46, 0.262, 0.245), (0.58, 0.20, 0.18)]
@@ -537,7 +539,9 @@ def skirt(color, hem=0.265, flare=0.31, folds=0.018, n=42):
     for i, (z, rx, ry) in enumerate(rows):
         f = folds * max(0, min(1, (0.6 - z) / 0.3))
         rings.append([Vector((p.x * (1 + f * cos(7 * 2 * pi * j / n) / 0.3), p.y * (1 + f * cos(7 * 2 * pi * j / n) / 0.3), z)) for j, p in enumerate(oval((0, 0, z), rx, ry, n, 2.1))])
-    part = add("Skirt", loft([[p + Vector((0, -0.012, 0)) for p in r] for r in rings], color, ao=0.8))
+    part = loft([[p + Vector((0, -0.012, 0)) for p in r] for r in rings], color, ao=0.8)
+    if shown:
+        add("Skirt", part)
     return bvh(part)
 
 
@@ -619,23 +623,26 @@ def bloomers(color):
     both("LegL", loft([oval((LEG, 0, z), r, r, 22) for z, r in ((0.50, 0.095), (0.42, 0.115), (0.33, 0.112), (0.27, 0.082), (0.245, 0.088), (0.243, 0.06))], color))
 
 
-def plait(path, side=1):
-    """Three strands crossing over one another, tied with a bow."""
+def plait(path, side=1, out_=(0.6, -0.8), tied=True):
+    """Three strands crossing over one another, tied with a bow. out_: the side it is seen from."""
     line = spline([(side * x, y, z) for x, y, z in path], 5)
     for k in range(3):
         rows = []
         for i, q in enumerate(line):
             t, p = i / (len(line) - 1), Vector(q)
             ahead = (Vector(line[min(i + 1, len(line) - 1)]) - Vector(line[max(i - 1, 0)])).normalized()
-            out = Vector((side * 0.6, -0.8, 0))
+            out = Vector((side * out_[0], out_[1], 0)) if tied else p - HEAD
             out = (out - ahead * out.dot(ahead)).normalized()
-            f, thin = 2 * pi * (t * 2.3 + k / 3), 1 - 0.35 * t
+            f, thin = 2 * pi * (t * (2.3 if tied else 7) + k / 3), 1 - 0.35 * t * tied
             rows.append((*(p + (ahead.cross(out) * 0.030 * sin(f) + out * 0.018 * sin(2 * f)) * thin), 0.029 * thin))
-        add("Head", tube(rows, 8, "hair", flat=0.85, ao=0.8, grad=0, tone=0.04))
+        add("Head", tube(rows, 11, "hair", flat=0.85, ao=0.8, grad=0, tone=0.04))
+    if not tied:
+        return
     end = Vector(line[-1])
     for x, y in ((-0.022, 0.0), (0.004, -0.016), (0.026, 0.006)):
         add("Head", strand([(*end, 0.014, 0.012), (*(end + Vector((side * (x * 0.8 - 0.008), y - 0.010, -0.045))), 0.024, 0.018), (*(end + Vector((side * (x - 0.016), y - 0.014, -0.100))), 0.001, 0.001)], end + Vector((0, 0.3, 0)), "hair"))
-    add("Head", *bow(facing(end + Vector((side * -0.002, -0.027, -0.003)), (side * 0.35, -1, 0)), 0.72, "player2"))
+    way = 1 if out_[1] > 0 else -1
+    add("Head", *bow(facing(end + Vector((side * -0.002, 0.027 * way, -0.003)), (side * 0.35, way, 0)), 0.72, "player2"))
 
 
 def hood(color):
@@ -668,21 +675,16 @@ def cat_tail():
     furry_tail(path, lambda i: "tip" if i >= 11 else "stripe" if i in (5, 6, 9) else "tail", 10, 0.066, 0.022, 0.007, 0.009)
 
 
-CAT_TOP = lambda d: d.z > 0.72
-CAT_BACK = lambda d: 0.2 < d.z <= 0.72 and d.y > -0.35
-CAT_NECK = lambda d: not CAT_TOP(d) and not CAT_BACK(d) and (d.z > -0.2 or d.y > 0.1)
+# The places of the head hair can cover.
+ON_TOP = lambda d: d.z > 0.72
+ON_BACK = lambda d: 0.2 < d.z <= 0.72 and d.y > -0.35
+ON_NECK = lambda d: not ON_TOP(d) and not ON_BACK(d) and (d.z > -0.2 or d.y > 0.1)
+ALL_OVER = [ON_TOP, ON_BACK, ON_NECK]
 
 
 def cat_coat(at, d):
     """Where a calico has her patches."""
     return "back" if d.x > 0.10 + 0.14 * sin(5 * d.z) and d.z > -0.55 and d.y > 0 else "back2" if d.x < -0.35 + 0.12 * sin(5 * d.z + 1) and d.z > -0.2 and d.y > 0 else "fur"
-
-
-def cat_fur(face):
-    """Fur where no hair can be, then on the top and the back of the head for the hair that leaves them free."""
-    fur = lambda place: coat(face, lambda d: not place(d), 360, 0.090, 0.020, 0.007, 0.006, cat_coat)
-    fur(lambda d: not CAT_TOP(d) and not CAT_BACK(d) and not CAT_NECK(d))
-    return [(place, fur) for place in (CAT_TOP, CAT_BACK, CAT_NECK)]
 
 
 def eye_patch(face):
@@ -703,11 +705,11 @@ def ginger(face):
         add("Head", decal(face, (x, 0, z), (0, 1, -0.2), ellipse(0.011, h, -x * 3, 1.6), (0.002, 0.004), "mark", n=10, rings=1))
 
 
-def tuxedo(face):
+def tuxedo(face, w=0.165, up=0.195):
     """White from the brow down over the cheeks and the chin."""
     def blaze(a):
         x, y = cos(a), sin(a)
-        return (0.165 * x * (1 - 0.88 * max(0, y + 0.25) ** 0.55) if y > -0.25 else 0.165 * x, 0.195 * y if y > 0 else 0.100 * y)
+        return (w * x * (1 - 0.88 * max(0, y + 0.25) ** 0.55) if y > -0.25 else w * x, up * y if y > 0 else 0.100 * y)
     add("Head", decal(face, (0, 0, 1.115), (0, 1, 0), blaze, (0.002, 0.004), "white", n=44, rings=5))
 
 
@@ -821,18 +823,51 @@ def side_fringe(species):
          [(26, 62, 0.004, 0.030, 0.012), (38, 46, 0.028, 0.046, 0.022), (52, 28, 0.016, 0.002, 0.002)])
 
 
-def combed_to(species, place, starts):
-    """Hair drawn over the head to one place, (az, el), the shortest way from each start."""
+def combed_to(species, place, starts, end=0.026):
+    """Hair drawn over the head to one place, (az, el), the shortest way from each start. end: how high it lies there."""
     def way(d):
         a, e = rad(d[0]), rad(d[1])
         return Vector((sin(a) * cos(e), -cos(a) * cos(e), sin(e)))
     for start in starts:
         rows = []
-        for t, lift, w, h in ((0, 0.000, 0.010, 0.006), (0.25, 0.024, 0.050, 0.018), (0.6, 0.032, 0.056, 0.022), (1, 0.030, 0.024, 0.022)):
+        for t, lift, w, h in ((0, 0.000, 0.034, 0.010), (0.25, 0.024, 0.052, 0.018), (0.6, min(0.032, end + 0.018), 0.056, 0.022), (1, end, 0.018, 0.014)):
             d = way(start).slerp(way(place), t)
             rows.append((*(HEAD + skull(species)(d) + d * lift), w, h))
         with under(NAPE):
             add("Head", strand(rows, HEAD, "hair", n=6, per=2))
+
+
+def falling(species, *locks, cover=NAPE, start=44, wave=0.0, w=0.064):
+    """Long locks down over the back of the head and off it: (az, how far below its widest part, how far out the tip)."""
+    for az, drop, curl in locks:
+        p, out = on_head(species, az, -8, 0.036), Vector((sin(rad(az)), -cos(rad(az)), 0))
+        rows = [(*on_head(species, az, start, -0.004), w * 0.6, 0.012), (*on_head(species, az, 18, 0.030), w, 0.026), (*p, w * 1.05, 0.030)]
+        for t, k in ((0.30, 1.0), (0.58, 0.85), (0.82, 0.6), (1.0, 0.02)):
+            rows.append((*(p + Vector((0, 0, -drop * t)) + out * (curl * t * t - 0.030 * t * (1 - t)) + out.cross(Vector((0, 0, 1))) * wave * sin(2 * pi * t + az)), w * k, 0.030 * k))
+        with under(cover):
+            add("Head", strand(rows, HEAD, "hair", n=6, per=2))
+
+
+def curls(species, where, count, r, lift, color="hair", covered=lambda d: (TOP if d.z > 0.70 else FRINGE if d.y < -0.3 else NAPE) | (BAND if abs(math.degrees(math.acos(d.z * cos(rad(6)) - d.y * sin(rad(6)))) - 40) < 9 else 0)):
+    """Round curls, or wool, all over a part of the head."""
+    rnd = random.Random(3)
+    for i in range(count):
+        z = 1 - 2 * (i + 0.5) / count
+        a = i * 2.399963
+        d = Vector((math.sqrt(1 - z * z) * cos(a), math.sqrt(1 - z * z) * sin(a), z))
+        if where(d):
+            q = r * rnd.uniform(0.88, 1.15)
+            with under(covered(d)):
+                add("Head", ball(HEAD + skull(species)(d) + d * lift, (q, q, q * 0.92), 16, 10, color, ao=0.8, tone=rnd.uniform(-0.05, 0.05)))
+
+
+def puff(at, r, color="hair"):
+    """A cloud of curls."""
+    add("Head", ball(at, (r * 0.8,) * 3, 11, 7, color, ao=0.5))
+    for i in range(11):
+        z = 1 - 2 * (i + 0.5) / 11
+        d = Vector((math.sqrt(1 - z * z) * cos(i * 2.399963), math.sqrt(1 - z * z) * sin(i * 2.399963), z))
+        add("Head", ball(at + d * r * 0.72, (r * 0.45,) * 3, 12, 8, color, ao=0.8, tone=0.04 * (i % 3 - 1)))
 
 
 def cat_ponytail():
@@ -963,19 +998,71 @@ def rabbit_tail():
             add("Tail", lock(skin, c + d * 0.088, flow, 0.060, 0.030, 0.010, "tip", 0.010))
 
 
-def rabbit_male(face):
-    coat(face, cap_of(10, 46), 300, 0.105, 0.025, 0.009, 0.009)
+def rabbit_coat(at, d):
+    return "back" if d.y > -0.15 and sin(at.x * 21 + 1) * sin(at.z * 23) > 0.38 else "fur"
+
+
+def dutch(face):
+    """A white wedge from between the ears down to the cheeks."""
+    tuxedo(face, 0.158, 0.262)
+
+
+def english_spot(face):
+    """Rings around the eyes, spots on the cheeks and the brow."""
+    for s in (-1, 1):
+        add("Head", decal(face, (s * 0.130, 0, 1.226), (-s * 0.2, 1, 0), ellipse(0.080, 0.100, 0, 2.2), (0.002, 0.004), "mark2", n=26, rings=3))
+        for az, el, w in ((60, -4, 0.020), (72, 10, 0.024), (66, -22, 0.017), (78, -12, 0.021)):
+            at = on_head("rabbit", s * az, el, -0.05)
+            add("Head", decal(face, at, HEAD - at, ellipse(w, w * 1.15), (0.002, 0.004), "mark2", n=14, rings=1))
+    add("Head", decal(face, (0.022, 0, 1.372), (0, 1, -0.25), ellipse(0.026, 0.034, 0.3), (0.002, 0.004), "mark2", n=16, rings=2))
 
 
 def rabbit_male_hair():
     crown_hair("rabbit", 48)
+    hair("rabbit", *([(a, 54, 0.000, 0.034, 0.012), (a * 0.98, 46, 0.018, 0.046, 0.018), (a * 0.96, e, 0.012, 0.002, 0.002)] for a, e in ((-46, 28), (-28, 33), (-9, 31), (9, 34), (28, 31), (46, 28))), cover=FRINGE)
     hair("rabbit", [(180, 50, -0.006, 0.032, 0.012), (180, 24, 0.026, 0.056, 0.022), (180, -10, 0.018, 0.002, 0.002)],
          *([(s * a, 50, -0.006, 0.032, 0.012), (s * (a + b * 0.5), 24, 0.024, 0.056, 0.022), (s * (a + b), e, 0.018, 0.002, 0.002)]
            for s in (-1, 1) for a, b, e in ((56, 4, 6), (67, 6, -8), (82, 6, 0), (102, 4, -12), (122, 4, -2), (142, 2, -14), (162, 0, -2))), cover=NAPE)
 
 
+def rabbit_curls():
+    """A mop of round curls."""
+    add("Head", head_shell("rabbit", -24, 60, 0.014, "hair", wave=lambda a: 0.10 * max(0, sin(a)), ao=0.6)[0])
+    curls("rabbit", lambda d: d.z > 0.60 + 0.12 * d.y * (d.y < 0) or d.z > 0.0 and d.y > 0.12 or d.z > 0.30 and d.y > -0.25, 104, 0.070, 0.016)
+
+
+def rabbit_sweep():
+    """Long on top and swept over to one side, short behind."""
+    crown_hair("rabbit", 50, 0.010)
+    hair("rabbit", *([(a, 66, 0.004, 0.034, 0.012), (a - 16, 50, 0.034, 0.060, 0.024), (a - 40, 34, 0.036, 0.054, 0.024), (a - 62, e, 0.028, 0.002, 0.002)]
+                     for a, e in ((58, 26), (36, 22), (14, 16), (-8, 8))), cover=FRINGE)
+    hair("rabbit", *([(a, 50, -0.006, 0.036, 0.012), (a, 26, 0.022, 0.056, 0.020), (a + 4, e, 0.014, 0.002, 0.002)]
+                     for a, e in ((82, 6), (104, -2), (126, 4), (148, -6), (170, 2), (192, -6), (214, 4), (236, -2), (258, 8), (282, 4))), cover=NAPE)
+
+
+def wound(at, out, r):
+    """A bun: a ball with locks wound around it."""
+    add("Head", ball(at, (r * 0.94,) * 3, 18, 12, "hair", ao=0.5))
+    for k in range(8):
+        f = facing(at, out, k * 2 * pi / 8) @ Matrix.Scale(r, 4)
+        add("Head", strand([(*(f @ Vector(q)), w * r, h * r) for *q, w, h in ((0.90, -0.36, -0.30, 0.22, 0.10), (0.97, 0.26, 0.20, 0.38, 0.17), (0.54, 0.54, 0.68, 0.30, 0.14), (0.02, 0.14, 0.93, 0.02, 0.02))], at, "hair", n=6, per=2))
+
+
+def rabbit_topknot():
+    """Everything combed up into a knot behind the ears."""
+    add("Head", head_shell("rabbit", -26, 78, 0.018, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
+    hair("rabbit", *([(b, 41 + abs(b) * 0.25, 0.010, 0.040, 0.012), (b, 54, 0.032, 0.054, 0.022), (b * 0.8, 84, 0.038, 0.052, 0.024), (b * 0.2, 112, 0.040, 0.026, 0.020)] for b in (-50, -34, -17, 0, 17, 34, 50)), at=over_head, cover=TOP)
+    for s in (-1, 1):
+        combed_to("rabbit", (s * 178, 62), ((s * 74, 36), (s * 92, 18), (s * 110, 4), (s * 131, -7), (s * 154, -12), (s * 176, -13)), end=0.004)
+    knot = on_head("rabbit", 180, 62, 0.074)
+    up = (knot - HEAD).normalized()
+    with under(TOP):
+        add("Head", cuff([knot - up * 0.036 + facing((0, 0, 0), up).to_3x3() @ Vector((0.052 * cos(a), 0.052 * sin(a), 0)) for a in (2 * pi * k / 14 for k in range(14))], 0.016, "player2"))
+        wound(knot + up * 0.022, up, 0.086)
+
+
 def waistcoat():
-    """Flat cap, waistcoat over a shirt with a bow tie, corduroy trousers, a carrot in the pocket."""
+    """Waistcoat over a shirt with a bow tie, corduroy trousers, a carrot in the pocket."""
     top("shirt")
     rolled_sleeves("shirt", "shirt")
     vest = [oval((0, cy, z), rx + o, ry + o, 40, 2.2) for z, rx, ry, cy in spline(TORSO, 3) if 0.59 <= z <= 0.875 for o in (0.014 + 0.012 * max(0, min(1, (0.68 - z) / 0.06)),)]
@@ -1001,10 +1088,6 @@ def waistcoat():
     trouser_legs("cloth", "cloth")
 
 
-def rabbit_female(face):
-    coat(face, lambda d: d.z > -0.4 or d.y > 0, 300, 0.105, 0.025, 0.009, 0.009)
-
-
 def rabbit_female_hair():
     add("Head", head_shell("rabbit", -20, 72, 0.020, "hair", wave=lambda a: 0.80 * max(0, sin(a) + 0.15), ao=0.5)[0])
     hair("rabbit", [(14, 66, 0.012, 0.034, 0.014), (-2, 50, 0.036, 0.058, 0.024), (-24, 36, 0.034, 0.046, 0.022), (-46, 24, 0.018, 0.002, 0.002)],  # a full fringe
@@ -1019,8 +1102,107 @@ def rabbit_female_hair():
                      for a, b, e in ((102, 12, -26), (141, -10, -18), (178, 12, -28), (216, 10, -20), (258, -12, -27))))
 
 
+def rabbit_fringe():
+    """Full and rounded, down to the brows."""
+    hair("rabbit", *([(a * 0.7, 66, 0.006, 0.032, 0.012), (a, 50, 0.036, 0.050, 0.024), (a * 1.04, 35, 0.036, 0.042, 0.022), (a * 1.02, e, 0.018, 0.004, 0.004)]
+                     for a, e in ((-50, 22), (-33, 26), (-16, 24), (0, 27), (16, 24), (33, 26), (50, 22))))
+
+
+def rabbit_buns():
+    """Two buns low behind the cheeks."""
+    add("Head", head_shell("rabbit", -36, 88, 0.012, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
+    rabbit_fringe()
+    for s in (-1, 1):
+        combed_to("rabbit", (s * 112, -6), ((s * 62, 40), (s * 92, 52), (s * 128, 58), (s * 166, 52), (s * 174, 28), (s * 174, 4), (s * 170, -20), (s * 140, -36)))
+        at = on_head("rabbit", s * 108, -6, 0.066)
+        out = Vector((s, 0.25, -0.05)).normalized()
+        wound(at, out, 0.088)
+        add("Head", *bow(facing(at + Vector((s * -0.012, -0.076, 0.060)), (s * 0.35, -1, 0.4)), 0.72, "player2"))
+
+
+def rabbit_waves():
+    """Long loose waves down the back."""
+    add("Head", head_shell("rabbit", -38, 92, 0.012, "hair", wave=lambda a: 0.18 * max(0, sin(a)), ao=0.5)[0])
+    side_fringe("rabbit")
+    falling("rabbit", (76, 0.27, 0.030), (-76, 0.27, 0.030), cover=0, wave=0.018, w=0.052)
+    falling("rabbit", *((a, 0.31 + 0.03 * (k % 2), 0.045) for k, a in enumerate((98, 120, 141, 162, 180, 198, 219, 240, 262))), wave=0.022)
+
+
+def rabbit_ringlets():
+    """Tight ringlets bouncing at both sides."""
+    add("Head", head_shell("rabbit", -36, 90, 0.012, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
+    rabbit_fringe()
+    for s in (-1, 1):
+        combed_to("rabbit", (s * 104, 6), ((s * 64, 46), (s * 100, 60), (s * 140, 62), (s * 170, 46), (s * 175, 22), (s * 174, -2), (s * 164, -26)))
+        knot = on_head("rabbit", s * 102, 6, 0.052)
+        for x, y, l, r_ in ((0.020, -0.022, 0.250, 0.026), (0.040, 0.034, 0.270, 0.027), (0.004, 0.082, 0.235, 0.025)):
+            rows = []
+            for i in range(27):
+                t = i / 26
+                a, wide = 2 * pi * t * 4.2, r_ * (0.45 + 0.75 * sin(pi * min(1, t * 0.9 + 0.12)))
+                rows.append((knot.x + s * x * min(1, t * 5) + wide * cos(a), knot.y + y * min(1, t * 5) + wide * sin(a), knot.z - 0.004 - l * t, 0.021 * min(1, (1 - t) * 5 + 0.2)))
+            add("Head", tube(rows, 11, "hair", ao=0.7, grad=0, tone=0.02))
+        add("Head", ball(knot, (0.038, 0.044, 0.038), 12, 8, "player2"))
+        add("Head", *bow(facing(knot + Vector((s * 0.020, -0.026, 0.020)), (s * 0.9, -1, 0.3)), 0.95, "player2"))
+
+
+def thick_top(color, off):
+    """A sweater or jacket over the torso."""
+    part = add("Body", loft([oval((0, cy, z), rx + off, ry + off, 36, 2.2) for z, rx, ry, cy in spline(TORSO, 2) if 0.60 <= z <= 0.925], color))
+    return bvh(part)
+
+
+def hoodie():
+    """A hooded sweater with a carrot on the chest and a pouch, corduroy trousers."""
+    cloth = thick_top("player", 0.018)
+    waist("player2", 0.596, 0.646, 0.024)
+    neck_ring(0.040, "player")
+    hood("player")
+    long_sleeves("player", "player2")
+    put = lambda x, z, shape, lift, color, **kw: add("Body", decal(cloth, (x, 0, z), (0, 1, 0), shape, lift, color, rings=1, **kw))
+    put(0, 0.704, poly((0.115, -0.034), (0.115, 0.004), (0.070, 0.040), (-0.070, 0.040), (-0.115, 0.004), (-0.115, -0.034)), (0.008, 0.016), "player2", n=12, ao=0.4, tone=0.10)
+    put(0, 0.775, lambda a: (0.026 * cos(a) * (1 + 0.55 * sin(a)), 0.040 * sin(a)), (0.003, 0.006), "carrot", n=20)
+    for x, turn in ((-0.016, 0.45), (0, 0), (0.016, -0.45)):
+        put(x, 0.824, ellipse(0.008, 0.020, turn), (0.003, 0.006), "leaf", n=10)
+    for s in (-1, 1):
+        path = []
+        for z in (0.880, 0.850, 0.820, 0.795):
+            hit = cloth.ray_cast(Vector((s * 0.052, -1, z)), Vector((0, 1, 0)))[0]
+            path.append((s * 0.052, hit.y - 0.008, z, 0.0065))
+        add("Body", tube(path, 6, "shirt", ao=0.2), ball(path[-1][:3], (0.011, 0.010, 0.014), 10, 7, "shirt", ao=0))
+    trousers("cloth", "cloth")
+    trouser_legs("cloth", "cloth", 0.25)
+
+
+def bee(at, normal, k=1.0):
+    f = facing(at, normal, -0.5) @ Matrix.Scale(k, 4)
+    wing = lambda x, turn: flat_shape(leaf(0.024, 0.013), 0.006, f @ Matrix.Translation((x, 0.026, 0.012)) @ Matrix.Rotation(turn, 4, "Z"), "shine", n=12, ao=0, tone=-0.08)
+    return [moved(ball((0, 0, 0.004), (0.022, 0.032, 0.022), 14, 9, "brass", rot=Matrix.Rotation(pi / 2, 3, "Z"), ao=0), f), wing(-0.006, 1.9), wing(0.008, 1.2)] + [
+        moved(cuff([Vector((x, 0.0200 * cos(a), 0.004 + 0.0205 * sin(a))) for a in (2 * pi * j / 12 for j in range(12))], 0.0045, "dark", ao=0), f) for x in (-0.012, 0.004)] + [
+        moved(ball((0.030, 0, 0.006), (0.010, 0.012, 0.012), 10, 7, "dark", ao=0), f)]
+
+
+def beekeeper():
+    """A roomy zipped suit with a stand-up collar, gauntlets, a belt and a bee that has come along."""
+    cloth = thick_top("player", 0.022)
+    trousers("player", "player")
+    waist("leather", 0.606, 0.640, 0.024)
+    on_front(0, 0.623, ellipse(0.028, 0.022, 0, 6), (0.030, 0.038), "brass", n=24)
+    add("Body", ribbon(cloth, [((0, -0.8, 0.645 + 0.235 * k / 9), (0, 1, 0), (1, 0, 0), 0.005) for k in range(10)], 0.034, "player2", ao=0.3))
+    add("Body", ball(cloth.ray_cast(Vector((0, -1, 0.862)), Vector((0, 1, 0)))[0] + Vector((0, -0.010, -0.010)), (0.009, 0.007, 0.018), 10, 7, "brass", ao=0))
+    for r_, dz in ((0.044, 0.0), (0.036, 0.020)):  # the collar the veil is pinned to
+        neck_ring(r_, "shirt", drop=0.024 - dz)
+    long_sleeves("player", "leather")
+    for s in (-1, 1):
+        add("Body", decal(cloth, (s * 0.105, 0, 0.770), (-s * 0.2, 1, 0), ellipse(0.042, 0.036, 0, 5), (0.005, 0.011), "player2", n=20, rings=1, ao=0.4, tone=0.10))
+    at, normal = cloth.ray_cast(Vector((0.105, -1, 0.822)), Vector((0, 1, 0)))[:2]
+    add("Body", *bee(at + normal * 0.012, normal, 1.15))
+    both("LegL", loft([oval((LEG, 0, z), r, r, 24) for z, r in ((0.50, 0.095), (0.42, 0.123), (0.32, 0.117), (0.24, 0.112), (0.205, 0.104), (0.19, 0.08))], "player"))
+    boots("leather", "leather", 0.17)
+
+
 def summer_dress():
-    """Daisy crown, summer dress with a white collar and hem, a big sash, wellingtons."""
+    """Summer dress with a white collar and hem, a big sash, wellingtons."""
     top("player")
     round_collar("shirt")
     on_front(0, 0.842, ellipse(0.018, 0.018), (0.026, 0.036), "brass", n=16)
@@ -1038,6 +1220,58 @@ def summer_dress():
     boots("cloth", "shirt")
 
 
+def apron_front(color, half=0.215, low=0.330, z0=0.625):
+    """The part of an apron below the belt: it hangs in front of the legs without touching them."""
+    over = skirt("player", hem=0.29, flare=0.285, folds=0.0, shown=False)
+    z, h = (z0 + low) / 2, (z0 - low) / 2
+    add("Skirt", decal(over, (0, 0, z), (0, 1, 0), lambda a: ((lambda x, y: (x * (1 - 0.5 * y), y))(*ellipse(half, h, 0, 4.5)(a))), (0.006, 0.009), color, n=40, rings=4, ao=0.4))
+    return over
+
+
+def garden_apron():
+    """Striped tee, a long apron with a trowel in its pocket, wellingtons."""
+    top(lambda i, j: "player2" if i % 2 else "shirt")
+    rolled_sleeves(lambda i, j: "player2" if i in (5, 7) else "shirt", "shirt")
+    neck_ring(0.022, "shirt")
+    trousers("cloth", "cloth")
+    trouser_legs("cloth", "cloth", 0.25)
+    on_front(0, 0.728, lambda a: (lambda x, y: (x * (1 - 1.6 * y), y))(*ellipse(0.120, 0.100, 0, 4.5)(a)), (0.013, 0.016), "player", n=36, rings=2, ao=0.5)
+    straps(0.082, 0.050, 0.030, "player2", lifts=(0.018, 0.018, 0.014, 0.012), stop=212, collar=True)
+    on_front(0, 0.752, lambda a: (0.036 * cos(a) * (1 + 0.25 * sin(a)), 0.030 * sin(a) + 0.007 * abs(cos(a))), (0.018, 0.025), "player2", n=24, ao=0.3)
+    over = apron_front("player")
+    waist("player2", 0.606, 0.640, 0.026)
+    add("Body", *bow(facing((0, 0.236, 0.624), (0, 1, 0)), 1.35, "player2", tails=0.16))
+    for s in (-1, 1):
+        add("Skirt", decal(over, (s * 0.098, 0, 0.500), (0, 1, 0), ellipse(0.072, 0.052, 0, 5), (0.018, 0.027), "player2", n=24, rings=1, ao=0.3, tone=0.10))
+    at = over.ray_cast(Vector((0.098, -1, 0.555)), Vector((0, 1, 0)))[0]
+    add("Skirt", *carrot(at + Vector((0, -0.024, 0)), 0.9, -0.15))
+    at = over.ray_cast(Vector((-0.098, -1, 0.555)), Vector((0, 1, 0)))[0] + Vector((0, -0.022, 0))  # the trowel's handle
+    add("Skirt", tube([(*(at + Vector((0, 0, -0.020))), 0.008), (*(at + Vector((0.004, -0.002, 0.018))), 0.008)], 6, "dark", ao=0), tube([(*(at + Vector((0.003, -0.002, 0.012))), 0.011), (*(at + Vector((0.007, -0.004, 0.040))), 0.014), (*(at + Vector((0.012, -0.006, 0.066))), 0.012)], 9, "straw2", ao=0))
+    boots("player2", "trim", 0.225)
+
+
+def cardigan():
+    """A chunky open cardigan over a blouse, a pleated skirt, long socks."""
+    cloth = thick_top("player", 0.022)
+    waist("player2", 0.600, 0.646, 0.030)
+    add("Body", decal(cloth, (0, 0, 0.765), (0, 1, 0), lambda a: ((lambda x, y: (x * (1 + 3.2 * y), y))(*ellipse(0.052, 0.128, 0, 4)(a))), (0.001, 0.003), "shirt", n=32, rings=5, ao=0.3))
+    round_collar("shirt")
+    on_front(0, 0.842, ellipse(0.018, 0.018), (0.028, 0.040), "player2", n=16)
+    for s in (-1, 1):
+        edge = [((s * (0.062 + 0.050 * ((z - 0.63) / 0.24)), -0.8, z), (0, 1, 0), (1, 0, 0), 0.010) for z in (0.63 + 0.24 * k / 9 for k in range(10))]
+        add("Body", ribbon(cloth, edge, 0.030, "player2", ao=0.3))
+        add("Body", decal(cloth, (s * 0.135, 0, 0.690), (-s * 0.35, 1, 0), ellipse(0.046, 0.034, 0, 5), (0.006, 0.013), "player2", n=20, rings=1, ao=0.4, tone=0.08))
+        if s > 0:
+            for z in (0.670, 0.730, 0.790):
+                x = s * (0.062 + 0.050 * ((z - 0.63) / 0.24))
+                add("Body", ball(cloth.ray_cast(Vector((x, -1, z)), Vector((0, 1, 0)))[0] + Vector((0, -0.013, 0)), (0.011, 0.007, 0.011), 10, 7, "brass", ao=0))
+    long_sleeves("player", "player2")
+    bloomers("shirt")
+    skirt(lambda i, j: "trim" if i == 4 else "cloth" if j % 3 else "cloth2", hem=0.300, flare=0.305, folds=0.026)
+    stockings("shirt", "shirt", 0.285)
+    boots("leather", "shirt", 0.17)
+
+
 def wolf_tail():
     path = spline([(0, 0.12, 0.480, 0.036), (0.01, 0.235, 0.440, 0.056), (0.045, 0.345, 0.430, 0.086), (0.095, 0.440, 0.490, 0.103),
                    (0.140, 0.490, 0.590, 0.096), (0.165, 0.500, 0.690, 0.066), (0.170, 0.490, 0.765, 0.012)], 2)
@@ -1048,7 +1282,7 @@ def wolf_coat(at, d):
     return "white" if at.z < 1.10 and d.y < 0.35 else "mark" if d.y > 0.1 and abs(at.x) < 0.10 else "fur"
 
 
-def ruff():
+def ruff(face):
     """The long fur on a wolf's cheeks."""
     for az, el, out, w, c in ((66, 6, 0.090, 0.040, "fur"), (76, -8, 0.125, 0.044, "fur"), (70, -20, 0.115, 0.044, "white"), (84, -26, 0.120, 0.042, "white"), (66, -36, 0.095, 0.040, "white"), (84, -44, 0.080, 0.036, "white")):
         a, b = on_head("wolf", az - 20, el + 6, -0.012), on_head("wolf", az + 6, el - 6, out)
@@ -1056,11 +1290,26 @@ def ruff():
         both("Head", strand([(*a, w * 0.7, 0.014), (*mid, w, 0.024), (*b, 0.001, 0.001)], HEAD, c, tones=(-0.10, 0.12)))
 
 
-def wolf_male(face):
-    coat(face, cap_of(-9, 52), 300, 0.120, 0.027, 0.012, 0.018, wolf_coat)
-    ruff()
+def straw_chewer(face):
+    ruff(face)
     add("Head", tube([(0.050, -0.395, 1.070, 0.0055), (0.120, -0.445, 1.075, 0.0055), (0.190, -0.480, 1.098, 0.005)], 4, "straw", ao=0))
     add("Head", tube([(0.185, -0.478, 1.096, 0.005), (0.215, -0.490, 1.112, 0.014), (0.250, -0.503, 1.130, 0.011), (0.272, -0.511, 1.142, 0.002)], 5, "straw2", ao=0))
+
+
+def plain(face):
+    """Its colours alone make this coat."""
+
+
+def black_wolf(face):
+    """A dark mask around the eyes, back to the ears."""
+    for s in (-1, 1):
+        add("Head", decal(face, (s * 0.150, 0, 1.235), (-s * 0.35, 1, 0), ellipse(0.108, 0.088, s * 0.35, 2.0), (0.002, 0.004), "mark2", n=28, rings=4))
+
+
+def red_wolf(face):
+    """A dark peak on the brow and a dark stroke behind each eye."""
+    add("Head", decal(face, (0, 0, 1.330), (0, 1, -0.15), lambda a: (0.062 * cos(a) * (0.62 + 0.38 * sin(a)), 0.105 * sin(a)), (0.001, 0.003), "mark2", n=28, rings=4))
+    both("Head", strand([(*on_head("wolf", az, el, 0.003), w, 0.008) for az, el, w in ((44, 8, 0.002), (54, 12, 0.015), (66, 17, 0.017), (80, 22, 0.002))], HEAD, "mark2", n=6, tones=(0, 0)))
 
 
 def wolf_male_hair():
@@ -1071,8 +1320,42 @@ def wolf_male_hair():
                    for a, b, e in ((104, 4, -10), (128, 6, -22), (152, 6, -14), (176, 4, -28), (200, -4, -18), (226, -6, -24), (252, -6, -10))), cover=NAPE)
 
 
+def wolf_mane():
+    """Long, thick and wild, down past the neck."""
+    add("Head", head_shell("wolf", -36, 88, 0.014, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
+    crown_hair("wolf", 46, 0.012)
+    hair("wolf", [(4, 62, 0.004, 0.034, 0.014), (20, 50, 0.020, 0.056, 0.020), (46, 36, 0.014, 0.052, 0.018), (66, 14, 0.020, 0.002, 0.002)],
+         [(-4, 62, 0.004, 0.034, 0.014), (-22, 50, 0.020, 0.056, 0.020), (-48, 36, 0.014, 0.052, 0.018), (-66, 14, 0.020, 0.002, 0.002)],
+         [(2, 60, 0.004, 0.026, 0.014), (12, 44, 0.018, 0.036, 0.018), (22, 28, 0.014, 0.002, 0.002)], cover=FRINGE)
+    falling("wolf", (82, 0.20, 0.060), (-82, 0.20, 0.060), cover=0, w=0.058)
+    falling("wolf", *((a, 0.27 + 0.05 * (k % 2), 0.060) for k, a in enumerate((102, 122, 142, 161, 180, 199, 218, 238, 258))))
+
+
+def wolf_spikes():
+    """Big spikes swept up and back."""
+    add("Head", head_shell("wolf", -22, 64, 0.014, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
+    for along, sides, up, lean, cover in ((46, (-40, -20, 0, 20, 40), 0.120, 0.050, TOP), (66, (-26, -9, 9, 26), 0.165, 0.080, TOP), (90, (-20, 0, 20), 0.170, 0.095, TOP),
+                                          (112, (-46, -28, -9, 9, 28, 46), 0.160, 0.110, TOP), (136, (-56, -36, -12, 12, 36, 56), 0.130, 0.120, TOP), (158, (-50, -25, 0, 25, 50), 0.090, 0.110, NAPE)):
+        for k, side in enumerate(sides):
+            base, ahead = over_head("wolf", side, along, -0.012), (over_head("wolf", side, along + 1) - over_head("wolf", side, along - 1)).normalized()
+            out, high = (base - HEAD).normalized(), up * (1.10 if k % 2 else 0.95)
+            with under(cover):
+                add("Head", strand([(*(base - ahead * 0.030), 0.050, 0.020), (*(base + out * high * 0.34 + ahead * lean * 0.10), 0.062, 0.050), (*(base + out * high * 0.72 + ahead * lean * 0.5), 0.036, 0.030), (*(base + out * high + ahead * lean), 0.001, 0.001)], base - ahead, "hair", n=6, per=2))
+
+
+def wolf_braid():
+    """Combed straight back into one braid behind."""
+    add("Head", head_shell("wolf", -28, 76, 0.020, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
+    hair("wolf", *([(b, 46 + abs(b) * 0.2, -0.004, 0.030, 0.010), (b, 58, 0.024, 0.044, 0.020), (b * 0.95, 92, 0.028, 0.050, 0.020), (b * 0.8, 130, 0.030, 0.046, 0.020), (b * 0.3, 172, 0.030, 0.020, 0.018)]
+                   for b in (-36, -24, -12, 0, 12, 24, 36)), at=over_head, cover=TOP)
+    for s in (-1, 1):
+        combed_to("wolf", (s * 178, 4), ((s * 74, 24), (s * 96, 8), (s * 118, -6), (s * 142, -16)))
+    with under(NAPE):
+        plait([(0, 0.312, 1.215), (0, 0.345, 1.150), (0, 0.345, 1.070), (0, 0.335, 0.990), (0, 0.335, 0.900)], 1, (0, 1))
+
+
 def checked_shirt():
-    """Knitted hat, checked shirt with rolled sleeves, braces, jeans, work boots, a straw to chew on."""
+    """Checked shirt with rolled sleeves, braces, jeans, work boots, a straw to chew on."""
     gingham = lambda i, j: ("player", "player3", "player2")[(i % 2) + (j % 4 > 1)]
     top(gingham, 40)
     rolled_sleeves(lambda i, j: gingham(max(0, i - 3), j), "player")
@@ -1089,11 +1372,6 @@ def checked_shirt():
     boots("leather", "leather", 0.13)
 
 
-def wolf_female(face):
-    coat(face, lambda d: d.z > 0 or d.y > 0.1, 300, 0.120, 0.027, 0.012, 0.018, wolf_coat)
-    ruff()
-
-
 def wolf_female_hair():
     add("Head", head_shell("wolf", -22, 70, 0.018, "hair", wave=lambda a: 0.80 * max(0, sin(a) + 0.1), ao=0.5)[0])
     hair("wolf", [(-24, 66, 0.012, 0.036, 0.014), (-2, 52, 0.040, 0.062, 0.026), (26, 38, 0.036, 0.052, 0.024), (52, 24, 0.018, 0.002, 0.002)],  # swept to the side of the plait
@@ -1103,6 +1381,46 @@ def wolf_female_hair():
     hair("wolf", *([(a, 58, 0.012, 0.040, 0.016), (a + b * 0.4, 28, 0.030, 0.070, 0.028), (a + b * 0.8, -6, 0.036, 0.074, 0.030), (a + b, e - 6, 0.030, 0.004, 0.004)]  # combed over to it
                    for a, b, e in ((-68, -14, -20), (-92, -20, -34), (-114, -32, -44), (-138, -46, -50), (-162, -56, -50), (174, -58, -46), (150, -48, -40), (126, -32, -30), (100, -16, -22))))
     plait([(0.292, 0.060, 1.13), (0.330, 0.000, 1.06), (0.322, -0.070, 0.985), (0.284, -0.140, 0.915), (0.240, -0.205, 0.835)])
+
+
+def wolf_cut():
+    """Layered and shaggy, short above, longer and flicked out at the neck."""
+    add("Head", head_shell("wolf", -38, 90, 0.012, "hair", wave=lambda a: 0.14 * max(0, sin(a)), ao=0.5)[0])
+    hair("wolf", *([(a * 0.4, 68, 0.006, 0.030, 0.012), (a * 0.8, 50, 0.036, 0.046, 0.024), (a, e, 0.020, 0.002, 0.002)] for a, e in ((-52, 14), (-34, 25), (-16, 20), (3, 27), (20, 19), (37, 25), (54, 13))))
+    for a0, a1, m, rows, cover in ((70, 290, 9, ((62, 0.004, 0.020, 0.010), (38, 0.044, 0.066, 0.026), (14, 0.062, 0.002, 0.002)), TOP),
+                                   (76, 284, 10, ((36, 0.004, 0.030, 0.012), (8, 0.042, 0.066, 0.026), (-18, 0.072, 0.002, 0.002)), NAPE), (84, 276, 9, ((4, 0.000, 0.030, 0.012), (-28, 0.036, 0.062, 0.026), (-54, 0.110, 0.002, 0.002)), NAPE)):
+        for k in range(m):
+            a = a0 + (a1 - a0) * k / (m - 1)
+            hair("wolf", [(a, el - 5 * (k % 2) * (el < 30), lift, w, h) for el, lift, w, h in rows], cover=cover)
+
+
+def wolf_ponytail():
+    """A high ponytail with a long parted fringe."""
+    add("Head", head_shell("wolf", -36, 86, 0.012, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
+    for s in (-1, 1):
+        hair("wolf", [(s * 2, 66, 0.004, 0.030, 0.012), (s * 18, 52, 0.034, 0.052, 0.024), (s * 44, 36, 0.034, 0.046, 0.022), (s * 66, 6, 0.030, 0.030, 0.018), (s * 72, -22, 0.030, 0.002, 0.002)],
+             [(s * 2, 62, 0.004, 0.022, 0.012), (s * 10, 46, 0.026, 0.032, 0.018), (s * 24, 28, 0.014, 0.002, 0.002)])
+        combed_to("wolf", (s * 177, 46), ((s * 62, 34), (s * 80, 16), (s * 98, -4), (s * 120, -22), (s * 148, -34), (s * 174, -36)))
+    knot = on_head("wolf", 180, 46, 0.056)
+    with under(TOP):
+        add("Head", ball(knot, (0.050, 0.044, 0.048), 12, 8, "player2"))
+        for x, l, w in ((0.0, 1.0, 0.070), (-0.052, 0.92, 0.060), (0.052, 0.95, 0.060), (-0.026, 0.78, 0.052), (0.030, 0.72, 0.050)):
+            add("Head", strand([(*(knot + Vector((x * 0.3, 0.012, 0.010))), 0.022, 0.018), (*(knot + Vector((x * 0.9, 0.100, 0.030))), w, 0.040), (*(knot + Vector((x * 1.4, 0.150, -0.110 * l))), w * 1.05, 0.040), (*(knot + Vector((x * 1.3, 0.130, -0.290 * l))), w * 0.7, 0.028), (*(knot + Vector((x * 0.7, 0.160, -0.420 * l))), 0.001, 0.001)],
+                               knot + Vector((0, -0.4, -0.2)), "hair", n=6, per=3))
+
+
+def wolf_crown_braid():
+    """A braid laid around the head like a crown, a few strands left out."""
+    add("Head", head_shell("wolf", -36, 86, 0.012, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
+    for s in (-1, 1):
+        hair("wolf", [(s * 6, 58, 0.004, 0.026, 0.012), (s * 24, 44, 0.026, 0.040, 0.020), (s * 48, 26, 0.020, 0.030, 0.016), (s * 62, -8, 0.022, 0.002, 0.002)])
+        combed_to("wolf", (s * 170, 40), ((s * 78, 20), (s * 98, 0), (s * 120, -18), (s * 148, -30), (s * 175, -34)))
+    ring = [on_head("wolf", a, 50 - 14 * (1 - cos(rad(a))) / 2, 0.036) for a in range(-176, 177, 32)]
+    with under(TOP):
+        plait([tuple(p) for p in ring], tied=False)
+        for k in (2, 4, 7, 9):
+            out = (ring[k] - HEAD).normalized()
+            add("Head", *daisy(ring[k] + out * 0.034, out, 0.038, k))
 
 
 def hooded_cape():
@@ -1134,13 +1452,87 @@ def hooded_cape():
     both("LegL", loft([oval((LEG, 0, z), r, r, 22) for z, r in ((0.44, 0.062), (0.262, 0.062), (0.256, 0.080), (0.225, 0.075), (0.195, 0.082), (0.165, 0.076), (0.135, 0.083), (0.110, 0.079), (0.104, 0.06))], "shirt"))
 
 
+def fleece_cuffs(t=0.735):
+    """Rolls of fleece at the wrists."""
+    axis = (ARM1 - ARM0).normalized()
+    side = axis.orthogonal().normalized()
+    up = axis.cross(side)
+    both("ArmL", cuff([ARM0.lerp(ARM1, t) + (side * cos(a) + up * sin(a)) * 0.068 for a in (2 * pi * k / 18 for k in range(18))], 0.027, "shirt", bumps=0.16))
+
+
+def fleece_ring(z, rx, ry, r_, y=0.0, n=30, dip=0.0):
+    add("Body", cuff([Vector((rx * cos(a), y + ry * sin(a), z - dip * max(0, -sin(a)))) for a in (2 * pi * k / n for k in range(n))], r_, "shirt", n=8, bumps=0.13))
+
+
+def sheepskin_jacket():
+    """A short jacket with fleece at the collar, the cuffs and the hem, jeans, work boots."""
+    cloth = thick_top("player", 0.028)
+    add("Body", ribbon(cloth, [((0, -0.8, 0.640 + 0.235 * k / 9), (0, 1, 0), (1, 0, 0), 0.006) for k in range(10)], 0.044, "shirt", ao=0.3))
+    for z in (0.700, 0.765, 0.830):
+        p = cloth.ray_cast(Vector((0, -1, z)), Vector((0, 1, 0)))[0]
+        add("Body", tube([(-0.036, p.y - 0.012, z, 0.005), (-0.022, p.y - 0.014, z, 0.011), (0.022, p.y - 0.014, z, 0.011), (0.036, p.y - 0.012, z, 0.005)], 8, "leather", ao=0))
+    for s in (-1, 1):
+        add("Body", decal(cloth, (s * 0.130, 0, 0.700), (-s * 0.3, 1, 0), ellipse(0.050, 0.040, 0, 5), (0.005, 0.012), "player2", n=20, rings=1, ao=0.4, tone=0.10))
+    fleece_ring(0.622, 0.272, 0.246, 0.032, -0.014, 40)
+    fleece_ring(0.916, 0.150, 0.140, 0.046, 0.004, 26, 0.030)
+    long_sleeves("player", "player")
+    fleece_cuffs()
+    trousers("cloth", "cloth")
+    trouser_legs("cloth", "cloth2", 0.3)
+    boots("leather", "leather", 0.13)
+
+
+def smiths_apron():
+    """A work shirt under a heavy leather apron, a hammer at the belt."""
+    top("player")
+    rolled_sleeves("player", "player2")
+    pointed_collar("player2")
+    trousers("cloth", "cloth")
+    trouser_legs("cloth", "cloth2", 0.3)
+    on_front(0, 0.728, lambda a: (lambda x, y: (x * (1 - 2.0 * y), y))(*ellipse(0.128, 0.102, 0, 5)(a)), (0.014, 0.017), "leather", n=36, rings=2, ao=0.5)
+    straps(0.075, 0.050, 0.028, "leather", lifts=(0.020, 0.020, 0.014, 0.012), stop=212, collar=True)
+    for s in (-1, 1):
+        on_front(s * 0.074, 0.808, ellipse(0.011, 0.011), (0.022, 0.030), "brass", n=14, sink=0.0)
+    over = apron_front("leather", 0.220, 0.300)
+    waist("player2", 0.602, 0.644, 0.026)
+    on_front(0, 0.623, ellipse(0.032, 0.025, 0, 6), (0.030, 0.040), "brass", n=24)
+    add("Skirt", decal(over, (-0.075, 0, 0.480), (0, 1, 0), ellipse(0.078, 0.056, 0, 5), (0.016, 0.025), "leather", n=24, rings=1, ao=0.3, tone=0.14))
+    h = Vector((0.150, -0.262, 0.560))  # the hammer, head up in its loop
+    add("Skirt", tube([(h.x, h.y - 0.008, h.z - 0.115, 0.012), (h.x, h.y - 0.004, h.z - 0.020, 0.010), (h.x, h.y, h.z + 0.030, 0.010)], 8, "straw2", ao=0.2),
+        tube([(h.x - 0.046, h.y, h.z + 0.036, 0.021), (h.x - 0.018, h.y, h.z + 0.036, 0.016), (h.x + 0.018, h.y, h.z + 0.036, 0.016), (h.x + 0.046, h.y, h.z + 0.036, 0.021)], 10, "sole", ao=0.2, tone=0.3),
+        ball((h.x, h.y - 0.004, h.z - 0.004), (0.022, 0.018, 0.012), 12, 7, "player2"))
+    add("Body", *bow(facing((0, 0.236, 0.624), (0, 1, 0)), 1.25, "leather", tails=0.13))
+    boots("leather", "leather", 0.13)
+
+
+def folk_dress():
+    """A blouse, a laced bodice, a wide skirt with woven bands."""
+    top("shirt")
+    round_collar("shirt")
+    on_front(0, 0.842, ellipse(0.018, 0.018), (0.026, 0.036), "brass", n=16)
+    puff_sleeves("shirt", "player2")
+    rows = [(z, rx, ry, cy) for z, rx, ry, cy in spline(TORSO, 3) if 0.60 <= z <= 0.80]
+    bodice = bvh(add("Body", loft([oval((0, cy, z), rx + 0.013, ry + 0.013, 36, 2.2) for z, rx, ry, cy in rows], lambda i, j: "player2" if i > len(rows) - 3 else "player")))
+    add("Body", decal(bodice, (0, 0, 0.722), (0, 1, 0), ellipse(0.034, 0.066, 0, 5), (0.002, 0.003), "shirt", n=20, rings=2, ao=0.3))
+    for k in range(4):
+        z = 0.662 + 0.026 * k
+        for s in (-1, 1):
+            add("Body", ribbon(bodice, [((s * (0.040 - 0.020 * i), -0.8, z + 0.0075 * i), (0, 1, 0), (0.4 * s, 0, 1), 0.007) for i in range(5)], 0.008, "player2", ao=0))
+    waist("player2", 0.608, 0.648, 0.024)
+    bloomers("shirt")
+    skirt(lambda i, j: "player2" if i in (3, 5) else "trim" if i == 4 and j % 6 < 3 else "player2" if i == 4 else "player", hem=0.255, flare=0.318, folds=0.012)
+    add("Body", *bow(facing((0, 0.232, 0.630), (0, 1, 0)), 1.35, "player2", tails=0.15))
+    stockings("shirt", "shirt", 0.285)
+    boots("leather", "shirt", 0.17)
+
+
 def lynx_tail():
     """A bobbed tail, as if dipped in ink."""
     path = spline([(0, 0.13, 0.480, 0.044), (0.005, 0.215, 0.490, 0.060), (0.012, 0.285, 0.530, 0.070), (0.020, 0.325, 0.590, 0.066), (0.024, 0.340, 0.635, 0.014)], 2)
     furry_tail(path, lambda i: "tip" if i >= 5 else "fur", 9, 0.075, 0.030, 0.012, 0.014)
 
 
-def freckled(pivot, surface, places, color="mark"):
+def freckled(pivot, surface, places, color="back2"):
     """Spots: (where to look from, which way, half width, half height, turn)."""
     for at, towards, w, h, turn in places:
         part = decal(surface, at, towards, ellipse(w, h, turn, 1.8), (0.002, 0.0035), color, n=8, rings=1, power=2)
@@ -1148,7 +1540,7 @@ def freckled(pivot, surface, places, color="mark"):
 
 
 def lynx_spots():
-    """On the arms; the head's are part of the face."""
+    """On the arms."""
     arm = bvh(tube([(*ARM0.lerp(ARM1, t), r) for t, r in ((0.28, 0.044), (0.47, 0.048), (0.65, 0.052), (0.95, 0.055))], 32, "fur"))
     along = (ARM1 - ARM0).normalized()
     side = along.orthogonal().normalized()
@@ -1162,14 +1554,12 @@ def lynx_leg_spots():
 
 
 def lynx_face(face):
-    """Pale eye surrounds, stripes over the brow, spots on the temples, and the cheek ruff that hangs like a forked beard."""
+    """Pale eye surrounds, stripes over the brow, and the cheek ruff that hangs like a forked beard."""
     for s in (-1, 1):
         add("Head", decal(face, (s * 0.132, 0, 1.218), (-s * 0.2, 1, 0), ellipse(0.086, 0.108, 0, 2.2), (0.002, 0.004), "white", n=26, rings=3))
         add("Head", decal(face, (s * 0.185, 0, 1.075), (-s * 0.45, 1, 0), ellipse(0.120, 0.070, s * 0.45, 1.8), (0.003, 0.006), "white", n=26, rings=4))
         for x, z, w, h, turn in ((0.022, 1.322, 0.008, 0.030, 0.12), (0.060, 1.345, 0.009, 0.026, -0.15)):
             add("Head", decal(face, (s * x, 0, z), (0, 1, -0.25), ellipse(w, h, s * turn, 1.6), (0.002, 0.004), "mark", n=10, rings=1))
-    freckled("Head", face, [(on_head("lynx", s * az, el, -0.05), (HEAD - on_head("lynx", s * az, el)), w, w * 1.25, 0.0)
-                            for s in (-1, 1) for az, el, w in ((52, 20, 0.014), (62, 32, 0.013), (66, 12, 0.015), (74, 24, 0.014), (80, 4, 0.013))])
     # From under the eye back to the ruff.
     both("Head", strand([(*on_head("lynx", az, el, 0.003), w, 0.008) for az, el, w in ((46, -4, 0.002), (56, -7, 0.012), (68, -13, 0.014), (80, -20, 0.002))], HEAD, "mark", n=6, tones=(0, 0)))
     for az, el, dz, out, w, c in ((76, 2, -0.060, 0.090, 0.046, "fur"), (84, -12, -0.100, 0.085, 0.052, "fur"), (70, -14, -0.120, 0.080, 0.054, "white"), (62, -26, -0.150, 0.058, 0.056, "white"),
@@ -1180,7 +1570,7 @@ def lynx_face(face):
 
 
 def lynx_coat(at, d):
-    return "mark" if d.y > 0.0 and math.sin(at.x * 52) * math.sin(at.z * 47 + 1.0) > 0.62 else "white" if at.z < 1.02 else "fur"
+    return "back2" if d.y > 0.0 and math.sin(at.x * 52) * math.sin(at.z * 47 + 1.0) > 0.62 else "white" if at.z < 1.02 else "fur"
 
 
 def quilted(color, piping):
@@ -1197,9 +1587,28 @@ def quilted(color, piping):
     return bvh(part)
 
 
-def lynx_male(face):
-    lynx_face(face)
-    coat(face, lambda d: d.z > 0.72 or d.y > 0.35 and d.z > -0.62, 300, 0.105, 0.025, 0.010, 0.012, lynx_coat)
+def spotted_lynx(face):
+    """Spots on the temples and the arms."""
+    freckled("Head", face, [(on_head("lynx", s * az, el, -0.05), (HEAD - on_head("lynx", s * az, el)), w, w * 1.25, 0.0)
+                            for s in (-1, 1) for az, el, w in ((52, 20, 0.014), (62, 32, 0.013), (66, 12, 0.015), (74, 24, 0.014), (80, 4, 0.013))])
+    lynx_spots()
+
+
+def snow_lynx(face):
+    """Smoky blotches on the brow besides the spots."""
+    spotted_lynx(face)
+    for s in (-1, 1):
+        for az, el, w in ((24, 47, 0.024), (43, 41, 0.026)):
+            at = on_head("lynx", s * az, el, -0.05)
+            add("Head", decal(face, at, HEAD - at, lambda a: (w * cos(a) * (1 + 0.2 * cos(3 * a)), w * 0.75 * sin(a)), (0.002, 0.003), "back2", n=20, rings=2))
+
+
+def striped_lynx(face):
+    """Bold strokes over the brow and across the cheeks."""
+    for x, z, h, w in ((-0.098, 1.366, 0.038, 0.012), (0.098, 1.366, 0.038, 0.012)):
+        add("Head", decal(face, (x, 0, z), (0, 1, -0.2), ellipse(w, h, -x * 3, 1.6), (0.003, 0.005), "mark", n=12, rings=2))
+    for el, l in ((26, 1.0), (9, 1.05)):
+        both("Head", strand([(*on_head("lynx", 58 + 26 * t * l, el + 8 * t, 0.005), w, 0.009) for t, w in ((0, 0.002), (0.35, 0.017), (0.8, 0.019), (1.4, 0.001))], HEAD, "mark", n=6, tones=(0.0, 0.0)))
 
 
 def lynx_male_hair():
@@ -1212,8 +1621,58 @@ def lynx_male_hair():
                    for a, b, e in ((112, 4, -30), (132, 5, -42), (152, 4, -36), (172, 3, -48), (192, -3, -40), (212, -4, -46), (232, -5, -34), (250, -4, -30))), cover=NAPE)
 
 
+def lynx_crop():
+    """Cropped short and dense, like velvet."""
+    cap = lambda a: 0.16 * max(0, sin(a))
+    add("Head", head_shell("lynx", -20, 58, 0.012, "hair", wave=cap, ao=0.5)[0])
+    skin, inside = bvh(head_shell("lynx", -20, 62, 0.012, "hair", n=48, m=16, wave=cap)[0]), cap_of(-20, 54, cap)
+    for i in range(230):
+        z = 1 - (i + 0.5) / 160
+        if z < -0.4:
+            break
+        d = Vector((math.sqrt(1 - z * z) * cos(i * 2.399963), math.sqrt(1 - z * z) * sin(i * 2.399963), z))
+        if inside(d):
+            flow = Vector((0.25 * d.x, 0.9 if d.y > -0.3 else -0.25, -0.9 if d.y > 0.2 else 0.1))
+            with under(TOP if d.z > 0.62 else NAPE if d.y > 0 else FRINGE):
+                add("Head", lock(skin, HEAD + skull("lynx")(d) + d * 0.012, (flow - d * flow.dot(d)).normalized(), 0.075, 0.026, 0.012, "hair", 0.014, 0.04 * (i % 3 - 1)))
+
+
+def lynx_dreadlocks():
+    """Thick dreadlocks with a few brass beads."""
+    add("Head", head_shell("lynx", -34, 84, 0.012, "hair", wave=lambda a: 0.14 * max(0, sin(a)), ao=0.6)[0])
+    for ring, (el, m, a0, a1, drop, cover) in enumerate(((40, 10, 66, 294, 0.20, NAPE), (10, 9, 78, 282, 0.24, NAPE))):
+        for k in range(m):
+            a = a0 + (a1 - a0) * k / (m - 1)
+            p, out = on_head("lynx", a, -6, 0.040 - 0.012 * ring), Vector((sin(rad(a)), -cos(rad(a)), 0))
+            d = drop + 0.035 * ((k * 2 + ring) % 3 - 1)
+            end = p + Vector((0, 0, -d)) + out * 0.020
+            path = spline([(*on_head("lynx", a, el + 26, 0.004), 0.020), (*on_head("lynx", a, el, 0.034), 0.027), (*p, 0.028), (*(p + Vector((0, 0, -d * 0.5)) - out * 0.006), 0.026), (*end, 0.017)], 2)
+            with under(cover):
+                add("Head", tube([(x, y, z, q * (1.07 if i % 2 else 0.95)) for i, (x, y, z, q) in enumerate(path)], 11, "hair", ao=0.7, tone=0.03 * (k % 2)))
+                if (k + ring) % 3 == 0:
+                    b = p + Vector((0, 0, -d * 0.72)) + out * 0.003
+                    add("Head", tube([(*(b + Vector((0, 0, 0.014))), 0.026), (*(b + Vector((0, 0, 0.010))), 0.031), (*(b + Vector((0, 0, -0.010))), 0.031), (*(b + Vector((0, 0, -0.014))), 0.026)], 12, "brass", ao=0.2))
+    for b in (-38, -22, -6, 10, 26, 40):  # combed over the top
+        with under(TOP):
+            add("Head", tube(spline([(*over_head("lynx", b, 46 + abs(b) * 0.2, -0.006), 0.018), (*over_head("lynx", b, 66, 0.022), 0.030), (*over_head("lynx", b, 100, 0.026), 0.031), (*over_head("lynx", b * 1.05, 138, 0.026), 0.028), (*over_head("lynx", b * 1.05, 158, 0.004), 0.018)], 2), 11, "hair", ao=0.7, tone=0.02))
+
+
+def lynx_bun():
+    """Combed back into a bun at the nape, one lock on the brow has come loose."""
+    add("Head", head_shell("lynx", -36, 84, 0.012, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
+    hair("lynx", *([(b, 44 + abs(b) * 0.2, -0.004, 0.034, 0.012), (b, 56, 0.030, 0.050, 0.022), (b * 0.95, 92, 0.034, 0.056, 0.022), (b * 0.7, 134, 0.032, 0.046, 0.020), (b * 0.2, 164, 0.026, 0.020, 0.016)]
+                   for b in (-40, -27, -13, 0, 13, 27, 40)), at=over_head, cover=TOP)
+    hair("lynx", [(10, 50, 0.010, 0.020, 0.012), (0, 42, 0.044, 0.028, 0.018), (-14, 28, 0.030, 0.020, 0.014), (-10, 17, 0.022, 0.002, 0.002)], cover=FRINGE)
+    for s in (-1, 1):
+        combed_to("lynx", (s * 177, 10), ((s * 72, 26), (s * 94, 8), (s * 116, -10), (s * 142, -26), (s * 172, -32)))
+    at = on_head("lynx", 180, 10, 0.066)
+    with under(NAPE):
+        add("Head", cuff([at + Vector((0.058 * cos(a), -0.036, 0.058 * sin(a))) for a in (2 * pi * k / 14 for k in range(14))], 0.015, "player2"))
+        wound(at, Vector((0, 1, 0)), 0.084)
+
+
 def padded_waistcoat():
-    """Padded waistcoat over a tee, a long scarf, shorts with turn-ups, bare spotted legs; a mane swept back."""
+    """Padded waistcoat over a tee, a long scarf, shorts with turn-ups, bare spotted legs."""
     top("shirt")
     rolled_sleeves("shirt", "shirt")
     vest = quilted("player", "player2")
@@ -1231,11 +1690,6 @@ def padded_waistcoat():
     shorts("cloth", "cloth", 0.2)
 
 
-def lynx_female(face):
-    lynx_face(face)
-    coat(face, lambda d: d.z > -0.1 or d.y > 0.25, 300, 0.105, 0.025, 0.010, 0.012, lynx_coat)
-
-
 def lynx_female_hair():
     add("Head", head_shell("lynx", -36, 88, 0.012, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
     hair("lynx", [(-6, 64, 0.010, 0.034, 0.014), (-22, 50, 0.036, 0.052, 0.024), (-44, 38, 0.032, 0.040, 0.020), (-60, 26, 0.014, 0.002, 0.002)],
@@ -1243,7 +1697,7 @@ def lynx_female_hair():
          [(2, 64, 0.010, 0.030, 0.014), (10, 48, 0.038, 0.046, 0.024), (6, 32, 0.018, 0.002, 0.002)],
          [(6, 64, 0.010, 0.034, 0.014), (26, 50, 0.036, 0.054, 0.024), (44, 38, 0.032, 0.040, 0.020), (58, 26, 0.014, 0.002, 0.002)])
     for s in (-1, 1):  # combed back to the ribbons, then hanging free
-        hair("lynx", *([(s * a, e, -0.006, 0.010, 0.006), (s * (a * 0.8 + 118 * 0.2), e * 0.8 - 5, 0.020, 0.046, 0.018), (s * (a + 118) / 2, e / 2 - 8, 0.030, 0.062, 0.022), (s * 118, -24, 0.030, 0.030, 0.026)] for a, e in ((66, 42), (92, 46), (126, 48), (160, 40), (168, 12))))
+        hair("lynx", *([(s * a, e, -0.004, 0.036, 0.010), (s * (a * 0.8 + 118 * 0.2), e * 0.8 - 5, 0.020, 0.046, 0.018), (s * (a + 118) / 2, e / 2 - 8, 0.030, 0.062, 0.022), (s * 118, -24, 0.030, 0.030, 0.026)] for a, e in ((66, 42), (92, 46), (126, 48), (160, 40), (172, 22), (174, -4), (172, -26))))
         knot = on_head("lynx", s * 116, -25, 0.050)
         add("Head", ball(knot, (0.040, 0.040, 0.032), 12, 8, "player2"))
         add("Head", *bow(facing(knot + Vector((s * 0.020, -0.030, 0.012)), (s * 0.8, -1, 0.2)), 0.80, "player2"))
@@ -1253,8 +1707,125 @@ def lynx_female_hair():
                                p + Vector((-s * 0.3, 0, 0)), "hair", n=6, per=3))
 
 
+def lynx_long():
+    """Straight and long, cut blunt, with a level fringe; it falls behind the ruff."""
+    add("Head", head_shell("lynx", -38, 92, 0.012, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
+    hair("lynx", *([(a * 0.7, 66, 0.004, 0.030, 0.012), (a, 50, 0.032, 0.044, 0.022), (a, 36, 0.030, 0.040, 0.020), (a, 26, 0.018, 0.034, 0.014)] for a in (-52, -35, -17, 0, 17, 35, 52)))
+    for s in (-1, 1):
+        hair("lynx", [(s * 60, 52, 0.004, 0.034, 0.012), (s * 72, 34, 0.032, 0.052, 0.024), (s * 88, 14, 0.036, 0.046, 0.024), (s * 100, -8, 0.040, 0.002, 0.002)])
+    for k, a in enumerate((103, 118, 134, 149, 165, 180, 195, 211, 226, 242, 257)):
+        p, out = on_head("lynx", a, -8, 0.044 + 0.008 * (k % 2)), Vector((sin(rad(a)), -cos(rad(a)), 0))
+        with under(NAPE):
+            add("Head", strand([(*on_head("lynx", a, 48, -0.004), 0.034, 0.012), (*on_head("lynx", a, 18, 0.028), 0.060, 0.024), (*p, 0.074, 0.026), (*(p + Vector((0, 0, -0.150)) - out * 0.010), 0.074, 0.026), (*(p + Vector((0, 0, -0.290)) - out * 0.012), 0.070, 0.022)], HEAD, "hair", n=6, per=2))
+
+
+def lynx_puffs():
+    """Two big curly puffs."""
+    add("Head", head_shell("lynx", -36, 88, 0.012, "hair", wave=lambda a: 0.14 * max(0, sin(a)), ao=0.5)[0])
+    for s in (-1, 1):
+        hair("lynx", *([(s * 2, e, 0.004, 0.026, 0.012), (s * m, e - 6, 0.032, 0.046, 0.022), (s * m * 2.1, e - 17, 0.032, 0.042, 0.022), (s * m * 3.1, e - 34, 0.020, 0.002, 0.002)] for e, m in ((66, 24), (56, 19), (48, 13))))
+    for s in (-1, 1):
+        combed_to("lynx", (s * 105, -7), ((s * 58, 46), (s * 88, 56), (s * 128, 62), (s * 166, 52), (s * 174, 28), (s * 175, 4), (s * 170, -20), (s * 142, -34)))
+        at = on_head("lynx", s * 102, -9, 0.092)
+        add("Head", cuff([on_head("lynx", s * 103, -8, 0.040) + facing((0, 0, 0), (s, 0.2, 0)).to_3x3() @ Vector((0.052 * cos(a), 0.052 * sin(a), 0)) for a in (2 * pi * k / 14 for k in range(14))], 0.016, "player2"))
+        puff(at, 0.112)
+
+
+def lynx_asymmetric():
+    """Swept over: cropped on one side, long on the other."""
+    add("Head", head_shell("lynx", -32, 78, 0.012, "hair", wave=lambda a: 0.18 * max(0, sin(a)), ao=0.5)[0])
+    hair("lynx", [(-30, 66, 0.004, 0.034, 0.012), (-10, 54, 0.040, 0.058, 0.026), (20, 42, 0.044, 0.056, 0.026), (48, 24, 0.038, 0.044, 0.022), (64, -4, 0.036, 0.002, 0.002)],
+         [(-34, 62, 0.004, 0.030, 0.012), (-20, 46, 0.036, 0.044, 0.022), (4, 34, 0.032, 0.036, 0.020), (26, 24, 0.018, 0.002, 0.002)],
+         [(-34, 64, 0.004, 0.026, 0.012), (-44, 48, 0.026, 0.036, 0.018), (-58, 30, 0.014, 0.002, 0.002)])
+    for k, a in enumerate((98, 114, 130, 146, 162, 178, 194, 210, 226, 242, 258)):
+        t = k / 10  # from the long side to the short one
+        low, off = -50 + 44 * t + 6 * (k % 2), 0.075 - 0.050 * t
+        hair("lynx", [(a - 14, 52, 0.000, 0.030, 0.012), (a - 4, 24 + 8 * t, 0.034, 0.062, 0.024), (a + 4, low * 0.45 + 6, 0.036, 0.058, 0.024), (a + 2, low, off, 0.002, 0.002)], cover=NAPE if k > 0 else 0)
+
+
+def fur_hood(color):
+    """The hood of a parka, edged with thick fleece."""
+    hood(color)
+    add("Body", cuff([Vector((0.166 * cos(a), 0.052 + 0.130 * sin(a) - 0.045 * abs(cos(a)), 0.938 + 0.016 * sin(a) - 0.022 * max(0, -sin(a)))) for a in (2 * pi * k / 28 for k in range(28))], 0.054, "shirt", n=8, bumps=0.14))
+
+
+def parka():
+    """A padded parka with a fur-edged hood and big pockets, warm boots."""
+    cloth = thick_top("player", 0.030)
+    flare = skirt(lambda i, j: "player2" if i in (5, 6) else "player", hem=0.400, flare=0.304, folds=0.0)
+    add("Body", ribbon(cloth, [((0, -0.8, 0.632 + 0.240 * k / 9), (0, 1, 0), (1, 0, 0), 0.007) for k in range(10)], 0.054, "player2", ao=0.3))
+    for z in (0.700, 0.765, 0.830):
+        p = cloth.ray_cast(Vector((0, -1, z)), Vector((0, 1, 0)))[0]
+        add("Body", tube([(-0.036, p.y - 0.013, z, 0.005), (-0.022, p.y - 0.016, z, 0.012), (0.022, p.y - 0.016, z, 0.012), (0.036, p.y - 0.013, z, 0.005)], 8, "leather", ao=0))
+    waist("player2", 0.604, 0.636, 0.038)
+    for s in (-1, 1):  # the drawstring's ends
+        add("Body", tube([(s * 0.014, -0.268, 0.618, 0.006), (s * 0.026, -0.284, 0.590, 0.006), (s * 0.028, -0.286, 0.560, 0.010), (s * 0.028, -0.284, 0.544, 0.006)], 6, "leather", ao=0))
+        add("Skirt", decal(flare, (s * 0.165, 0, 0.500), (-s * 0.35, 1, 0), ellipse(0.066, 0.060, 0, 5), (0.006, 0.018), "player", n=24, rings=2, ao=0.4, tone=0.08))
+        add("Skirt", decal(flare, (s * 0.165, 0, 0.545), (-s * 0.35, 1, 0), ellipse(0.072, 0.022, 0, 5), (0.018, 0.026), "player2", n=24, rings=1, ao=0.3))
+    neck_ring(0.040, "player")
+    fur_hood("player")
+    long_sleeves("player", "player")
+    fleece_cuffs()
+    trousers("cloth", "cloth")
+    trouser_legs("cloth", "cloth", 0.2)
+    boots("player2", "shirt", 0.17)
+
+
+def backpacker():
+    """A trail shirt with chest pockets, a backpack with a rolled blanket, shorts."""
+    top("player")
+    rolled_sleeves("player", "player2")
+    pointed_collar("player2")
+    on_front(0, 0.745, ellipse(0.016, 0.110, 0, 6), (0.005, 0.007), "player2", n=20, rings=3, tone=0.05)
+    for z in (0.690, 0.745, 0.800):
+        on_front(0, z, ellipse(0.010, 0.010), (0.009, 0.016), "shirt", n=12)
+    for s in (-1, 1):
+        on_front(s * 0.062, 0.762, ellipse(0.032, 0.030, 0, 5), (0.006, 0.013), "player2", n=20, ao=0.4, tone=0.10)
+    straps(0.122, 0.090, 0.036, "leather", lifts=(0.010, 0.012, 0.012), start=-14, stop=196, tone=0.0)
+    boxy = lambda rx, ry, rz: lambda d: Vector([math.copysign(abs(c) ** 0.55, c) * q for c, q in zip(d, (rx, ry, rz))])
+    pack = bvh(add("Body", ball((0, 0.262, 0.782), None, 26, 16, "player2", shape=boxy(0.118, 0.068, 0.096))))
+    add("Body", decal(pack, (0, 0, 0.838), (0, -1, 0), ellipse(0.112, 0.046, 0, 4), (0.004, 0.014), "leather", n=28, rings=2, ao=0.4))
+    add("Body", decal(pack, (0, 0, 0.738), (0, -1, 0), ellipse(0.070, 0.036, 0, 5), (0.008, 0.022), "player", n=20, rings=1, ao=0.4))
+    for s in (-1, 1):
+        add("Body", decal(pack, (s * 0.060, 0, 0.800), (0, -1, 0), ellipse(0.009, 0.030, 0, 6), (0.018, 0.021), "leather", n=12, rings=1, ao=0))
+        add("Body", decal(pack, (s * 0.060, 0, 0.782), (0, -1, 0), ellipse(0.013, 0.011, 0, 5), (0.022, 0.027), "brass", n=12, rings=1, ao=0))
+    roll = Vector((0, 0.262, 0.908))
+    add("Body", tube([(-0.150, roll.y, roll.z, 0.026), (-0.152, roll.y, roll.z, 0.040), (0.152, roll.y, roll.z, 0.040), (0.150, roll.y, roll.z, 0.026)], 18, "shirt", ao=0.4))
+    for s in (-1, 1):
+        add("Body", tube([(s * 0.070 - 0.010, roll.y, roll.z, 0.0405), (s * 0.070 - 0.009, roll.y, roll.z, 0.044), (s * 0.070 + 0.009, roll.y, roll.z, 0.044), (s * 0.070 + 0.010, roll.y, roll.z, 0.0405)], 18, "leather", ao=0))
+    trousers("cloth", "leather")
+    on_front(0, 0.628, ellipse(0.030, 0.022, 0, 6), (0.018, 0.026), "brass", n=24)
+    shorts("cloth", "cloth", 0.2)
+
+
+def forest_tunic():
+    """A belted tunic with a collar and a hem of leaves, a pouch, leggings."""
+    thick_top("player", 0.012)
+    long_sleeves("shirt", "shirt")
+    over = skirt("player", hem=0.385, flare=0.292, folds=0.010)
+    for row, (z, m, l, color) in enumerate(((0.415, 14, 0.062, "player2"), (0.445, 14, 0.060, "player"))):
+        for k in range(m):
+            a = 2 * pi * (k + 0.5 * row) / m
+            d = Vector((cos(a), sin(a), 0))
+            hit, nrm = over.ray_cast(d + Vector((0, 0, z)), -d)[:2]
+            f = facing(hit + d * (0.012 + 0.008 * row) + Vector((0, 0, -0.022)), Vector((d.x, d.y, 0.16)), -pi / 2)
+            add("Skirt", flat_shape(leaf(l, 0.046), 0.010, f, color, n=10, ao=0.5, tone=0.05 * (k % 2)))
+    neck_ring(0.032, "player2")
+    for k in range(9):
+        a = 2 * pi * (k + 0.75) / 9
+        d = Vector((cos(a), sin(a), 0))
+        p = Vector((0.150 * cos(a), 0.138 * sin(a), 0.890))
+        add("Body", flat_shape(leaf(0.066, 0.040), 0.010, facing(p + d * 0.022, Vector((d.x, d.y, 0.95)), -pi / 2), "player2", n=12, ao=0.4, tone=0.10))
+    waist("leather", 0.606, 0.646, 0.026)
+    on_front(0, 0.626, ellipse(0.028, 0.023, 0, 6), (0.030, 0.038), "brass", n=24)
+    add("Skirt", decal(over, (0.140, 0, 0.545), (-0.3, 1, 0), ellipse(0.046, 0.044, 0, 4), (0.012, 0.034), "leather", n=20, rings=2, ao=0.4), decal(over, (0.140, 0, 0.568), (-0.3, 1, 0), ellipse(0.050, 0.024, 0, 4), (0.034, 0.040), "leather", n=20, rings=1, ao=0.3, tone=0.12))
+    trousers("cloth", "cloth")
+    both("LegL", loft([oval((LEG, 0, z), r, r, 20) for z, r in ((0.50, 0.095), (0.42, 0.106), (0.30, 0.086), (0.20, 0.074))], "cloth"))
+    boots("leather", "player2", 0.19)
+
+
 def poncho():
-    """Pointed poncho with a woven border, culottes, striped stockings, boots; two pigtails with ribbons."""
+    """Pointed poncho with a woven border, culottes, striped stockings, boots."""
     top("shirt")
     long_sleeves("shirt", "shirt")
     trousers("cloth", "cloth")
@@ -1327,14 +1898,89 @@ def headscarf(species, room, n=36, m=8):
         add("Head", moved(ball((0, 0, 0), (0.014, 0.014, 0.005), 12, 4, "shine", ao=0, tone=-0.1), facing(*drop(x, y))))
 
 
-def daisy_crown(species, room):
+def head_band(species, room):
+    """A ring of points around the head where a wreath sits, just behind the fringe."""
     tilt = Matrix.Rotation(rad(6), 3, "X")
     ring = [tilt @ Vector((sin(rad(40)) * cos(a), sin(rad(40)) * sin(a), cos(rad(40)))) for a in (2 * pi * k / 36 for k in range(36))]
-    band = [HEAD + skull(species)(d) + d * (0.040 + max(0, room - 0.036)) for d in ring]
+    return [HEAD + skull(species)(d) + d * (0.040 + max(0, room - 0.036)) for d in ring]
+
+
+def clover(at, normal, r, turn=0.0):
+    f = facing(at, normal, turn)
+    heart = lambda a: (0.55 * r * (cos(a) - 0.30 * math.exp(-(a if a < pi else a - 2 * pi) ** 2 / 0.12)), 0.54 * r * sin(a) * (1 + 0.40 * cos(a)))
+    return [flat_shape(heart, 0.010, f @ Matrix.Rotation(2 * pi * k / 3 + pi / 2, 4, "Z") @ Matrix.Translation((r * 0.58, 0, 0.002)), "leaf", n=12, ao=0.2, tone=0.10) for k in range(3)] + [
+        moved(ball((0, 0, 0.008), (r * 0.18, r * 0.18, 0.008), 10, 6, "leaf", ao=0, tone=0.30), f)]
+
+
+def wreath(species, room, flowers=daisy):
+    band = head_band(species, room)
     add("Head", cuff(band, 0.011, "leaf", n=6))
     for k, r in ((3, 0.040), (8, 0.036), (13, 0.040), (19, 0.044), (23, 0.050), (27, 0.058), (31, 0.050), (35, 0.044)):
         out = (band[k] - HEAD).normalized()
-        add("Head", *daisy(band[k] + out * 0.010, out, r, k * 0.7))
+        if flowers is clover and k in (8, 23, 31):  # the plant's own pink pompoms
+            add("Head", ball(band[k] + out * 0.022, (0.030, 0.030, 0.028), 12, 8, "pink", ao=0.2), ball(band[k] + out * 0.034, (0.020, 0.020, 0.018), 10, 7, "shine", ao=0, tone=-0.1))
+        else:
+            add("Head", *flowers(band[k] + out * 0.010, out, r, k * 0.7))
+
+
+def feather_band(species, room):
+    """A woven band with two feathers before one ear."""
+    band = head_band(species, room)
+    add("Head", cuff(band, 0.016, lambda i, j: ("player", "player2", "shirt", "player2")[i % 4], n=6, flat=0.55))
+    at = band[29] + (band[29] - HEAD).normalized() * 0.018
+    for turn, l, color in ((-0.42, 0.165, "player"), (0.02, 0.135, "shirt")):
+        f = facing(at + Vector((0, 0.004 if turn < 0 else -0.006, 0)), (0.45, -1, 0.1), turn)
+        blade = lambda a, l=l: (0.032 * cos(a) * (1 - 0.35 * sin(a)), l * 0.5 * (1 + sin(a)))
+        add("Head", flat_shape(blade, 0.012, f, color, n=16, ao=0.2, tone=0.08))
+        add("Head", tube([(*(f @ Vector((0, -0.010, 0.010))), 0.004), (*(f @ Vector((0, l * 0.9, 0.013))), 0.002)], 5, "straw", ao=0))
+    add("Head", ball(at + Vector((0, -0.012, 0)), (0.016, 0.013, 0.016), 12, 8, "brass", ao=0))
+
+
+def tucked_carrot(species, room):
+    """A whole carrot kept behind the ear, for later."""
+    at = on_head(species, -84, 30, 0.052 + max(0, room - 0.036))
+    f = Matrix.Translation(at) @ Matrix.Rotation(rad(14), 4, "X") @ Matrix.Rotation(rad(-8), 4, "Z")
+    rows = spline([(0, -0.170, 0, 0.003), (0, -0.130, 0.002, 0.013), (0, -0.060, 0.003, 0.024), (0, 0.020, 0.002, 0.033), (0, 0.060, 0, 0.030), (0, 0.074, 0, 0.010)], 2)
+    parts = [tube([(x, y, z, q * (0.93 if i % 3 == 0 and i > 1 else 1)) for i, (x, y, z, q) in enumerate(rows)], 14, "carrot", ao=0.3)]
+    for x, z, l in ((-0.030, 0.012, 0.080), (0.0, 0.036, 0.100), (0.026, 0.010, 0.085), (0.0, -0.012, 0.070)):
+        parts.append(tube(spline([(x * 0.2, 0.066, z * 0.2, 0.006), (x * 0.8, 0.066 + l * 0.6, z * 0.9, 0.015), (x * 1.5, 0.066 + l, z * 1.6, 0.002)], 2), 6, "leaf", ao=0.3))
+    add("Head", *(moved(p, f) for p in parts))
+
+
+def sheep_cap(species, room):
+    """A wolf in sheep's clothing: a woolly cap with a lamb's ears."""
+    add("Head", head_shell(species, -12, 50, 0.026 + room, "shirt", ao=0.6)[0])
+    inside = cap_of(-12, 46)
+    curls(species, inside, 190, 0.049, 0.030 + room, "shirt", lambda d: 0)
+    for s in (-1, 1):
+        at = on_head(species, s * 76, 36, 0.020 + room)
+        for color, k, back in (("shirt", 1.0, 0.0), ("pink", 0.62, -0.011)):
+            add("Head", strand([(*(at + Vector((s * x, y + back, z))), w * k, h) for x, y, z, w, h in ((0.0, 0.0, 0.0, 0.022, 0.014), (0.060, -0.010, 0.000, 0.040, 0.017), (0.112, -0.020, -0.032, 0.040, 0.016), (0.142, -0.026, -0.078, 0.004, 0.004))],
+                                at + Vector((0, 0.4, 0)), color, n=8, per=3, tones=(0, 0.05)))
+
+
+def on_a_cord(color, r_=0.007):
+    """A cord around the neck, down to a point on the chest."""
+    ring = [Vector((0.150 * cos(a), 0.150 * sin(a) - 0.010 - 0.078 * max(0, -sin(a)) ** 3, 0.918 - 0.098 * max(0, -sin(a)) ** 2.2)) for a in (2 * pi * k / 32 for k in range(32))]
+    add("Body", cuff(ring, r_, color, n=6, ao=0.2))
+    return min(ring, key=lambda v: v.z)
+
+
+def moon_pendant(species):
+    at = on_a_cord("leather") + Vector((0, -0.014, -0.040))
+    f = facing(at, (0, -1, 0.15), -0.5)  # a tube that thins out at both horns
+    arc = [(*(f @ Vector((-0.027 * cos(rad(b)), 0.029 * sin(rad(b)), 0.004))), 0.0150 * cos(rad(b * 0.66)) ** 1.1 + 0.001) for b in range(-132, 133, 22)]
+    add("Body", tube(arc, 12, "brass", flat=0.8, ao=0.1), ball(f @ Vector((0.010, 0.002, 0.004)), (0.008, 0.008, 0.008), 10, 7, "shine", ao=0))
+
+
+def binoculars(species):
+    at = on_a_cord("leather", 0.008) + Vector((0, -0.036, -0.030))
+    for s in (-1, 1):
+        x = at.x + s * 0.034
+        add("Body", tube([(x, at.y, at.z + 0.044, 0.019), (x, at.y, at.z + 0.042, 0.024), (x, at.y, at.z + 0.026, 0.024), (x, at.y, at.z + 0.020, 0.021), (x, at.y - 0.002, at.z - 0.010, 0.030), (x, at.y - 0.002, at.z - 0.044, 0.033), (x, at.y - 0.002, at.z - 0.046, 0.026)], 16, "sole", ao=0.2, tone=0.10))
+        for z, q in ((0.020, 0.0235), (-0.036, 0.0345)):
+            add("Body", cuff([Vector((x + q * cos(a), at.y - (0.002 if z < 0 else 0) + q * sin(a), at.z + z)) for a in (2 * pi * k / 14 for k in range(14))], 0.004, "brass", n=5, ao=0))
+    add("Body", tube([(at.x - 0.030, at.y, at.z + 0.004, 0.013), (at.x + 0.030, at.y, at.z + 0.004, 0.013)], 10, "sole", ao=0.2))
 
 
 def round_glasses(species, face):
@@ -1400,7 +2046,13 @@ def hats(index, species, face):
         "Cap": (TOP | FRINGE, lambda: flat_cap(species, (0, 0.046, 0, 0.054, 0, 0.048, 0, 0.050)[index])),
         "Knit": (TOP, lambda: knitted_hat(species, (0.014, 0.036, 0.008, 0.042, 0, 0.044, 0.042, 0.046)[index])),
         "Scarf": (TOP | NAPE, lambda: headscarf(species, (0.034, 0, 0.012, 0.066, 0.034, 0.070, 0.056, 0.060)[index])),
-        "Daisies": (0, lambda: daisy_crown(species, 0.066 if index == 6 else room)),
+        "Daisies": (BAND, lambda: wreath(species, 0.066 if index == 6 else room)),
+        "Clover": (BAND, lambda: wreath(species, max(room, 0.036) + 0.012, clover)),
+        "Feathers": (BAND, lambda: feather_band(species, 0.066 if index == 6 else room)),
+        "Carrot": (0, lambda: tucked_carrot(species, room)),
+        "Sheep": (TOP, lambda: sheep_cap(species, (0.014, 0.036, 0.008, 0.042, 0, 0.044, 0.042, 0.046)[index])),
+        "Moon": (0, lambda: moon_pendant(species)),
+        "Binoculars": (0, lambda: binoculars(species)),
         "Glasses": (0, lambda: round_glasses(species, face)),
         "Bell": (0, lambda: bell_collar(species)),
         "Mouse": (0, lambda: mouse(species)),
@@ -1408,41 +2060,53 @@ def hats(index, species, face):
     }
 
 
-# By model: the animal itself, then what a look chooses between, in the order of the names in src/qcmp/Look.cs. The animal
-# may leave fur to be shown only with the hair that leaves its place free, which then says what it covers. An outfit says
-# whether the feet are bare.
+# By model: features of its own, then what a look chooses between, in the order of the names in src/qcmp/Look.cs. Hair says
+# where it takes the place of the fur, an outfit whether the feet are bare.
 CAST = [
-    (cat_fur, [(cat_male_hair, [CAT_TOP]), (cat_crest, []), (cat_pompadour, [CAT_TOP, CAT_BACK]), (cat_mop, [CAT_TOP, CAT_BACK, CAT_NECK]), (None, [])],
+    (None, [(cat_male_hair, [ON_TOP]), (cat_crest, []), (cat_pompadour, [ON_TOP, ON_BACK]), (cat_mop, ALL_OVER), (None, [])],
      [tabby, tuxedo, calico, siamese], [(dungarees, True), (oilskin, False), (fisher_jumper, False)], ["Straw", "", "Cap", "Knit", "Glasses", "Bell", "Mouse"]),
-    (cat_fur, [(cat_female_hair, [CAT_TOP, CAT_BACK, CAT_NECK]), (cat_ponytail, [CAT_TOP, CAT_BACK, CAT_NECK]), (cat_plaits, [CAT_TOP, CAT_BACK, CAT_NECK]), (cat_pixie, [CAT_TOP, CAT_BACK, CAT_NECK]), (None, [])],
+    (None, [(cat_female_hair, ALL_OVER), (cat_ponytail, ALL_OVER), (cat_plaits, ALL_OVER), (cat_pixie, ALL_OVER), (None, [])],
      [ginger, tuxedo, calico, siamese], [(pinafore, True), (oilskin, False), (berry_picker, False)], ["Scarf", "", "Straw", "Daisies", "Glasses", "Bell", "Mouse"]),
-    (rabbit_male, [(rabbit_male_hair, [])], [], [(waistcoat, True)], ["Cap", "", "Straw", "Knit", "Scarf", "Daisies", "Glasses"]),
-    (rabbit_female, [(rabbit_female_hair, [])], [], [(summer_dress, False)], ["Daisies", "", "Straw", "Cap", "Knit", "Scarf", "Glasses"]),
-    (wolf_male, [(wolf_male_hair, [])], [], [(checked_shirt, False)], ["Knit", "", "Straw", "Cap", "Scarf", "Daisies", "Glasses"]),
-    (wolf_female, [(wolf_female_hair, [])], [], [(hooded_cape, True)], ["", "Straw", "Cap", "Knit", "Scarf", "Daisies", "Glasses"]),
-    (lynx_male, [(lynx_male_hair, [])], [], [(padded_waistcoat, True)], ["", "Straw", "Cap", "Knit", "Scarf", "Daisies", "Glasses"]),
-    (lynx_female, [(lynx_female_hair, [])], [], [(poncho, False)], ["", "Straw", "Cap", "Knit", "Scarf", "Daisies", "Glasses"]),
+    (None, [(rabbit_male_hair, [ON_TOP]), (rabbit_curls, [ON_TOP, ON_BACK]), (rabbit_sweep, [ON_TOP]), (rabbit_topknot, [ON_TOP, ON_BACK]), (None, [])],
+     [plain, dutch, english_spot, siamese], [(waistcoat, True), (hoodie, True), (beekeeper, False)], ["Cap", "", "Straw", "Glasses", "Carrot", "Clover"]),
+    (None, [(rabbit_female_hair, ALL_OVER), (rabbit_buns, ALL_OVER), (rabbit_waves, ALL_OVER), (rabbit_ringlets, ALL_OVER), (None, [])],
+     [plain, dutch, english_spot, siamese], [(summer_dress, False), (garden_apron, False), (cardigan, False)], ["Daisies", "", "Scarf", "Glasses", "Carrot", "Clover"]),
+    (straw_chewer, [(wolf_male_hair, [ON_TOP]), (wolf_mane, ALL_OVER), (wolf_spikes, [ON_TOP, ON_BACK]), (wolf_braid, [ON_TOP, ON_BACK]), (None, [])],
+     [plain, plain, black_wolf, red_wolf], [(checked_shirt, False), (sheepskin_jacket, False), (smiths_apron, False)], ["Knit", "", "Cap", "Glasses", "Sheep", "Moon"]),
+    (ruff, [(wolf_female_hair, ALL_OVER), (wolf_cut, ALL_OVER), (wolf_ponytail, ALL_OVER), (wolf_crown_braid, ALL_OVER), (None, [])],
+     [plain, plain, black_wolf, red_wolf], [(hooded_cape, True), (sheepskin_jacket, False), (folk_dress, False)], ["", "Straw", "Knit", "Daisies", "Sheep", "Moon"]),
+    (lynx_face, [(lynx_male_hair, ALL_OVER), (lynx_crop, [ON_TOP, ON_BACK]), (lynx_dreadlocks, ALL_OVER), (lynx_bun, ALL_OVER), (None, [])],
+     [spotted_lynx, plain, snow_lynx, striped_lynx], [(padded_waistcoat, True), (parka, False), (backpacker, True)], ["", "Knit", "Cap", "Glasses", "Feathers", "Binoculars"]),
+    (lynx_face, [(lynx_female_hair, ALL_OVER), (lynx_long, ALL_OVER), (lynx_puffs, ALL_OVER), (lynx_asymmetric, ALL_OVER), (None, [])],
+     [spotted_lynx, plain, snow_lynx, striped_lynx], [(poncho, False), (parka, False), (forest_tunic, False)], ["", "Knit", "Scarf", "Daisies", "Feathers", "Binoculars"]),
 ]
-SPECIES = {"cat": (cat_ears, cat_tail), "rabbit": (rabbit_ears, rabbit_tail), "wolf": (wolf_ears, wolf_tail), "lynx": (lynx_ears, lynx_tail)}
+# Ears, tail, which place of the coat a lock of fur belongs to, and the fur itself: count, length, width, lift, rise.
+SPECIES = {
+    "cat": (cat_ears, cat_tail, cat_coat, (360, 0.090, 0.020, 0.007, 0.006)),
+    "rabbit": (rabbit_ears, rabbit_tail, rabbit_coat, (300, 0.105, 0.025, 0.009, 0.009)),
+    "wolf": (wolf_ears, wolf_tail, wolf_coat, (300, 0.120, 0.027, 0.012, 0.018)),
+    "lynx": (lynx_ears, lynx_tail, lynx_coat, (300, 0.105, 0.025, 0.010, 0.012)),
+}
 PAWS = {"lynx": 1.18}  # stronger ones
 
 
 def model(index):
     """Fills PARTS with one model's parts. Returns its species and what each accessory covers."""
     species = list(SPECIES)[index // 2]
-    animal, hairs, coats, outfits, accessories = CAST[index]
-    ears, tail = SPECIES[species]
+    features, hairs, coats, outfits, accessories = CAST[index]
+    ears, tail, coat_, fur = SPECIES[species]
     PARTS.clear()
-    face = head(species, cat_coat if species == "cat" else None)
+    face = head(species, coat_ if species == "cat" else None)
     paws(PAWS.get(species, 1))
-    if species == "lynx":
-        lynx_spots()
     tail()
     eyes(face, species, index % 2 == 1)
     ears(index % 2 == 0)
-    for place, fur in animal(face) or ():
-        with only("hair", *(k for k, (_, covered) in enumerate(hairs) if place not in covered)), under(TOP if place(Vector((0, 0, 1))) else 0):
-            fur(place)
+    if features:
+        features(face)
+    coat(face, lambda d: any(place(d) for place in ALL_OVER), *fur, coat_)
+    for place in ALL_OVER:  # fur for the hair that leaves this place free
+        with only("hair", *(k for k, (_, covered) in enumerate(hairs) if place not in covered)), under(TOP if place is ON_TOP else 0):
+            coat(face, lambda d: not place(d), *fur, coat_)
     for k, make in enumerate(coats):
         with only("coat", k):
             make(face)
@@ -1552,21 +2216,22 @@ def hidden(me, tree):
 
 
 def mesh_record(me, skip):
-    """(vertices, triangles) with a vertex = position * 4096, normal * 127, u, v * 255, in Unity's axes."""
+    """(vertices, triangles) with a vertex = position * 2048, normal * 31, u * 63, v * 255, in Unity's axes. Coarser than
+    a byte allows, because it can't be seen and makes the file a fifth smaller."""
     normals, uvs = me.corner_normals, me.uv_layers[0].data
     seen, order, idx = {}, [], []
     for t in me.polygons:
         if t.index in skip:
             continue
         a, b, c = t.loop_indices
-        if len({tuple(round(x * 4096) for x in me.vertices[me.loops[li].vertex_index].co) for li in (a, b, c)}) < 3:
+        if len({tuple(round(x * 2048) for x in me.vertices[me.loops[li].vertex_index].co) for li in (a, b, c)}) < 3:
             continue  # nothing left of it once rounded
-        p, q, w = (Vector([round(x * 4096) for x in me.vertices[me.loops[li].vertex_index].co]) for li in (a, b, c))
+        p, q, w = (Vector([round(x * 2048) for x in me.vertices[me.loops[li].vertex_index].co]) for li in (a, b, c))
         if (q - p).cross(w - p).dot(normals[a].vector + normals[b].vector + normals[c].vector) <= 0:
             continue  # a sliver that rounding turned over
         for li in (a, c, b):  # Unity's axes are mirrored, so the winding turns around
             p, n, uv = me.vertices[me.loops[li].vertex_index].co, normals[li].vector, uvs[li].uv
-            key = (*(round(x * 4096) for x in unity(p)), *(round(x * 127) for x in unity(n)), round(uv[0] * 255), round(uv[1] * 255))
+            key = (*(round(x * 2048) for x in unity(p)), *(round(x * 31) for x in unity(n)), round(uv[0] * 63), round(uv[1] * 255))
             if key not in seen:
                 seen[key] = len(order)
                 order.append(key)
@@ -1579,10 +2244,11 @@ def as_mod_shows(name, rec):
     order, idx = rec
     back = lambda a: Vector((-a[0], -a[2], a[1]))
     me = bpy.data.meshes.new(name)
-    me.from_pydata([back(v[:3]) / 4096 for v in order], [], [(idx[t], idx[t + 2], idx[t + 1]) for t in range(0, len(idx), 3)])
+    me.from_pydata([back(v[:3]) / 2048 for v in order], [], [(idx[t], idx[t + 2], idx[t + 1]) for t in range(0, len(idx), 3)])
     uv = me.uv_layers.new(name="UVMap").data
     for l in me.loops:
-        uv[l.index].uv = [c / 255 for c in order[l.vertex_index][6:]]
+        u, v = order[l.vertex_index][6:]
+        uv[l.index].uv = u / 63, v / 255
     me.normals_split_custom_set_from_vertices([back(v[3:6]).normalized() for v in order])
     me.materials.append(None)
     return me

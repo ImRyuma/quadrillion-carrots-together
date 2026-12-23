@@ -74,7 +74,7 @@ for (int id = 0; id < data.Animals.Length; id++)
     Check(look.Covers.Length == Look.Accessories(model).Length, $"model {id}: {look.Covers.Length} accessories");
     int Tris(Look l) => look.Pieces.Where(p => l.Shows(p, look.Covers) && look.Joints[p.Joint].Name is not ("HappyEyes" or "SadEyes" or "Thumb")).Sum(p => data.Meshes[p.Mesh].Triangles.Length / 3);
     var all = Every(model).Select(Tris).ToArray();
-    Check(all.Min() > 8000 && all.Max() < 19000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
+    Check(all.Min() > 8000 && all.Max() < 20000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
 }
 
 // ---------------- emotes
@@ -196,8 +196,10 @@ float Crown(Look look) => data.Animals[look.Model] is var animal ? animal.Pieces
     var onHead = animal.Pieces.Where(p => animal.Joints[p.Joint].Name == "Head" && look.Shows(p, animal.Covers)).ToArray();
     Vector3 V(AvatarData.Mesh m, int i) => new(m.Vertices[i * 3], m.Vertices[i * 3 + 1], m.Vertices[i * 3 + 2]);
     var middle = new Vector3(0, 0.30f, 0);
-    var shell = animal.Covers[look.Accessory] == 0 ? [] : onHead.Where(p => p.Slot == 4).Select(p => data.Meshes[p.Mesh]).SelectMany(m => m.Triangles.Chunk(3).Select(t => (A: V(m, t[0]) - middle, B: V(m, t[1]) - middle, C: V(m, t[2]) - middle))).ToArray();
-    var skin = onHead.Where(p => p.Slot != 4).Select(p => data.Meshes[p.Mesh]).SelectMany(m => Enumerable.Range(0, m.Vertices.Length / 3).Select(i => V(m, i) - middle)).Where(v => v.Y > -0.25f).Distinct();
+    var shell = (animal.Covers[look.Accessory] & 1) == 0 ? [] : onHead.Where(p => p.Slot == 4).Select(p => data.Meshes[p.Mesh]).SelectMany(m => m.Triangles.Chunk(3).Select(t => (A: V(m, t[0]) - middle, B: V(m, t[1]) - middle, C: V(m, t[2]) - middle))).ToArray();
+    var skin = onHead.Where(p => p.Slot != 4).Select(p => data.Meshes[p.Mesh]).SelectMany(m => m.Triangles.Chunk(3).SelectMany(t => new[] { (V(m, t[0]) - middle, false), (V(m, t[1]) - middle, false), (V(m, t[2]) - middle, false), ((V(m, t[0]) + V(m, t[1])) / 2 - middle, true), ((V(m, t[1]) + V(m, t[2])) / 2 - middle, true), ((V(m, t[2]) + V(m, t[0])) / 2 - middle, true) })).Where(v => v.Item1.Y > -0.25f).Distinct();
+    // The middle of an edge may cut a little through a brim it comes out under, and all fringes lie over the front of the cat's headscarf.
+    float spare = look is { Model: 1, Accessory: 0 } ? 1 : 0.012f;
     int count = 0; float most = 0; Vector3 where = default;
     float Far(Vector3 d) // where a ray from the middle leaves the hat, 0 = misses it
     {
@@ -215,10 +217,10 @@ float Crown(Look look) => data.Animals[look.Model] is var animal ? animal.Pieces
         }
         return far;
     }
-    foreach (var v in shell.Length == 0 ? [] : skin)
+    foreach (var (v, edge) in skin.Take(shell.Length == 0 ? 0 : int.MaxValue))
     {
         float r = v.Length(), far = Far(v / r);
-        if (far <= 0 || r < far) continue;
+        if (far <= 0 || r < far + (edge ? spare : 0)) continue;
         // Hair coming out from under an edge is as it should be: look 8 degrees below and to the sides for more hat.
         var side = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, v)) * 0.14f;
         var down = Vector3.Cross(v / r, side);

@@ -47,7 +47,7 @@ internal sealed class AvatarData
             int at = 0;
             foreach (var m in Meshes)
             {
-                var (to, size, first, scale) = k < 3 ? (m.Vertices, 3, k, 4096f) : k < 6 ? (m.Normals, 3, k - 3, 127f) : (m.Uvs, 2, k - 6, 255f);
+                var (to, size, first, scale) = k < 3 ? (m.Vertices, 3, k, 2048f) : k < 6 ? (m.Normals, 3, k - 3, 31f) : (m.Uvs, 2, k - 6, k == 6 ? 63f : 255f);
                 int v = 0;
                 for (int i = first; i < to.Length; i += size)
                 {
@@ -57,6 +57,12 @@ internal sealed class AvatarData
                 }
             }
         }
+        foreach (var (_, n, _, _) in Meshes) // stored coarsely, so not quite of length 1
+            for (int i = 0; i < n.Length; i += 3)
+            {
+                float length = MathF.Sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]);
+                (n[i], n[i + 1], n[i + 2]) = (n[i] / length, n[i + 1] / length, n[i + 2] / length);
+            }
         var behind = Column(r, Meshes.Sum(m => m.Triangles.Length), wide: true);
         int next = 0;
         foreach (var m in Meshes)
