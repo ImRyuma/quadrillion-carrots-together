@@ -2,19 +2,22 @@ namespace Qcmp;
 
 /// <summary>
 /// Another player's body. The game is first person and has no player model (only tool viewmodels under
-/// Player/Body/PlayerCamera/Hands), so this is a small figure built from primitives, animated procedurally from
-/// the synced state (walk/sprint cycle, crouch, jump pose, head pitch, digging), holding a copy of the game's own
-/// mesh for the tool that player has selected, posed where it sits in their first-person view.
+/// Player/Body/PlayerCamera/Hands), so this is a small farmer cat (CatModel; a plain figure of primitives if that fails),
+/// one rigid mesh per pivot, animated procedurally from the synced state (walk/sprint cycle, crouch, jump pose, head
+/// pitch, digging), holding a copy of the game's own mesh for the tool that player has selected, turned as it is in
+/// their first-person view.
 /// </summary>
 internal sealed unsafe class RemoteAvatar
 {
     private const string Core = "UnityEngine.CoreModule";
 
     private nint _rootHandle;
-    private nint _root, _body, _head, _armL, _armR, _legL, _legR, _view, _torso, _grip;
+    private nint _root, _body, _head, _armL, _armR, _legL, _legR, _view, _torso, _grip, _tail;
     private nint _toolHandle; // gchandle of the cloned tool holder
     public int Tool = -1;     // what _toolHandle shows (-1 = nothing built yet; 254 is the propeller)
     public int ToolParts;
+    private bool _cat;        // the cat, not the plain figure
+    private static bool _catBroken;
 
     public Vec3 Pos;
     public bool Placed;
@@ -59,6 +62,50 @@ internal sealed unsafe class RemoteAvatar
         var rootGo = Unity.NewGameObject($"QCMP_Player_{id}");
         a._rootHandle = Il2Cpp.Pin(rootGo);
         a._root = Unity.GameObjectTransform(rootGo);
+        a._id = id;
+        if (!_catBroken)
+        {
+            try { a.BuildCat(); }
+            catch (Exception e)
+            {
+                _catBroken = true;
+                if (a._body != 0) Unity.Destroy(Unity.ComponentGameObject(a._body));
+                Log.Error("avatar cat model (using the plain figure)", e);
+            }
+        }
+        if (!a._cat) a.BuildFigure();
+        try { a.BuildTag(); }
+        catch (Exception e) { _tagBroken = true; Log.Error("avatar name tag (names hidden)", e); }
+        Log.Info($"spawned avatar for player {id}");
+        return a;
+    }
+
+    // The cat's joints: PIVOTS and GRIP in assets/avatar/build_cat.py. It is 1.63 m to the tips of its ears.
+    private const float CatHip = 0.44f, CatCrouch = 0.2f;
+
+    private void BuildCat()
+    {
+        _body = Pivot("Body", _root, new Vec3(0, 0, 0));
+        _legL = Pivot("LegL", _body, new Vec3(-0.115f, CatHip, 0));
+        _legR = Pivot("LegR", _body, new Vec3(0.115f, CatHip, 0));
+        _armL = Pivot("ArmL", _body, new Vec3(-0.185f, 0.835f, 0));
+        _armR = Pivot("ArmR", _body, new Vec3(0.185f, 0.835f, 0));
+        _grip = Pivot("Grip", _armR, new Vec3(0.14f, -0.395f, 0.03f));
+        _head = Pivot("Head", _body, new Vec3(0, 0.93f, 0));
+        _view = Pivot("View", _head, new Vec3(0, 0.29f, 0));
+        _tail = Pivot("Tail", _body, new Vec3(0, 0.47f, -0.17f));
+        CatModel.Attach(new()
+        {
+            ["Body"] = _body, ["LegL"] = _legL, ["LegR"] = _legR, ["ArmL"] = _armL, ["ArmR"] = _armR, ["Head"] = _head, ["Tail"] = _tail,
+        }, _id);
+        _cat = true;
+    }
+
+    /// <summary>The plain figure, from Unity's own primitives.</summary>
+    private void BuildFigure()
+    {
+        var a = this;
+        byte id = _id;
         nint skin = 0, dark = 0, orange = 0, pants = 0, shirt = 0;
         try
         {
@@ -102,11 +149,6 @@ internal sealed unsafe class RemoteAvatar
         Part(Unity.Primitive.Cube, "Brim", a._head, new Vec3(0, 0.26f, 0.17f), new Vec3(0.3f, 0.03f, 0.16f), shirt);
         // Where that player's first-person camera is: the held tool is posed relative to it.
         a._view = Pivot("View", a._head, new Vec3(0, 0.12f, 0));
-        a._id = id;
-        try { a.BuildTag(); }
-        catch (Exception e) { _tagBroken = true; Log.Error("avatar name tag (names hidden)", e); }
-        Log.Info($"spawned avatar for player {id}");
-        return a;
     }
 
     private static nint Rotate(nint t, float x, float y, float z)
@@ -128,7 +170,7 @@ internal sealed unsafe class RemoteAvatar
 
     // ---------------------------------------------------------------- name above the head
 
-    private const float TagHeight = 2.2f;   // above the feet: a little over the cap
+    private float TagHeight => _cat ? 1.88f : 2.2f; // above the feet: a little over the ears, or the cap
     private byte _id;
     private nint _tag, _tagText;            // the tag's transform and its TextMeshPro
     private string _tagName = "";
@@ -192,7 +234,7 @@ internal sealed unsafe class RemoteAvatar
                 Il2Cpp.Invoke(Il2Cpp.Virtual(_tagText, _tmpSetText), _tagText,
                     Il2Cpp.NewString($"<color={PlayerColors.Hex(_id)}>{Menu.Plain(shown)}</color>"));
             }
-            Unity.SetLocalPosition(_tag, new Vec3(0, TagHeight - 0.38f * _crouch, 0));
+            Unity.SetLocalPosition(_tag, new Vec3(0, TagHeight - (_cat ? CatCrouch : 0.38f) * _crouch, 0));
             if (camera == 0) return;
             Unity.SetRotation(_tag, Unity.GetRotation(camera)); // face the screen
             // Grow with distance so a far away name can still be read.
@@ -361,12 +403,23 @@ internal sealed unsafe class RemoteAvatar
         float bob = MathF.Abs(MathF.Cos(_phase)) * 0.05f * walk;
         float breathe = MathF.Sin(_time * 2f) * 0.01f;
 
+        // The cat's legs are short: a wide stride lowers the hips instead, so its feet stay on the ground.
+        if (_cat) bob = bob * 0.6f - 0.22f * (1 - MathF.Cos(sw * (MathF.PI / 180f)));
+
         // Crouch: drop the body, bend the legs forward and lean in.
-        float drop = 0.38f * _crouch;
+        float drop = (_cat ? CatCrouch : 0.38f) * _crouch;
         Unity.SetLocalPosition(_body, new Vec3(0, bob - drop + breathe, 0));
         float digBow = _use * (s.Tool == 0 ? 25f : 5f);
         Unity.SetLocalRotation(_body, Unity.Euler(12f * _crouch + digBow * 0.5f + 6f * walk * (Speed > 6 ? 1 : 0), 0, 0));
-        float legBend = -55f * _crouch;
+        float legBend = (_cat ? -12f : -55f) * _crouch;
+        if (_cat)
+        {
+            // Crouching, its legs slide up into the dungarees and stay upright.
+            Unity.SetLocalPosition(_legL, new Vec3(-0.115f, CatHip + drop, 0));
+            Unity.SetLocalPosition(_legR, new Vec3(0.115f, CatHip + drop, 0));
+            Unity.SetLocalRotation(_tail, Unity.Euler(MathF.Sin(_time * 2.1f) * 4f - 14f * walk + 25f * _air,
+                MathF.Sin(_time * 1.7f) * 12f + MathF.Sin(_phase) * 10f * walk, 0));
+        }
         Unity.SetLocalRotation(_legL, Unity.Euler(sw + legBend - 20f * _air, 0, 0));
         Unity.SetLocalRotation(_legR, Unity.Euler(-sw + legBend + 25f * _air, 0, 0));
 
@@ -384,7 +437,7 @@ internal sealed unsafe class RemoteAvatar
         if (holding)
         {
             armR = -70f + pitch * 0.5f;
-            armRz = -10f;
+            armRz = _cat ? 6f : -10f; // the cat's belly is in the way
         }
         if (_use > 0.01f)
         {

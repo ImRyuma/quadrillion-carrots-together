@@ -20,5 +20,6 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="names.txt" LogicalName="names.txt" />
+    <EmbeddedResource Include="cat.bin" LogicalName="cat.bin" />
   </ItemGroup>
 </Project>
