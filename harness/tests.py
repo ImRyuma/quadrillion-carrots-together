@@ -402,7 +402,7 @@ def _stand_up(name, proc, ctl) -> None:
     for attempt in range(20):
         if not ctl.call("state")["player"]["sitting"]:
             break
-        winshot.key(winshot.main_window(proc.pid), ord("E"), hold=0.15)
+        ctl.call("stand")  # without the real key, so the PC stays free
         time.sleep(1.5)
     _log(f"{name}: {'STILL SEATED' if ctl.call('state')['player']['sitting'] else 'standing'}")
 
@@ -1177,4 +1177,5 @@ from tests_avatar import *  # noqa: E402,F401,F403  other players' figures, scen
 from tests_emotes import *  # noqa: E402,F401,F403  emotes, interactions, giving carrots
 from tests_menu import *  # noqa: E402,F401,F403  the Multiplayer screen with real keys and clicks, the figures
 from tests_difficulty import *  # noqa: E402,F401,F403  what Easy and Hard change
+from tests_ownbody import *  # noqa: E402,F401,F403  the player's own animal in first person
 from tests_mods import *  # noqa: E402,F401,F403  the Mods page, same-mods check

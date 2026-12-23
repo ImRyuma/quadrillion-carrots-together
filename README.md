@@ -122,9 +122,10 @@ where you can also type values in between (with a point: `1.5`).
 | `name_tags` | 0 or 1 | 1 | Names above the other players |
 | `chat` | 0 or 1 | 1 | In-game chat |
 | `emotes` | 0 or 1 | 1 | Emotes and interactions. At 0 there is no picker, and nobody can pat or hug you or give you carrots |
+| `own_body` | 0 or 1 | 1 | Your own animal in first person: its paws on the tools, its body when you look down |
 
 - In multiplayer the **host's** gameplay options count for everyone. Friends see them in their panel but can't change
-  them, and get their own back when they leave. The last four settings are each player's own.
+  them, and get their own back when they leave. The last five settings are each player's own.
 - **The coins are real:** what you earn, save or lose through the multipliers goes into the host's saved world and stays
   there, also after you turn the options off. Copy your save first if that matters to you.
 - An option a game update broke shows "not available" and does nothing; the log says why.

@@ -220,9 +220,27 @@ internal static unsafe class Probe
                         bool isComp = Il2Cpp.IsSubclass(oc, _compClass);
                         var t = isComp ? Unity.ComponentTransform(o) : Unity.GameObjectTransform(o);
                         var go = isComp ? Il2Cpp.Invoke(_getGameObject, o) : o;
+                        // "near": [x,y,z], "within": metres: only those around there, with where they are (and a renderer's bounds).
+                        var at = Unity.GetPosition(t);
+                        bool near = req.TryGetProperty("near", out var center);
+                        if (near && at.DistanceTo(center.ReadVec()) > req.GetProperty("within").GetSingle()) continue;
                         w.WriteStartObject();
                         w.WriteString("path", Path(t));
                         w.WriteString("class", Il2Cpp.ClassName(Il2Cpp.ObjectClass(o)));
+                        if (near)
+                        {
+                            w.WriteVec("pos", at);
+                            var q = Unity.GetRotation(t);
+                            w.WriteVec("forward", AvatarPose.Turn(q, new Vec3(0, 0, 1)));
+                            w.WriteVec("up", AvatarPose.Turn(q, new Vec3(0, 1, 0)));
+                            if (Il2Cpp.IsSubclass(oc, Il2Cpp.ClassByFullName("UnityEngine.Renderer")))
+                            {
+                                var bounds = (Vec3*)Il2Cpp.Unbox(Il2Cpp.Invoke(Il2Cpp.Method(oc, "get_bounds", 0), o));
+                                w.WriteVec("center", bounds[0]);
+                                w.WriteVec("extents", bounds[1]);
+                            }
+                            if (Il2Cpp.ClassName(oc) == "Camera") w.WriteNumber("fov", Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(Il2Cpp.Method(oc, "get_fieldOfView", 0), o)));
+                        }
                         w.WriteBoolean("active", Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_activeSelf, go)) != 0);
                         w.WriteEndObject();
                     }

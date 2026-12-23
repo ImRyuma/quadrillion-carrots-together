@@ -152,6 +152,8 @@ public static unsafe class Mod
                 if (Session.SaveRedirect.Length > 0) Log.Info($"saves redirected: {_persistentPath} -> {Session.SaveRedirect}");
                 try { Menu.Init(); }
                 catch (Exception e) { Log.Error("multiplayer panel unavailable", e); }
+                try { OwnBody.Init(); }
+                catch (Exception e) { Log.Error("own body unavailable", e); }
             }
             else Session.InitSavesOnly(_cfg);
             if (_cfg.Role != "off") Mods.LoadEnabled(_modDir); // before the first Hello, which says which mods run
@@ -299,7 +301,7 @@ public static unsafe class Mod
     private static nint _refGetAction, _actionIsPressed;
 
     /// <summary>Movement and tool state the remote avatar animates from.</summary>
-    private static (byte flags, byte tool) LocalFlags(nint player)
+    public static (byte flags, byte tool) LocalFlags(nint player)
     {
         var f = StateFlags.InGame;
         byte tool = 255;
@@ -353,7 +355,14 @@ public static unsafe class Mod
     /// <summary>The player is walking around in a world (not in a menu or loading).</summary>
     public static bool InGameplay => LivePlayer() != 0;
 
-    private static nint LivePlayer()
+    public static string Scene => _scene;
+    public static float Yaw(nint player) => *(float*)(player + _yawOffset);
+
+    /// <summary>The ToolSelector and the tool in hand, 0 if there is none. After LocalFlags.</summary>
+    public static (nint selector, nint tool) SelectedTool() =>
+        Il2Cpp.Target(_selectorHandle) is var s && Unity.Alive(s) ? (s, Il2Cpp.Invoke(_selectorSelected, s)) : (0, 0);
+
+    public static nint LivePlayer()
     {
         var p = Il2Cpp.Target(_playerHandle);
         return Unity.Alive(p) ? p : 0;
@@ -422,7 +431,8 @@ public static unsafe class Mod
 
     public static void PlayEmote(byte player, byte emote)
     {
-        if (Avatars.TryGetValue(player, out var av) && av.Alive) av.PlayEmote(emote);
+        if (player == _net?.MyId) OwnBody.PlayEmote(emote);
+        else if (Avatars.TryGetValue(player, out var av) && av.Alive) av.PlayEmote(emote);
     }
 
     // ---------------- control commands (main thread) ----------------
@@ -500,6 +510,7 @@ public static unsafe class Mod
                     Sync.WriteJoin(w);
                     w.WriteEndObject();
                 }
+                OwnBody.WriteState(w);
                 Tweaks.WriteState(w);
                 Mods.WriteState(w);
                 if (LivePlayer() != 0) Sync.WriteState(w);
@@ -513,6 +524,14 @@ public static unsafe class Mod
                 var v = req.GetProperty("pos").ReadVec();
                 Il2Cpp.Invoke(_playerTeleport, p, (nint)(&v));
                 w.WriteVec("pos", PlayerPosition(p));
+                return true;
+            }
+            case "stand": // leave the chair, as with its key
+            {
+                var p = LivePlayer();
+                var chair = p != 0 ? Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "get_CurrentChair", 0), p) : 0;
+                if (chair == 0) { w.WriteString("error", "not sitting"); return false; }
+                Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(chair), "StandUp", 0), chair);
                 return true;
             }
             case "call":
@@ -538,7 +557,11 @@ public static unsafe class Mod
                 var p = LivePlayer();
                 if (p == 0) { w.WriteString("error", "no player"); return false; }
                 if (req.TryGetProperty("yaw", out var yaw)) *(float*)(p + _yawOffset) = yaw.GetSingle();
-                if (req.TryGetProperty("pitch", out var pitch)) *(float*)(p + _pitchOffset) = pitch.GetSingle();
+                if (req.TryGetProperty("pitch", out var pitch))
+                {
+                    var chair = Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(p), "get_CurrentChair", 0), p);
+                    *(float*)(chair != 0 ? chair + Il2Cpp.FieldOffset(Il2Cpp.ObjectClass(chair), "_lookPitch") : p + _pitchOffset) = pitch.GetSingle();
+                }
                 return true;
             }
             case "mp_press":
