@@ -1,0 +1,25 @@
+# The farm animals: what they take from the game's look
+
+Six original models, made from scratch by `build_avatars.py` (shapes in `shapes.py`): cat, rabbit and wolf, each in a
+male and a female version. Nothing of the game is copied, embedded or traced: its art (Steam screenshots, and its
+meshes and materials opened read-only) was only looked at, to match the following.
+
+| In the game | In the animals |
+| --- | --- |
+| Hand-painted, very saturated colours, warm light, blue-violet shadows; greens, earth browns, carrot orange | Each colour is a painted ramp from a hue-shifted shadow to a warm light; the shading (occlusion, height, light edges) picks the spot on it |
+| Chunky, toy-like shapes with wide bevels; the dressed-up carrots wear oversized hats and scarves | Big round head (a third of the height), pot belly, thick cuffs, collars and hems, oversized hats |
+| Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map |
+| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 23,000 to 28,000 triangles, much of it fur and hair |
+| Smooth shading with crisp creases, no outlines | Smooth, edges over 48 degrees kept sharp |
+
+Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin
+underneath, so they shade as one coat instead of as scales. Hair is thick smooth strands over a shell of the same colour.
+
+The player's colour (`PlayerColors.cs`) is always one large piece of clothing plus something on the head, except on the
+rabbit in the dress, whose dress is all of it. It is a different piece on each: dungarees, pinafore, waistcoat, dress,
+shirt, cape. Ears, muzzle and tail tell the species apart from afar.
+
+All six share their joints, height of the shoulders and paws, so every pose fits every pair. Poses can't bend a mesh:
+each joint carries rigid pieces whose ends hide inside their neighbour, and crouching slides the legs up into the
+clothes. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow); the thumb only shows for a
+thumbs up. The poses are in `src/qcmp/AvatarPose.cs`, which `harness/avatarcheck` checks and hands to `render_avatars.py`.

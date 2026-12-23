@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/qcmp/AvatarData.cs" />
+    <Compile Include="../../src/qcmp/AvatarPose.cs" />
+    <!-- For Vec3, Quat and Unity.Euler only: nothing here calls the game. -->
+    <Compile Include="../../src/qcmp/Unity.cs" />
+    <Compile Include="../../src/qcmp/Il2Cpp.cs" />
+    <Compile Include="../../src/qcmp/Names.cs" />
+    <Compile Include="../../src/qcmp/Log.cs" />
+    <EmbeddedResource Include="../../src/qcmp/avatars.bin" LogicalName="avatars.bin" />
+  </ItemGroup>
+</Project>

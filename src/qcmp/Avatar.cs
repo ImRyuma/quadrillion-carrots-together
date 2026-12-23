@@ -2,19 +2,25 @@ namespace Qcmp;
 
 /// <summary>
 /// Another player's body. The game is first person and has no player model (only tool viewmodels under
-/// Player/Body/PlayerCamera/Hands), so this is a small figure built from primitives, animated procedurally from
-/// the synced state (walk/sprint cycle, crouch, jump pose, head pitch, digging), holding a copy of the game's own
-/// mesh for the tool that player has selected, posed where it sits in their first-person view.
+/// Player/Body/PlayerCamera/Hands), so this is a farm animal (AvatarModel; a plain figure of primitives if that fails),
+/// one rigid mesh per pivot, animated procedurally (AvatarPose) from the synced state (walk/sprint cycle, crouch, jump
+/// pose, head pitch, digging) and by emotes, holding a copy of the game's own mesh for the tool that player has selected,
+/// turned as it is in their first-person view.
 /// </summary>
 internal sealed unsafe class RemoteAvatar
 {
     private const string Core = "UnityEngine.CoreModule";
 
     private nint _rootHandle;
-    private nint _root, _body, _head, _armL, _armR, _legL, _legR, _view, _torso, _grip;
+    private nint _root, _body, _head, _armL, _armR, _legL, _legR, _view, _torso, _grip, _tail;
+    private nint _earL, _earR, _skirt, _openEyes, _happyEyes, _sadEyes, _thumb; // only the animals have these; _skirt: some
     private nint _toolHandle; // gchandle of the cloned tool holder
     public int Tool = -1;     // what _toolHandle shows (-1 = nothing built yet; 254 is the propeller)
     public int ToolParts;
+    private bool _toolHidden;
+    private bool _figure;     // the plain figure, not an animal
+    private AvatarData.Look? _look;
+    private static bool _modelsBroken;
 
     public Vec3 Pos;
     public bool Placed;
@@ -53,12 +59,74 @@ internal sealed unsafe class RemoteAvatar
         return t;
     }
 
-    public static RemoteAvatar Create(byte id)
+    // species * 2 + version. AvatarData has them in the same order.
+    public const int ModelCount = 6;
+    public static readonly string[] ModelNames = ["Cat (male)", "Cat (female)", "Rabbit (male)", "Rabbit (female)", "Wolf (male)", "Wolf (female)"];
+    public byte Model { get; private set; }
+
+    /// <summary>Changes the animal of a live avatar; an unknown one becomes the first.</summary>
+    public void SetModel(byte model)
+    {
+        if (model >= ModelCount) model = 0;
+        if (model == Model) return;
+        Model = model;
+        if (_figure || !Alive) return;
+        Unity.Destroy(Unity.ComponentGameObject(_body)); // and the tool in its hand
+        Il2Cpp.Free(_toolHandle);
+        _toolHandle = 0;
+        Tool = -1;
+        BuildBody();
+    }
+
+    public static RemoteAvatar Create(byte id, byte model = 0)
     {
         var a = new RemoteAvatar();
         var rootGo = Unity.NewGameObject($"QCMP_Player_{id}");
         a._rootHandle = Il2Cpp.Pin(rootGo);
         a._root = Unity.GameObjectTransform(rootGo);
+        a._id = id;
+        a.Model = model < ModelCount ? model : (byte)0;
+        a.BuildBody();
+        try { a.BuildTag(); }
+        catch (Exception e) { _tagBroken = true; Log.Error("avatar name tag (names hidden)", e); }
+        Log.Info($"spawned avatar for player {id}");
+        return a;
+    }
+
+    private void BuildBody()
+    {
+        (_eyesShown, _thumbShown, _skirtShown, _legRise) = (0, false, 1, 0);
+        if (!_modelsBroken)
+        {
+            var joints = new Dictionary<string, nint>();
+            try
+            {
+                _look = AvatarModel.Build(Model, _root, _id, joints);
+                (_body, _head, _view, _tail) = (joints["Body"], joints["Head"], joints["View"], joints["Tail"]);
+                (_armL, _armR, _legL, _legR, _grip) = (joints["ArmL"], joints["ArmR"], joints["LegL"], joints["LegR"], joints["Grip"]);
+                (_earL, _earR, _skirt) = (joints["EarL"], joints["EarR"], joints.GetValueOrDefault("Skirt"));
+                (_openEyes, _happyEyes, _sadEyes, _thumb) = (joints["Eyes"], joints["HappyEyes"], joints["SadEyes"], joints["Thumb"]);
+                foreach (var t in new[] { _happyEyes, _sadEyes, _thumb }) Show(t, false);
+                return;
+            }
+            catch (Exception e)
+            {
+                _modelsBroken = true;
+                if (joints.TryGetValue("Body", out var body)) Unity.Destroy(Unity.ComponentGameObject(body));
+                Log.Error("avatar model (using the plain figure)", e);
+            }
+        }
+        _figure = true;
+        BuildFigure();
+    }
+
+    private static void Show(nint transform, bool shown) => Unity.SetActive(Unity.ComponentGameObject(transform), shown);
+
+    /// <summary>The plain figure, from Unity's own primitives.</summary>
+    private void BuildFigure()
+    {
+        var a = this;
+        byte id = _id;
         nint skin = 0, dark = 0, orange = 0, pants = 0, shirt = 0;
         try
         {
@@ -102,11 +170,6 @@ internal sealed unsafe class RemoteAvatar
         Part(Unity.Primitive.Cube, "Brim", a._head, new Vec3(0, 0.26f, 0.17f), new Vec3(0.3f, 0.03f, 0.16f), shirt);
         // Where that player's first-person camera is: the held tool is posed relative to it.
         a._view = Pivot("View", a._head, new Vec3(0, 0.12f, 0));
-        a._id = id;
-        try { a.BuildTag(); }
-        catch (Exception e) { _tagBroken = true; Log.Error("avatar name tag (names hidden)", e); }
-        Log.Info($"spawned avatar for player {id}");
-        return a;
     }
 
     private static nint Rotate(nint t, float x, float y, float z)
@@ -128,7 +191,7 @@ internal sealed unsafe class RemoteAvatar
 
     // ---------------------------------------------------------------- name above the head
 
-    private const float TagHeight = 2.2f;   // above the feet: a little over the cap
+    private float TagHeight => _figure ? 2.2f : _look!.Height + 0.25f; // above the feet: a little over the ears, or the cap
     private byte _id;
     private nint _tag, _tagText;            // the tag's transform and its TextMeshPro
     private string _tagName = "";
@@ -192,7 +255,9 @@ internal sealed unsafe class RemoteAvatar
                 Il2Cpp.Invoke(Il2Cpp.Virtual(_tagText, _tmpSetText), _tagText,
                     Il2Cpp.NewString($"<color={PlayerColors.Hex(_id)}>{Menu.Plain(shown)}</color>"));
             }
-            Unity.SetLocalPosition(_tag, new Vec3(0, TagHeight - 0.38f * _crouch, 0));
+            // Comes down with a crouch, or an emote that sits or bows, but doesn't bob along with each step.
+            float drop = (_figure ? AvatarPose.FigureCrouchDrop : AvatarPose.CrouchDrop) * _crouch;
+            Unity.SetLocalPosition(_tag, new Vec3(0, TagHeight - drop + Math.Min(0, _pose.At.Y + drop + 0.1f), 0));
             if (camera == 0) return;
             Unity.SetRotation(_tag, Unity.GetRotation(camera)); // face the screen
             // Grow with distance so a far away name can still be read.
@@ -244,6 +309,7 @@ internal sealed unsafe class RemoteAvatar
     {
         Il2Cpp.Free(_toolHandle);
         _toolHandle = 0;
+        _toolHidden = false;
         var old = Unity.Find(_grip, "Tool");
         if (old != 0) Unity.Destroy(Unity.ComponentGameObject(old));
         Tool = type;
@@ -322,7 +388,49 @@ internal sealed unsafe class RemoteAvatar
         Log.Info($"avatar tool {type}: {ToolParts} mesh parts");
     }
 
+    // ---------------------------------------------------------------- emotes
+
+    private byte _emote;        // 0 = none
+    private float _emoteTime;
+    private AvatarPose _pose = new() { Skirt = 1 }; // as last shown
+    private AvatarPose _from;   // what an emote starting or ending blends away from
+    private float _blend = 1;   // 0 = still _from, 1 = done
+    private const float BlendSeconds = 0.2f;
+
+    private int _eyesShown;     // AvatarPose.Eyes
+    private bool _thumbShown;
+    private float _skirtShown, _legRise;
+
+    /// <summary>The emote being played, 0 = none.</summary>
+    public byte Emote => _emote;
+
+    /// <summary>Whether an emote goes on until stopped (dance, sit, sad) rather than playing once.</summary>
+    public static bool EmoteLoops(byte id) => AvatarPose.Loops(id);
+
+    /// <summary>
+    /// 1 wave, 2 dance, 3 clap, 4 laugh, 5 sit, 6 sad, 7 thumbs up, 8 high five, 9 pat someone's head, 10 hug, 11 give
+    /// something, 12 being patted; 0 stops; anything else is ignored. 8, 9 with 12, and 10 are made for two avatars 1.2 m
+    /// apart, face to face, started together. Walking or jumping ends the ones that loop.
+    /// </summary>
+    public void PlayEmote(byte id)
+    {
+        if (id == 0) StopEmote();
+        else if (id <= AvatarPose.LastEmote) SwitchEmote(id);
+    }
+
+    public void StopEmote()
+    {
+        if (_emote != 0) SwitchEmote(0);
+    }
+
+    private void SwitchEmote(byte id)
+    {
+        (_emote, _emoteTime, _from, _blend) = (id, 0, _pose, 0);
+    }
+
     // ---------------------------------------------------------------- animation
+
+    private static void Turn(nint t, Vec3 euler) => Unity.SetLocalRotation(t, Unity.Euler(euler.X, euler.Y, euler.Z));
 
     private static float Approach(float v, float target, float rate, float dt) => v + (target - v) * Math.Min(1f, rate * dt);
 
@@ -354,62 +462,67 @@ internal sealed unsafe class RemoteAvatar
         _use = Approach(_use, using_ ? 1 : 0, 12f, dt);
         if (using_) _useTime += dt;
 
-        // Walk cycle: stride frequency grows with speed; amplitude fades in from standstill.
-        float walk = Math.Clamp(Speed / 3f, 0f, 1f) * (1 - _air);
         _phase += dt * (3.5f + Speed * 1.1f);
-        float sw = MathF.Sin(_phase) * (Speed > 6 ? 45f : 32f) * walk;
-        float bob = MathF.Abs(MathF.Cos(_phase)) * 0.05f * walk;
-        float breathe = MathF.Sin(_time * 2f) * 0.01f;
 
-        // Crouch: drop the body, bend the legs forward and lean in.
-        float drop = 0.38f * _crouch;
-        Unity.SetLocalPosition(_body, new Vec3(0, bob - drop + breathe, 0));
-        float digBow = _use * (s.Tool == 0 ? 25f : 5f);
-        Unity.SetLocalRotation(_body, Unity.Euler(12f * _crouch + digBow * 0.5f + 6f * walk * (Speed > 6 ? 1 : 0), 0, 0));
-        float legBend = -55f * _crouch;
-        Unity.SetLocalRotation(_legL, Unity.Euler(sw + legBend - 20f * _air, 0, 0));
-        Unity.SetLocalRotation(_legR, Unity.Euler(-sw + legBend + 25f * _air, 0, 0));
-
-        // Head follows the camera pitch (positive pitch looks down).
-        float pitch = Math.Clamp(s.Pitch, -70f, 70f);
-        Unity.SetLocalRotation(_head, Unity.Euler(pitch * 0.6f - digBow * 0.5f, 0, 0));
-        Unity.SetLocalRotation(_view, Unity.Euler(pitch * 0.4f, 0, 0));
-
-        // Arms: swing with the stride; up and out in the air; reach for the tool when holding one;
-        // a pulling/digging motion while the tool is in use.
-        bool holding = Tool is not (-1 or 255 or 0) && ToolParts > 0;
-        float sway = MathF.Sin(_time * 1.6f) * 3f;
-        float armL = -sw * 0.9f - 30f * _air, armR = sw * 0.9f - 30f * _air;
-        float armLz = -6f - sway - 35f * _air, armRz = 6f + sway + 35f * _air;
-        if (holding)
+        if (_emote != 0)
         {
-            armR = -70f + pitch * 0.5f;
-            armRz = -10f;
+            _emoteTime += dt;
+            // The first moments don't count: the last steps before standing still are still being smoothed out.
+            bool moved = _emoteTime > 0.4f && (Speed > 0.5f || (f & Mod.StateFlags.Airborne) != 0);
+            if (AvatarPose.Loops(_emote) ? moved : _emoteTime >= AvatarPose.Seconds(_emote)) StopEmote();
         }
-        if (_use > 0.01f)
-        {
-            float cycle = MathF.Sin(_useTime * 9f);
-            if (s.Tool == 0)
-            {
-                // Bare hands: both hands grab low in front and tug back.
-                float pull = -75f + cycle * 18f;
-                armL = armL + (pull - armL) * _use;
-                armR = armR + (pull - armR) * _use;
-                armLz += (8f - armLz) * _use;
-                armRz += (-8f - armRz) * _use;
-            }
-            else
-            {
-                armR += cycle * 20f * _use;
-                armL = armL + (-55f - armL) * _use;
-            }
-        }
-        Unity.SetLocalRotation(_armL, Unity.Euler(armL, 0, armLz));
-        Unity.SetLocalRotation(_armR, Unity.Euler(armR, 0, armRz));
-        // The grip undoes the arm's pitch so the tool keeps facing the view direction, plus a swing while in use.
-        Unity.SetLocalRotation(_grip, Unity.Euler(-armR + pitch * 0.6f + MathF.Sin(_useTime * 9f) * 15f * _use, 0, -armRz));
+        bool emoting = _emote != 0 || _blend < 1;
 
-        Pose = (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
+        var pose = AvatarPose.Moving(new AvatarMotion
+        {
+            Time = _time, Phase = _phase, Speed = Speed, Crouch = _crouch, Air = _air, Use = _use, UseTime = _useTime, Pitch = s.Pitch,
+            Tool = s.Tool, Holding = Tool is not (-1 or 255 or 0) && ToolParts > 0, Figure = _figure,
+        });
+        if (emoting)
+        {
+            if (_emote != 0) pose = pose.With(_emote, _emoteTime, _look?.Crown ?? 0.55f, _figure);
+            _blend = Math.Min(1, _blend + dt / BlendSeconds);
+            pose = AvatarPose.Blend(_from, pose, _blend * _blend * (3 - 2 * _blend));
+        }
+        _pose = pose;
+
+        Unity.SetLocalPosition(_body, pose.At);
+        Turn(_body, pose.Body);
+        Turn(_legL, pose.LegL);
+        Turn(_legR, pose.LegR);
+        Turn(_head, pose.Head);
+        Turn(_view, pose.View);
+        Turn(_armL, pose.ArmL);
+        Turn(_armR, pose.ArmR);
+        Turn(_grip, pose.Grip);
+        if (_toolHandle != 0 && _toolHidden != emoting) Unity.SetActive(Il2Cpp.Target(_toolHandle), !(_toolHidden = emoting));
+        if (!_figure)
+        {
+            Turn(_tail, pose.Tail);
+            if (pose.LegRise != _legRise)
+            {
+                _legRise = pose.LegRise;
+                Unity.SetLocalPosition(_legL, new Vec3(-AvatarPose.Hip.X, AvatarPose.Hip.Y + _legRise, 0));
+                Unity.SetLocalPosition(_legR, new Vec3(AvatarPose.Hip.X, AvatarPose.Hip.Y + _legRise, 0));
+            }
+            if (_skirt != 0 && pose.Skirt != _skirtShown) Unity.SetLocalScale(_skirt, new Vec3(1, _skirtShown = pose.Skirt, 1));
+            if (emoting)
+            {
+                Turn(_earL, pose.EarL);
+                Turn(_earR, pose.EarR);
+            }
+            int eyes = AvatarPose.Eyes(_emote);
+            if (eyes != _eyesShown)
+            {
+                _eyesShown = eyes;
+                Show(_openEyes, eyes == 0);
+                Show(_happyEyes, eyes == 1);
+                Show(_sadEyes, eyes == 2);
+            }
+            if (_thumbShown != (_emote == AvatarPose.ThumbsUp)) Show(_thumb, _thumbShown = !_thumbShown);
+        }
+
+        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
             : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
     }
 }
