@@ -1,10 +1,13 @@
-"""Draws avatars.blend for review, in poses computed by the mod's own code (src/qcmp/AvatarPose.cs).
+"""Draws avatars.blend for review, in poses and colours computed by the mod's own code (src/qcmp/AvatarPose.cs,
+Look.cs).
 
     dotnet run --project harness/avatarcheck -- --poses poses.json
     blender -b assets/avatar/avatars.blend -P assets/avatar/render_avatars.py -- <output folder> <poses.json> <sheet>...
 
-Sheets: lineup, faces, close:<model 0-5>, colors, moves:<model>, emotes:<model>, pairs:<model><model>.
+Sheets: lineup, faces, close:<model 0-5>, colors, looks, furs, hats:<model>, moves:<model>, emotes:<model>,
+pairs:<model><model>.
 """
+import base64
 import json
 import math
 import os
@@ -16,13 +19,13 @@ from mathutils import Matrix, Vector
 args = sys.argv[sys.argv.index("--") + 1:]
 OUT, POSES, SHEETS = os.path.abspath(args[0]), args[1], args[2:]
 os.makedirs(OUT, exist_ok=True)
-poses = json.load(open(POSES)) if os.path.exists(POSES) else {}
+poses = json.load(open(POSES))
+looks = poses.pop("looks")  # by "model fur outfit accent eyes accessory player"
 
 FLIP = Matrix(((-1, 0, 0), (0, 0, 1), (0, -1, 0)))  # Blender -> Unity axes
-PALETTE = [(1, .55, .1), (.25, .55, 1), (.3, .85, .35), (.95, .3, .3), (.8, .4, .95), (1, .85, .2), (.2, .9, .9), (1, .45, .75)]
+WEAR = ["Bare", "Fringe", "Nape", "Straw", "Cap", "Knit", "Scarf", "Daisies", "Glasses"]
 GROUPS = [c for c in bpy.context.scene.collection.children]
 NAMES = [c.name for c in GROUPS]
-tints = {}
 
 
 def euler(x, y, z):
@@ -31,11 +34,17 @@ def euler(x, y, z):
     return (FLIP.transposed() @ (ry @ rx @ rz) @ FLIP).to_4x4()
 
 
-def tint(base, color):
-    if (base.name, color) not in tints:
-        m = tints[base.name, color] = base.copy()
-        m.node_tree.nodes["Tint"].inputs["B"].default_value = (*(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in color), 1)
-    return tints[base.name, color]
+def painted(base, look):
+    """The model's material with the look's texture."""
+    name = base.name + " " + look
+    if name not in bpy.data.materials:
+        m = base.copy()
+        m.name = name
+        tex = next(n for n in m.node_tree.nodes if n.type == "TEX_IMAGE")
+        tex.image = tex.image.copy()
+        tex.image.pixels = [b / 255 for b in base64.b64decode(looks[look]["pixels"])]
+        tex.image.update()
+    return bpy.data.materials[name]
 
 
 def flat(name, rgb):
@@ -59,10 +68,10 @@ def stand_in_fork(parent):
         o.data.materials.append(flat(k, (0.42, 0.22, 0.09) if k == "wood" else (0.35, 0.37, 0.42)))
 
 
-def place(model, at=(0, 0, 0), turn=0, color=None, pose=None):
-    """A copy of a model; pose: a name in poses.json, or None to stand straight."""
+def place(model, at=(0, 0, 0), turn=0, color=None, pose=None, look=None):
+    """A copy of a model in a player's colour or a whole look; pose: a name in poses.json, or None to stand straight."""
     p = poses[pose] if pose else {}
-    color = PALETTE[model] if color is None else color
+    look = look or f"{model} 0 0 0 0 0 {model if color is None else color}"
     new = {}
     for o in GROUPS[model].objects:
         n = new[o.name] = o.copy()
@@ -72,9 +81,10 @@ def place(model, at=(0, 0, 0), turn=0, color=None, pose=None):
         n.parent = new[o.parent.name] if o.parent else None
         n.matrix_parent_inverse = Matrix()
         if o.type == "MESH":
-            n.hide_render = pivot in ("Eyes", "HappyEyes", "SadEyes") and pivot != p.get("eyes", "Eyes") or pivot == "Thumb" and not p.get("thumb")
-            n.material_slots[1].link = "OBJECT"
-            n.material_slots[1].material = tint(o.material_slots[1].material, color)
+            n.hide_render = pivot in ("Eyes", "HappyEyes", "SadEyes") and pivot != p.get("eyes", "Eyes") or pivot == "Thumb" and not p.get("thumb") \
+                or pivot in WEAR and pivot not in looks[look]["worn"]
+            n.material_slots[0].link = "OBJECT"
+            n.material_slots[0].material = painted(o.material_slots[0].material, look)
         elif pivot in p:
             x, y, z, rx, ry, rz = p[pivot]
             at_joint = o.location if pivot[:3] == "Ear" else FLIP.transposed() @ Vector((x, y, z))
@@ -119,6 +129,7 @@ def shoot(name, target, dist, height, width, size, turn=0.0):
     cam.location = Vector(target) + Vector((math.sin(a) * dist, -math.cos(a) * dist, height))
     cam.rotation_euler = (Vector(target) - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam.data.angle = 2 * math.atan(width / 2 / dist)
+    cam.data.sensor_fit = "HORIZONTAL"
     cam.data.clip_end = 500
     sc.camera = cam
     sc.render.engine = "BLENDER_EEVEE_NEXT" if bpy.app.version < (5, 0) else "BLENDER_EEVEE"
@@ -159,12 +170,27 @@ for sheet in SHEETS:
             place(ids[0], ((i - 1) * 0.95, 0, 0), turn)
         shoot(f"close_{who}", (0, 0, 0.86), 9, 0.9, 2.75, (2000, 1330))
     elif kind == "colors":
-        grid("colors", [lambda at, i=i: place(i % 6, at, -25, PALETTE[(i + i // 6) % 8]) for i in range(16)], 8, 1.15, (1900, 880))
+        grid("colors", [lambda at, i=i: place(i % 6, at, -25, (i + i // 6) % 8) for i in range(16)], 8, 1.15, (1900, 880))
         stage()
         floor()
         for i in range(12):
-            place(i % 6, ((i % 6 - 2.5) * 3.2, 5 + i // 6 * 20, 0), i * 50, PALETTE[(i * 3) % 8])
+            place(i % 6, ((i % 6 - 2.5) * 3.2, 5 + i // 6 * 20, 0), i * 50, (i * 3) % 8)
         shoot("far", (0, 0, 1.2), 15, 0.7, 14, (1900, 600))
+    elif kind in ("looks", "furs"):
+        pick = {"looks": lambda k: int(k[2]) and int(k[3]), "furs": lambda k: k[2:6] == ["0"] * 4 and k[6] == k[0]}[kind]
+        cells = [lambda at, k=k: place(int(k[0]), at, -20, look=k) for k in looks if pick(k.split())]
+        columns = len(cells) // 6
+        grid(kind, cells, columns, 1.15, (250 * columns, 2840))
+    elif kind == "hats":  # from the front, the side and the back
+        stage()
+        mine = [k for k in looks if k.startswith(f"{ids[0]} 0 0 0 0 ") and k.endswith(f" {ids[0]}")]
+        for r, turn in enumerate((30, -60, 170)):
+            for i, k in enumerate(mine):
+                place(ids[0], ((i - (len(mine) - 1) / 2) * 0.88, 0, -r * 1.05), turn, look=k)
+        for o in bpy.context.scene.collection.objects:  # heads only
+            if o.type == "MESH" and o.parent and o.parent.name.split(".")[0] not in WEAR + ["Head", "EarL", "EarR", "Eyes"]:
+                o.hide_render = True
+        shoot(f"hats_{who}", (0, 0, 1.27 - 1.05), 20, 1.6, 0.88 * len(mine) + 0.1, (2400, 1100))
     elif kind == "moves":
         cells = [lambda at, p=p: place(ids[0], at, -50, pose=p) for p in poses if p.startswith("move ")]
         grid(f"moves_{ids[0]}", cells, 6, 1.9, (1900, 750))

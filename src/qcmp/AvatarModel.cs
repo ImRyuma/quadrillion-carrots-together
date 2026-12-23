@@ -1,53 +1,97 @@
 namespace Qcmp;
 
 /// <summary>
-/// The farm animals as Unity objects: meshes, textures and materials, each made the first time an avatar needs it and
-/// shared by every avatar from then on. Main thread only.
+/// One farm animal as Unity objects. The meshes are made the first time an avatar needs them and shared by all from then
+/// on; each avatar has a small texture and a material of its own, which a change of colours only repaints. Main thread only.
 /// </summary>
-internal static unsafe class AvatarModel
+internal sealed unsafe class AvatarModel(int layer)
 {
     private const string Core = "UnityEngine.CoreModule";
 
     private static AvatarData? _data;
-    private static nint[] _meshes = [], _textures = []; // gchandles by mesh and by model, 0 = not made yet
-    private static readonly Dictionary<(int Model, int Color), nint> Materials = new(); // colour -1: the texture's own
+    private static nint[] _meshes = []; // gchandles, 0 = not made yet
     private static nint _meshClass, _meshFilterClass, _meshRendererClass, _vector2, _vector3,
-        _ctor, _setVertices, _setNormals, _setUv, _setTriangles, _setSharedMesh;
+        _ctor, _setVertices, _setNormals, _setUv, _setTriangles, _setSharedMesh, _setLayer, _loadPixels, _apply;
 
-    /// <summary>
-    /// Builds a model's joints under root, filled in as they are made, with its meshes dressed in the player's colour.
-    /// Throws if anything is missing.
-    /// </summary>
-    public static AvatarData.Look Build(byte model, nint root, byte id, Dictionary<string, nint> joints)
+    private nint _texture, _material; // gchandles
+    private readonly HashSet<string> _made = new(); // the wearables that have their mesh
+    private AvatarData.Animal _animal = null!;
+
+    public readonly Dictionary<string, nint> Joints = new();
+    public float Height => _animal.Height;
+    /// <summary>How high above the neck a hand on the head lies.</summary>
+    public float Crown { get; private set; }
+
+    /// <summary>Makes the joints under root, with their meshes. Throws if anything is missing: then call Destroy.</summary>
+    public void Build(Look look, Unity.Color player, nint root)
     {
         if (_data == null) Init();
-        var look = _data!.Looks[model];
-        if (Dead(ref _textures[model]))
+        _animal = _data!.Animals[look.Model];
+        Joints.Clear();
+        _made.Clear();
+        foreach (var (name, parent, at, _) in _animal.Joints)
         {
-            _textures[model] = Texture(look.Pixels);
-            foreach (var m in Materials.Values) Il2Cpp.Free(m);
-            Materials.Clear();
-        }
-        nint own = Material(model, -1, new Unity.Color(1f, 1f, 1f)), mine = Material(model, PlayerColors.Index(id), PlayerColors.For(id));
-        foreach (var (_, mesh) in look.Parts)
-            if (Dead(ref _meshes[mesh])) _meshes[mesh] = Mesh(_data.Meshes[mesh]);
-
-        foreach (var (name, parent, at) in look.Joints)
-        {
-            var t = joints[name] = Unity.GameObjectTransform(Unity.NewGameObject(name));
-            Unity.SetParent(t, parent == "" ? root : joints[parent], false);
+            var t = Joints[name] = Unity.GameObjectTransform(Unity.NewGameObject(name));
+            Unity.SetParent(t, parent == "" ? root : Joints[parent], false);
             Unity.SetLocalPosition(t, at);
         }
-        foreach (var (joint, mesh) in look.Parts)
+        Paint(look, player);
+        foreach (var (name, _, _, _) in _animal.Joints)
+            if (!Look.Wearable.Contains(name)) AddMeshes(name);
+        Dress(look);
+    }
+
+    public void Paint(Look look, Unity.Color player)
+    {
+        var pixels = look.Paint(_data!, player);
+        if (_material == 0) MakeMaterial();
+        byte no = 0;
+        var texture = Il2Cpp.Target(_texture);
+        Il2Cpp.Invoke(_loadPixels, texture, Unity.NewArray(Il2Cpp.Class("mscorlib", "System", "Byte"), pixels.Length, pixels));
+        Il2Cpp.Invoke(_apply, texture, (nint)(&no), (nint)(&no));
+    }
+
+    /// <summary>Shows what the look wears on its head.</summary>
+    public void Dress(Look look)
+    {
+        var worn = look.Worn(_animal.OwnHat);
+        Crown = 0;
+        foreach (var (name, _, _, crown) in _animal.Joints)
         {
-            bool player = _data.Meshes[mesh].PlayerColor;
-            var go = Unity.NewGameObject(player ? "Clothes" : "Animal");
-            Unity.SetParent(Unity.GameObjectTransform(go), joints[look.Joints[joint].Name], false);
+            bool wearable = Look.Wearable.Contains(name), on = !wearable || worn.Contains(name);
+            if (on) Crown = Math.Max(Crown, crown);
+            if (!wearable) continue;
+            if (on && _made.Add(name)) AddMeshes(name);
+            Unity.SetActive(Unity.ComponentGameObject(Joints[name]), on);
+        }
+    }
+
+    public void Destroy()
+    {
+        if (Joints.TryGetValue("Body", out var body) && Unity.Alive(body)) Unity.Destroy(Unity.ComponentGameObject(body));
+        foreach (var handle in new[] { _material, _texture })
+        {
+            if (handle == 0) continue;
+            if (Unity.Alive(Il2Cpp.Target(handle))) Unity.Destroy(Il2Cpp.Target(handle));
+            Il2Cpp.Free(handle);
+        }
+        _material = _texture = 0;
+    }
+
+    private void AddMeshes(string name)
+    {
+        foreach (var (joint, mesh) in _animal.Parts)
+        {
+            if (_animal.Joints[joint].Name != name) continue;
+            if (Dead(ref _meshes[mesh])) _meshes[mesh] = Mesh(_data!.Meshes[mesh]);
+            var go = Unity.NewGameObject("Mesh");
+            int l = layer;
+            if (l != 0) Il2Cpp.Invoke(_setLayer, go, (nint)(&l));
+            Unity.SetParent(Unity.GameObjectTransform(go), Joints[name], false);
             Il2Cpp.Invoke(_setSharedMesh, Unity.AddComponent(go, _meshFilterClass), Il2Cpp.Target(_meshes[mesh]));
             Unity.AddComponent(go, _meshRendererClass);
-            Unity.SetMaterial(go, Il2Cpp.Target(player ? mine : own));
+            Unity.SetMaterial(go, Il2Cpp.Target(_material));
         }
-        return look;
     }
 
     private static void Init()
@@ -63,9 +107,12 @@ internal static unsafe class AvatarModel
         _setNormals = Il2Cpp.Method(_meshClass, "set_normals", "UnityEngine.Vector3[]");
         _setUv = Il2Cpp.Method(_meshClass, "set_uv", "UnityEngine.Vector2[]");
         _setTriangles = Il2Cpp.Method(_meshClass, "set_triangles", "System.Int32[]"); // also sets the bounds
+        _setLayer = Il2Cpp.Method(Il2Cpp.Class(Core, "UnityEngine", "GameObject"), "set_layer", 1);
+        var texture = Il2Cpp.Class(Core, "UnityEngine", "Texture2D");
+        _loadPixels = Il2Cpp.Method(texture, "LoadRawTextureData", "System.Byte[]");
+        _apply = Il2Cpp.Method(texture, "Apply", "System.Boolean", "System.Boolean");
         var data = new AvatarData();
         _meshes = new nint[data.Meshes.Length];
-        _textures = new nint[data.Looks.Length];
         _data = data;
     }
 
@@ -81,7 +128,7 @@ internal static unsafe class AvatarModel
         return handle;
     }
 
-    private static nint Texture(byte[] pixels)
+    private void MakeMaterial()
     {
         var klass = Il2Cpp.Class(Core, "UnityEngine", "Texture2D");
         var texture = Il2Cpp.New(klass);
@@ -89,26 +136,15 @@ internal static unsafe class AvatarModel
         byte no = 0;
         Il2Cpp.Invoke(Il2Cpp.Method(klass, ".ctor", "System.Int32", "System.Int32", "UnityEngine.TextureFormat", "System.Boolean"),
             texture, (nint)(&width), (nint)(&height), (nint)(&rgba32), (nint)(&no)); // no mipmaps: they would mix the colour rows
-        var handle = Keep(texture);
-        Il2Cpp.Invoke(Il2Cpp.Method(klass, "LoadRawTextureData", "System.Byte[]"), texture,
-            Unity.NewArray(Il2Cpp.Class("mscorlib", "System", "Byte"), pixels.Length, pixels));
-        Il2Cpp.Invoke(Il2Cpp.Method(klass, "Apply", "System.Boolean", "System.Boolean"), texture, (nint)(&no), (nint)(&no));
-        return handle;
-    }
-
-    private static nint Material(byte model, int colorIndex, Unity.Color color)
-    {
-        var handle = Materials.GetValueOrDefault((model, colorIndex));
-        if (!Dead(ref handle)) return handle;
-        var klass = Il2Cpp.Class(Core, "UnityEngine", "Material");
-        var material = Unity.MakeMaterial(color);
-        Materials[(model, colorIndex)] = handle = Keep(material);
+        _texture = Keep(texture);
+        klass = Il2Cpp.Class(Core, "UnityEngine", "Material");
+        var material = Unity.MakeMaterial(new Unity.Color(1f, 1f, 1f));
+        _material = Keep(material);
         Il2Cpp.Invoke(Il2Cpp.Method(klass, "SetTexture", "System.String", "UnityEngine.Texture"), material,
-            Il2Cpp.NewString("_BaseMap"), Il2Cpp.Target(_textures[model]));
+            Il2Cpp.NewString("_BaseMap"), Il2Cpp.Target(_texture));
         float smoothness = 0.15f; // matt, like the game's own props
         Il2Cpp.Invoke(Il2Cpp.Method(klass, "SetFloat", "System.String", "System.Single"), material,
             Il2Cpp.NewString("_Smoothness"), (nint)(&smoothness));
-        return handle;
     }
 
     /// <summary>A gchandle, and the flag that keeps Unity from unloading the asset when a scene loads.</summary>

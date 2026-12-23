@@ -19,7 +19,8 @@ internal sealed unsafe class RemoteAvatar
     public int ToolParts;
     private bool _toolHidden;
     private bool _figure;     // the plain figure, not an animal
-    private AvatarData.Look? _look;
+    private AvatarModel? _model;
+    private int _layer;
     private static bool _modelsBroken;
 
     public Vec3 Pos;
@@ -48,7 +49,7 @@ internal sealed unsafe class RemoteAvatar
         return t;
     }
 
-    private static nint Part(Unity.Primitive kind, string name, nint parent, Vec3 local, Vec3 scale, nint mat)
+    private nint Part(Unity.Primitive kind, string name, nint parent, Vec3 local, Vec3 scale, nint mat)
     {
         var go = Unity.CreatePrimitive(kind, name);
         var t = Unity.GameObjectTransform(go);
@@ -56,40 +57,57 @@ internal sealed unsafe class RemoteAvatar
         Unity.SetLocalPosition(t, local);
         Unity.SetLocalScale(t, scale);
         if (mat != 0) Unity.SetMaterial(go, mat);
+        int layer = _layer;
+        if (layer != 0) Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.Class(Core, "UnityEngine", "GameObject"), "set_layer", 1), go, (nint)(&layer));
         return t;
     }
 
-    // species * 2 + version. AvatarData has them in the same order.
-    public const int ModelCount = 6;
-    public static readonly string[] ModelNames = ["Cat (male)", "Cat (female)", "Rabbit (male)", "Rabbit (female)", "Wolf (male)", "Wolf (female)"];
-    public byte Model { get; private set; }
+    public Look Look { get; private set; }
 
-    /// <summary>Changes the animal of a live avatar; an unknown one becomes the first.</summary>
-    public void SetModel(byte model)
+    /// <summary>
+    /// Dresses a live avatar otherwise, at once; its pose, emote, held tool and name stay. The look may come from another
+    /// player: anything unknown in it is shown as its default.
+    /// </summary>
+    public void SetLook(Look look)
     {
-        if (model >= ModelCount) model = 0;
-        if (model == Model) return;
-        Model = model;
+        look = look.Clamp();
+        var was = Look;
+        if (look == was) return;
+        Look = look;
         if (_figure || !Alive) return;
-        Unity.Destroy(Unity.ComponentGameObject(_body)); // and the tool in its hand
-        Il2Cpp.Free(_toolHandle);
-        _toolHandle = 0;
-        Tool = -1;
-        BuildBody();
+        try
+        {
+            if (look.Model != was.Model)
+            {
+                var tool = _toolHandle != 0 ? Unity.GameObjectTransform(Il2Cpp.Target(_toolHandle)) : 0;
+                if (tool != 0) Unity.SetParent(tool, _root, false); // out of the hand that goes away
+                Unity.Destroy(Unity.ComponentGameObject(_body));
+                BuildBody();
+                if (tool != 0) Unity.SetParent(tool, _grip, false);
+                Apply(_pose, _emote != 0 || _blend < 1);
+                return;
+            }
+            if (look with { Accessory = was.Accessory } != was) _model!.Paint(look, PlayerColors.For(_id));
+            if (look.Accessory != was.Accessory) _model!.Dress(look);
+        }
+        catch (Exception e) { Log.Error("avatar look", e); }
     }
 
-    public static RemoteAvatar Create(byte id, byte model = 0)
+    public static RemoteAvatar Create(byte id, Look look = default)
     {
-        var a = new RemoteAvatar();
-        var rootGo = Unity.NewGameObject($"QCMP_Player_{id}");
-        a._rootHandle = Il2Cpp.Pin(rootGo);
-        a._root = Unity.GameObjectTransform(rootGo);
-        a._id = id;
-        a.Model = model < ModelCount ? model : (byte)0;
-        a.BuildBody();
+        var a = Make(id, look, 0);
         try { a.BuildTag(); }
         catch (Exception e) { _tagBroken = true; Log.Error("avatar name tag (names hidden)", e); }
         Log.Info($"spawned avatar for player {id}");
+        return a;
+    }
+
+    /// <summary>The body alone, without a name tag. A layer other than 0 is for a preview.</summary>
+    public static RemoteAvatar Make(byte id, Look look, int layer)
+    {
+        var rootGo = Unity.NewGameObject(layer == 0 ? $"QCMP_Player_{id}" : "QCMP_Preview");
+        var a = new RemoteAvatar { _rootHandle = Il2Cpp.Pin(rootGo), _root = Unity.GameObjectTransform(rootGo), _id = id, _layer = layer, Look = look.Clamp() };
+        a.BuildBody();
         return a;
     }
 
@@ -98,10 +116,11 @@ internal sealed unsafe class RemoteAvatar
         (_eyesShown, _thumbShown, _skirtShown, _legRise) = (0, false, 1, 0);
         if (!_modelsBroken)
         {
-            var joints = new Dictionary<string, nint>();
+            _model ??= new AvatarModel(_layer);
             try
             {
-                _look = AvatarModel.Build(Model, _root, _id, joints);
+                _model.Build(Look, PlayerColors.For(_id), _root);
+                var joints = _model.Joints;
                 (_body, _head, _view, _tail) = (joints["Body"], joints["Head"], joints["View"], joints["Tail"]);
                 (_armL, _armR, _legL, _legR, _grip) = (joints["ArmL"], joints["ArmR"], joints["LegL"], joints["LegR"], joints["Grip"]);
                 (_earL, _earR, _skirt) = (joints["EarL"], joints["EarR"], joints.GetValueOrDefault("Skirt"));
@@ -111,8 +130,9 @@ internal sealed unsafe class RemoteAvatar
             }
             catch (Exception e)
             {
-                _modelsBroken = true;
-                if (joints.TryGetValue("Body", out var body)) Unity.Destroy(Unity.ComponentGameObject(body));
+                _modelsBroken = _layer == 0; // a preview that fails in the main menu says nothing about the game
+                _model.Destroy();
+                _model = null;
                 Log.Error("avatar model (using the plain figure)", e);
             }
         }
@@ -184,6 +204,8 @@ internal sealed unsafe class RemoteAvatar
     {
         var go = Il2Cpp.Target(_rootHandle);
         if (Unity.Alive(go)) Unity.Destroy(go);
+        _model?.Destroy();
+        _model = null;
         Il2Cpp.Free(_rootHandle);
         Il2Cpp.Free(_toolHandle);
         _rootHandle = _toolHandle = 0;
@@ -191,7 +213,7 @@ internal sealed unsafe class RemoteAvatar
 
     // ---------------------------------------------------------------- name above the head
 
-    private float TagHeight => _figure ? 2.2f : _look!.Height + 0.25f; // above the feet: a little over the ears, or the cap
+    private float TagHeight => _figure ? 2.2f : _model!.Height + 0.25f; // above the feet: a little over the ears, or the cap
     private byte _id;
     private nint _tag, _tagText;            // the tag's transform and its TextMeshPro
     private string _tagName = "";
@@ -480,12 +502,19 @@ internal sealed unsafe class RemoteAvatar
         });
         if (emoting)
         {
-            if (_emote != 0) pose = pose.With(_emote, _emoteTime, _look?.Crown ?? 0.55f, _figure);
+            if (_emote != 0) pose = pose.With(_emote, _emoteTime, _model?.Crown ?? 0.55f, _figure);
             _blend = Math.Min(1, _blend + dt / BlendSeconds);
             pose = AvatarPose.Blend(_from, pose, _blend * _blend * (3 - 2 * _blend));
         }
         _pose = pose;
+        Apply(pose, emoting);
 
+        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
+            : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
+    }
+
+    private void Apply(in AvatarPose pose, bool emoting)
+    {
         Unity.SetLocalPosition(_body, pose.At);
         Turn(_body, pose.Body);
         Turn(_legL, pose.LegL);
@@ -521,8 +550,5 @@ internal sealed unsafe class RemoteAvatar
             }
             if (_thumbShown != (_emote == AvatarPose.ThumbsUp)) Show(_thumb, _thumbShown = !_thumbShown);
         }
-
-        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
-            : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
     }
 }
