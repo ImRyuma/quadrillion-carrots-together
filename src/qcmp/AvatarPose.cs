@@ -1,0 +1,323 @@
+namespace Qcmp;
+
+/// <summary>What an avatar's walk cycle is made from: the synced state, smoothed (RemoteAvatar.Update).</summary>
+internal struct AvatarMotion
+{
+    public float Time, Phase, Speed, Crouch, Air, Use, UseTime, Pitch;
+    public byte Tool;
+    public bool Holding;
+    /// <summary>The plain figure of primitives rather than one of the animals: longer legs, no tail.</summary>
+    public bool Figure;
+}
+
+/// <summary>
+/// How an avatar holds itself: turns of its joints, in degrees, computed from the player's movement and the emote.
+/// No game calls here: harness/avatarcheck compiles this file to check it and to draw it in Blender.
+/// </summary>
+internal struct AvatarPose
+{
+    public Vec3 At;       // the body, from where the player stands
+    public Vec3 Body, LegL, LegR, ArmL, ArmR, Head, View, Grip, Tail, EarL, EarR;
+    public float LegRise; // how far the legs slide up into the clothes
+    public float Skirt;   // its length, 1 = as made
+
+    public const float CrouchDrop = 0.2f, FigureCrouchDrop = 0.38f;
+
+    private static float Sin(float turns) => MathF.Sin(turns * (MathF.PI * 2f));
+
+    // ---------------------------------------------------------------- moving about
+
+    public static AvatarPose Moving(in AvatarMotion m)
+    {
+        var p = new AvatarPose { Skirt = 1f - 0.2f * m.Crouch };
+
+        // Walk cycle: stride frequency grows with speed (Phase); amplitude fades in from standstill.
+        float walk = Math.Clamp(m.Speed / 3f, 0f, 1f) * (1 - m.Air);
+        float sw = MathF.Sin(m.Phase) * (m.Speed > 6 ? 45f : 32f) * walk;
+        float bob = MathF.Abs(MathF.Cos(m.Phase)) * 0.05f * walk;
+        // The animals' legs are short: a wide stride lowers the hips instead, so the feet stay on the ground.
+        if (!m.Figure) bob = bob * 0.6f - 0.22f * (1 - MathF.Cos(sw * (MathF.PI / 180f)));
+        float breathe = MathF.Sin(m.Time * 2f) * 0.01f;
+
+        // Crouch: drop the body and lean in. The figure bends its legs; the animals' slide up into the clothes, upright.
+        float drop = (m.Figure ? FigureCrouchDrop : CrouchDrop) * m.Crouch;
+        float legBend = (m.Figure ? -55f : -12f) * m.Crouch;
+        if (!m.Figure) p.LegRise = drop;
+        p.At.Y = bob - drop + breathe;
+        float digBow = m.Use * (m.Tool == 0 ? 25f : 5f);
+        p.Body.X = 12f * m.Crouch + digBow * 0.5f + 6f * walk * (m.Speed > 6 ? 1 : 0);
+        p.LegL.X = sw + legBend - 20f * m.Air;
+        p.LegR.X = -sw + legBend + 25f * m.Air;
+        p.Tail.X = MathF.Sin(m.Time * 2.1f) * 4f - 14f * walk + 25f * m.Air;
+        p.Tail.Y = MathF.Sin(m.Time * 1.7f) * 12f + MathF.Sin(m.Phase) * 10f * walk;
+
+        // Head follows the camera pitch (positive pitch looks down).
+        float pitch = Math.Clamp(m.Pitch, -70f, 70f);
+        p.Head.X = pitch * 0.6f - digBow * 0.5f;
+        p.View.X = pitch * 0.4f;
+
+        // Arms: swing with the stride; up and out in the air; reach for the tool when holding one;
+        // a pulling/digging motion while the tool is in use.
+        float sway = MathF.Sin(m.Time * 1.6f) * 3f;
+        float armL = -sw * 0.9f - 30f * m.Air, armR = sw * 0.9f - 30f * m.Air;
+        float armLz = -6f - sway - 35f * m.Air, armRz = 6f + sway + 35f * m.Air;
+        if (m.Holding)
+        {
+            armR = -70f + pitch * 0.5f;
+            armRz = m.Figure ? -10f : 6f; // the animals' bellies are in the way
+        }
+        float cycle = MathF.Sin(m.UseTime * 9f);
+        if (m.Use > 0.01f)
+        {
+            if (m.Tool == 0)
+            {
+                // Bare hands: both hands grab low in front and tug back.
+                float pull = -75f + cycle * 18f;
+                armL += (pull - armL) * m.Use;
+                armR += (pull - armR) * m.Use;
+                armLz += (8f - armLz) * m.Use;
+                armRz += (-8f - armRz) * m.Use;
+            }
+            else
+            {
+                armR += cycle * 20f * m.Use;
+                armL += (-55f - armL) * m.Use;
+            }
+        }
+        p.ArmL = new Vec3(armL, 0, armLz);
+        p.ArmR = new Vec3(armR, 0, armRz);
+        // The grip undoes the arm's pitch so the tool keeps facing the view direction, plus a swing while in use.
+        p.Grip = new Vec3(-armR + pitch * 0.6f + cycle * 15f * m.Use, 0, -armRz);
+        return p;
+    }
+
+    // ---------------------------------------------------------------- emotes
+
+    public const byte Wave = 1, Dance = 2, Clap = 3, Laugh = 4, Sit = 5, Sad = 6, ThumbsUp = 7, HighFive = 8, Pat = 9, Hug = 10, Give = 11, Patted = 12;
+    public const byte LastEmote = Patted;
+
+    public static bool Loops(byte emote) => emote is Dance or Sit or Sad;
+
+    /// <summary>How long an emote that plays once lasts, in seconds.</summary>
+    public static float Seconds(byte emote) => emote switch
+    {
+        Wave => 2f, Clap => 1.9f, Laugh => 2.2f, ThumbsUp => 1.8f, HighFive => 1.3f, Give => 1.8f, _ => 2.4f,
+    };
+
+    /// <summary>Which eyes to show: 0 open, 1 shut with joy, 2 shut with sorrow.</summary>
+    public static int Eyes(byte emote) => emote switch { 0 or Wave or Sit or Give or Pat => 0, Sad => 2, _ => 1 };
+
+    /// <summary>0 before a, 1 after b, smooth between.</summary>
+    private static float Ease(float t, float a, float b)
+    {
+        t = Math.Clamp((t - a) / (b - a), 0f, 1f);
+        return t * t * (3 - 2 * t);
+    }
+
+    private static float Mix(float a, float b, float k) => a + (b - a) * k;
+
+    /// <summary>The same pose in the middle of an emote, t seconds in. crown: AvatarData.Look.Crown.</summary>
+    /// <remarks>High five, pat and hug are made for two avatars 1.2 m apart, facing each other.</remarks>
+    public AvatarPose With(byte emote, float t, float crown, bool figure)
+    {
+        var p = this;
+        float side;
+        switch (emote)
+        {
+            case Wave:
+                p.Body.Z -= 3f;
+                p.Head.Z -= 7f;
+                p.Tail.Y += Sin(t * 1.5f) * 14f;
+                p.EarL.Z = p.EarR.Z = Sin(t * 2.2f) * 5f;
+                p.Reach(false, new Vec3(0.44f + 0.10f * Sin(t * 2.2f), 1.14f, 0.10f));
+                break;
+
+            case Dance: // two beats a second: step from side to side, one paw up, then the other
+                side = Sin(t);
+                p.At = new Vec3(0.07f * side, 0.045f * MathF.Abs(side), 0);
+                p.LegRise = 0;
+                p.Body = new Vec3(2f, 16f * side, -7f * side);
+                p.LegL = new Vec3(-32f * MathF.Max(0, side), 0, 0);
+                p.LegR = new Vec3(-32f * MathF.Max(0, -side), 0, 0);
+                p.Head = new Vec3(4f * Sin(t * 2f), -6f * side, 11f * side);
+                p.Tail = new Vec3(8f, -28f * side, 0);
+                p.EarL.X = p.EarR.X = 9f * Sin(t * 2f - 0.15f);
+                p.Reach(false, Vec3.Lerp(new Vec3(0.34f, 0.70f, 0.33f), new Vec3(0.42f, 1.17f, 0.12f), 0.5f + 0.5f * side));
+                p.Reach(true, Vec3.Lerp(new Vec3(-0.34f, 0.70f, 0.33f), new Vec3(-0.42f, 1.17f, 0.12f), 0.5f - 0.5f * side));
+                break;
+
+            case Clap:
+                float open = 0.5f + 0.5f * MathF.Cos(t * 3.2f * MathF.PI * 2f);
+                p.At.Y += 0.012f * open;
+                p.Head.X += 3f - 5f * open;
+                p.Tail.Y += Sin(t * 1.6f) * 14f;
+                p.Reach(false, new Vec3(0.060f + 0.15f * open, 0.86f, 0.40f));
+                p.Reach(true, new Vec3(-0.060f - 0.15f * open, 0.86f, 0.40f));
+                break;
+
+            case Laugh:
+                float shake = Sin(t * 5f);
+                p.At.Y += 0.012f * MathF.Abs(shake);
+                p.Body.X += -6f + 2.5f * shake;
+                p.Head.X += -10f + 3f * shake;
+                p.Tail.Y += Sin(t * 2.5f) * 12f;
+                p.EarL.X = p.EarR.X = -8f + 4f * shake;
+                p.Reach(false, new Vec3(0.13f, 0.63f, 0.36f));
+                p.Reach(true, new Vec3(-0.13f, 0.60f, 0.36f));
+                break;
+
+            case Sit:
+                p.At = new Vec3(0, -0.315f, 0);
+                p.LegRise = 0;
+                p.Skirt = 0.80f;
+                p.Body = new Vec3(-3f + 0.8f * Sin(t * 0.3f), 0, 0);
+                p.LegL = new Vec3(-84f, -11f, 0);
+                p.LegR = new Vec3(-84f, 11f, 0);
+                p.Head = new Vec3(p.Head.X + 2f * Sin(t * 0.3f), 0, 5f * Sin(t * 0.17f));
+                p.Tail = new Vec3(6f, 16f * Sin(t * 0.35f), 0);
+                p.EarL.Z = p.EarR.Z = 3f * Sin(t * 0.35f);
+                p.Reach(false, new Vec3(0.22f, 0.53f, 0.28f));
+                p.Reach(true, new Vec3(-0.22f, 0.53f, 0.28f));
+                break;
+
+            case Sad:
+                float sob = MathF.Max(0, Sin(t * 0.45f)) * Sin(t * 2.6f);
+                p.At = new Vec3(0, -0.02f + 0.010f * sob, 0);
+                p.Body = new Vec3(7f + 1.5f * sob, 0, 0);
+                p.Head = new Vec3(22f + 2.5f * sob, 5f * Sin(t * 0.25f), 0);
+                p.Tail = new Vec3(-32f, 4f * Sin(t * 0.25f), 0);
+                p.EarL = new Vec3(-14f, 0, 48f + 3f * sob);
+                p.EarR = new Vec3(-14f, 0, -48f - 3f * sob);
+                p.Reach(false, new Vec3(0.085f, 0.56f, 0.36f));
+                p.Reach(true, new Vec3(-0.085f, 0.56f, 0.36f));
+                break;
+
+            case ThumbsUp:
+                float push = Ease(t, 0.15f, 0.35f) + 0.4f * Ease(t, 0.3f, 0.4f) * (1 - Ease(t, 0.4f, 0.55f));
+                p.Body.Y -= 8f * push;
+                p.Head = new Vec3(p.Head.X + 5f * Ease(t, 0.4f, 0.55f) * (1 - Ease(t, 0.6f, 0.8f)), 8f, -8f);
+                p.Tail.Y += Sin(t * 1.5f) * 14f;
+                p.Reach(false, new Vec3(0.17f, Mix(0.70f, 0.90f, push), 0.42f));
+                break;
+
+            case HighFive: // the paws meet at 0.45 s
+                float swing = Ease(t, 0.25f, 0.45f), back = Ease(t, 0.8f, 1.15f);
+                float near = swing * (1 - back);
+                p.At = new Vec3(p.At.X, p.At.Y + 0.05f * near, 0.135f * near);
+                p.LegRise -= 0.05f * near;
+                p.Body.Y += Mix(16f, -28f, swing) * (1 - back);
+                p.Head.Y = 14f * near;
+                p.Tail.Y += Sin(t * 2f) * 14f;
+                p.ReachFrom(false, Vec3.Lerp(new Vec3(0.40f, 1.12f, -0.05f), new Vec3(0, 1.13f, 0.527f), swing));
+                break;
+
+            case Pat: // on tiptoe, the right paw strokes the other's bowed head
+                float up = Ease(t, 0.05f, 0.40f) * (1 - Ease(t, 2.05f, 2.35f));
+                p.At = new Vec3(p.At.X, p.At.Y + 0.12f * up, 0.21f * up);
+                p.LegRise -= 0.12f * up;
+                p.Body = new Vec3(p.Body.X + 2f * up, -30f * up, 0);
+                p.Head = new Vec3(12f * up, 20f * up, -6f * up);
+                p.Tail.Y += Sin(t * 1.4f) * 12f;
+                p.ReachFrom(false, new Vec3(0.13f + 0.05f * Sin(t * 1.7f), 1.262f, 0.62f));
+                break;
+
+            case Patted: // bows into it; the taller the hat, the deeper, so the paw always finds the top
+                float bow = Ease(t, 0f, 0.35f) * (1 - Ease(t, 2.05f, 2.35f));
+                float sink = (0.17f + 0.6f * (crown - 0.54f)) * bow;
+                p.At = new Vec3(p.At.X, p.At.Y - sink, 0);
+                p.LegRise += sink;
+                p.Skirt = MathF.Min(p.Skirt, 1 - 0.2f * bow);
+                p.Body = new Vec3(10f * bow, 0, 0);
+                p.Head = new Vec3(13f * bow, 0, 5f * Sin(t * 1.7f - 0.1f) * bow);
+                p.LegL.X = p.LegR.X = -10f * bow;
+                p.Tail = new Vec3(14f, 26f * Sin(t * 2.6f), 0);
+                p.EarL = new Vec3(-12f * bow, 0, 24f * bow);
+                p.EarR = new Vec3(-12f * bow, 0, -24f * bow);
+                p.Reach(false, new Vec3(0.09f, 0.68f, 0.38f));
+                p.Reach(true, new Vec3(-0.09f, 0.68f, 0.38f));
+                break;
+
+            case Hug: // a step to the left and in: chests a hand apart, heads side by side, the right arm over, the left arm under
+                float close = Ease(t, 0.05f, 0.50f) * (1 - Ease(t, 1.95f, 2.35f));
+                float squeeze = Ease(t, 0.55f, 0.8f) * (1 - Ease(t, 1.6f, 1.9f));
+                p.At = new Vec3(-0.12f * close, p.At.Y, 0.295f * close);
+                p.Body = new Vec3(-4f * close, 0, 2.5f * Sin(t * 0.8f) * squeeze);
+                p.Head = new Vec3(4f * close, -30f * close, 8f * close);
+                p.Tail.Y += Sin(t * 1.8f) * 18f;
+                p.EarL.X = p.EarR.X = -10f * close;
+                p.Reach(false, new Vec3(Mix(0.46f, 0.38f, squeeze), 0.94f, 0.40f));
+                p.Reach(true, new Vec3(Mix(-0.36f, -0.17f, squeeze), 0.70f, 0.40f));
+                break;
+
+            case Give:
+                float offer = Ease(t, 0.05f, 0.40f) * (1 - Ease(t, 1.35f, 1.75f));
+                p.At.Z += 0.06f * offer;
+                p.Body.X += 9f * offer;
+                p.Head = new Vec3(-5f * offer, 0, -5f * offer);
+                p.Tail.Y += Sin(t * 1.5f) * 12f;
+                p.Reach(false, new Vec3(0.085f, Mix(0.62f, 0.80f, offer), 0.40f));
+                p.Reach(true, new Vec3(-0.085f, Mix(0.62f, 0.80f, offer), 0.40f));
+                break;
+        }
+        if (figure)
+        {
+            // Its long legs don't fit these: it gestures standing.
+            (p.At, p.LegL, p.LegR, p.LegRise) = (At, LegL, LegR, LegRise);
+        }
+        return p;
+    }
+
+    public static AvatarPose Blend(in AvatarPose a, in AvatarPose b, float k) => new()
+    {
+        At = Vec3.Lerp(a.At, b.At, k), Body = Vec3.Lerp(a.Body, b.Body, k), LegL = Vec3.Lerp(a.LegL, b.LegL, k), LegR = Vec3.Lerp(a.LegR, b.LegR, k),
+        ArmL = Vec3.Lerp(a.ArmL, b.ArmL, k), ArmR = Vec3.Lerp(a.ArmR, b.ArmR, k), Head = Vec3.Lerp(a.Head, b.Head, k), View = Vec3.Lerp(a.View, b.View, k),
+        Grip = Vec3.Lerp(a.Grip, b.Grip, k), Tail = Vec3.Lerp(a.Tail, b.Tail, k), EarL = Vec3.Lerp(a.EarL, b.EarL, k), EarR = Vec3.Lerp(a.EarR, b.EarR, k),
+        LegRise = Mix(a.LegRise, b.LegRise, k), Skirt = Mix(a.Skirt, b.Skirt, k),
+    };
+
+    // ---------------------------------------------------------------- arms
+
+    // The right side, from build_avatars.py: hip, shoulder, and the paw from there with the arm hanging. The left mirrors it.
+    public static readonly Vec3 Hip = new(0.115f, 0.44f, 0), Shoulder = new(0.185f, 0.835f, 0), Paw = new(0.14f, -0.395f, 0.03f);
+
+    /// <summary>Points a stiff arm so its paw goes towards a point, given in the body's space.</summary>
+    private void Reach(bool left, Vec3 to)
+    {
+        float x = (left ? -to.X : to.X) - Shoulder.X, y = to.Y - Shoulder.Y, z = to.Z - Shoulder.Z;
+        float scale = MathF.Sqrt((Paw.X * Paw.X + Paw.Y * Paw.Y + Paw.Z * Paw.Z) / (x * x + y * y + z * z));
+        (x, y, z) = (x * scale, y * scale, z * scale);
+        // Euler turns around z first (out to the side), then around x (forwards and up), which keeps x.
+        float across = MathF.Sqrt(Paw.X * Paw.X + Paw.Y * Paw.Y);
+        float a = MathF.Asin(Math.Clamp(x / across, -1f, 1f));
+        float outwards = a - MathF.Atan2(Paw.X, -Paw.Y);
+        float forwards = MathF.Atan2(z, y) - MathF.Atan2(Paw.Z, -across * MathF.Cos(a));
+        if (forwards > MathF.PI / 2) forwards -= 2 * MathF.PI; // always raise the arm past the front
+        const float deg = 180f / MathF.PI;
+        if (left) ArmL = new Vec3(forwards * deg, 0, -outwards * deg);
+        else ArmR = new Vec3(forwards * deg, 0, outwards * deg);
+    }
+
+    /// <summary>Reach for a point given from where the player stands, however the body leans and turns (set those first).</summary>
+    private void ReachFrom(bool left, Vec3 to)
+    {
+        var q = Unity.Euler(Body.X, Body.Y, Body.Z);
+        Reach(left, Turn(new Quat(-q.X, -q.Y, -q.Z, q.W), new Vec3(to.X - At.X, to.Y - At.Y, to.Z - At.Z)));
+    }
+
+    /// <summary>The vector turned by a rotation.</summary>
+    public static Vec3 Turn(Quat q, Vec3 v)
+    {
+        float tx = 2 * (q.Y * v.Z - q.Z * v.Y), ty = 2 * (q.Z * v.X - q.X * v.Z), tz = 2 * (q.X * v.Y - q.Y * v.X);
+        return new(v.X + q.W * tx + q.Y * tz - q.Z * ty, v.Y + q.W * ty + q.Z * tx - q.X * tz, v.Z + q.W * tz + q.X * ty - q.Y * tx);
+    }
+
+    /// <summary>Where a paw is, from where the player stands.</summary>
+    public readonly Vec3 PawAt(bool left)
+    {
+        float s = left ? -1 : 1;
+        var arm = left ? ArmL : ArmR;
+        var p = Turn(Unity.Euler(arm.X, arm.Y, arm.Z), new Vec3(Paw.X * s, Paw.Y, Paw.Z));
+        p = Turn(Unity.Euler(Body.X, Body.Y, Body.Z), new Vec3(p.X + Shoulder.X * s, p.Y + Shoulder.Y, p.Z + Shoulder.Z));
+        return new Vec3(p.X + At.X, p.Y + At.Y, p.Z + At.Z);
+    }
+}
