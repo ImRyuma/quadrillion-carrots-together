@@ -875,7 +875,6 @@ def _wait_until(pred, timeout: float, interval: float = 0.3):
 
 from tests_movers import *  # noqa: E402,F401,F403  robots, drones, creatures, boxes, flying carrots
 from tests_interactables import *  # noqa: E402,F401,F403  doors, coin piles, sell points, teleports, great gates, safes
-from tests_avatar import *  # noqa: E402,F401,F403  other players' figures, scene probe
 
 
 
@@ -1174,3 +1173,4 @@ def test_purchases(keep: bool = False) -> bool:
 from tests_safety import *  # noqa: E402,F401,F403  reconnecting, bad settings, mod off, install/uninstall
 from tests_chat import *  # noqa: E402,F401,F403  chat and versions
 from tests_release import *  # noqa: E402,F401,F403  propellers, robots collecting drops, big joins, big field gaps, hatches
+from tests_avatar import *  # noqa: E402,F401,F403  other players' figures, scene probe
