@@ -152,6 +152,7 @@ public static unsafe class Mod
                 catch (Exception e) { Log.Error("multiplayer panel unavailable", e); }
             }
             else Session.InitSavesOnly(_cfg);
+            if (_cfg.Role != "off") Mods.LoadEnabled(_modDir); // before the first Hello, which says which mods run
             _ready = true;
             Log.Info("boot complete");
         }
@@ -250,6 +251,7 @@ public static unsafe class Mod
         }
 
         _control?.Pump();
+        Mods.Tick();
         if (_cfg.Role != "off")
         {
             Session.Tick(_scene);
@@ -479,6 +481,7 @@ public static unsafe class Mod
                     w.WriteEndObject();
                 }
                 Tweaks.WriteState(w);
+                Mods.WriteState(w);
                 if (LivePlayer() != 0) Sync.WriteState(w);
                 if (_cfg.Role != "off") { Session.WriteState(w); Chat.WriteState(w); }
                 return true;

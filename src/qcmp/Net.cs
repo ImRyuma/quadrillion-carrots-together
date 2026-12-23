@@ -84,6 +84,8 @@ internal sealed class Net : IDisposable
     public string HostVersion { get; private set; } = "";
     /// <summary>Client: the host turned us away because our mod doesn't fit its own: the host's version, else empty.</summary>
     public string RejectedBy { get; private set; } = "";
+    /// <summary>Client: how our mods differ from the host's, which is why it turned us away ("" = they don't).</summary>
+    public string ModMismatch { get; private set; } = "";
 
     /// <summary>Client, main thread: connected again after losing the host. Argument: the host is a new session
     /// (it restarted) rather than the same one we lost.</summary>
@@ -209,10 +211,10 @@ internal sealed class Net : IDisposable
             foreach (var pkt in _hostLink.Flush(NowMs)) Send(_hostEp, pkt);
         }
 
-        if (!IsHost && MyId == 0 && NowMs - _lastHelloMs > 1000)
+        if (!IsHost && MyId == 0 && ModMismatch.Length == 0 && NowMs - _lastHelloMs > 1000)
         {
             _lastHelloMs = NowMs;
-            Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); }));
+            Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); w.Write(Mods.SetHash()); }));
         }
 
         List<Peer>? gone = null;
@@ -284,6 +286,14 @@ internal sealed class Net : IDisposable
                     Send(ep, Build(MsgType.Reject, w => { w.Write(ProtocolVersion); w.Write(Mod.Version); }));
                     return;
                 }
+                if (!r.ReadBytes(32).AsSpan().SequenceEqual(Mods.SetHash()))
+                {
+                    if (_resetSentMs.TryGetValue(ep, out var last) && NowMs - last < 3000) return;
+                    _resetSentMs[ep] = NowMs;
+                    Log.Warn($"net: {name} at {_transport.Describe(ep)} doesn't have the same mods: turned away");
+                    Send(ep, Build(MsgType.Reject, w => { w.Write(ProtocolVersion); w.Write(Mod.Version); Mods.WriteHostList(w); }));
+                    return;
+                }
                 var peer = PeerAt(ep);
                 if (peer == null)
                 {
@@ -337,9 +347,16 @@ internal sealed class Net : IDisposable
             }
             case MsgType.Reject when !IsHost:
             {
-                if (ep != _hostEp) return;
+                if (ep != _hostEp || MyId != 0) return;
                 r.ReadByte();
                 var hostVersion = r.ReadString();
+                if (r.BaseStream.Position < r.BaseStream.Length) // the same version, but other mods: this is the host's list
+                {
+                    RejectedBy = hostVersion;
+                    ModMismatch = Mods.ParseMismatch(r);
+                    Log.Warn("net: turned away: " + ModMismatch.Replace("\n", " / "));
+                    break;
+                }
                 if (RejectedBy != hostVersion) Log.Warn($"net: the host has QCMP {hostVersion}, we have {Mod.Version}: it won't let us in");
                 RejectedBy = hostVersion;
                 break;

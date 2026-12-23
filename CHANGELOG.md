@@ -1,14 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (unreleased)
 
-Everyone needs this version: it doesn't play together with 1.1.4 or older.
+For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't play together with 1.1.4 or older.
+
+- New: **Mods** in the Multiplayer panel, a small mod loader. Put .zip mods in `QCMP\mods`, turn them on or off in the
+  game and restart it. They must be made for this loader (docs/MODS.md); BepInEx mods don't work. A new or changed mod
+  is always off until you turn it on.
+- New: the host only lets in players who run the same mods. Anyone else is told which ones are missing, turned off,
+  different or too many.
 
 - New: **Options** in the Multiplayer panel, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
   earned, prices (upgrades, robots, sell points), tool damage, mandragora toughness, player speed and robot speed. In
   multiplayer the host's values count for everyone. Coins won or saved this way stay in the host's saved world.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
+- Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.
+- Fixed: going back to the main menu after a friend's game could crash if you had a save of your own.
+- Safer: a hostile host or player can no longer overwrite .json files, pass for someone else, break the wallet with an
+  invalid amount, or make the game use up its memory in the ways we found.
 
 ## 1.1.4 (2026-12-16)
 

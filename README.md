@@ -112,6 +112,15 @@ values in between (with a point: `1.5`).
   there, also after you turn the options off. Copy your save first if that matters to you.
 - An option a game update broke shows "not available" and does nothing; the log says why.
 
+## Mods
+
+The **Mods** page of the Multiplayer panel lists the .zip files in `QCMP\mods` (its **Open mods folder** button opens
+it). Turn a mod on or off there and restart the game. Only turn on mods you trust: a mod can do anything on your PC.
+Mods must be made for this loader ([docs/MODS.md](docs/MODS.md) says how); BepInEx and MelonLoader mods don't work.
+
+Everyone in a game needs the same mods as the host. Whoever has others is turned away, and the panel says which ones
+are missing, turned off, different or not on the host. Mods are never downloaded or sent to anyone.
+
 ## When something goes wrong
 
 - **Lost connection:** after 15 seconds without hearing from each other (`timeout` in `qcmp.ini`), the game

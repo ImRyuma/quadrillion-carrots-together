@@ -138,7 +138,12 @@ internal static unsafe partial class Menu
         var items = new List<(string label, Action action)>();
         string status;
         var net = Session.Net;
-        if (_view is View.Difficulty or View.Multiplayer && Session.PendingLobby == 0)
+        if (_view == View.Mods && Session.PendingLobby == 0)
+        {
+            status = Mods.Page(items, MaxButtons - 1);
+            items.Add(("Back", Back));
+        }
+        else if (_view is View.Difficulty or View.Multiplayer && Session.PendingLobby == 0)
         {
             status = OptionsPanel(items, net);
         }
@@ -168,7 +173,7 @@ internal static unsafe partial class Menu
                     : "Host this world and invite your Steam friends.";
                 items.Add(("Host a game", () => _view = View.HostChoice));
                 if (inMenu) items.Add(("Join by IP address", () => _view = View.Join));
-                foreach (var (_, name, lobby) in Session.Friends.Take(MaxButtons - 1 - items.Count)) // one for Options
+                foreach (var (_, name, lobby) in Session.Friends.Take(MaxButtons - 2 - items.Count)) // two for Options and Mods
                     items.Add(($"Join {name}", () => Session.Join(lobby, name)));
                 break;
             case Session.Phase.CreatingLobby:
@@ -203,7 +208,10 @@ internal static unsafe partial class Menu
         }
 
         if (_view == View.Main && Session.PendingLobby == 0 && Session.State is Session.Phase.Idle or Session.Phase.Hosting or Session.Phase.Client)
+        {
             items.Add(("Options", () => _view = View.Difficulty));
+            items.Add(("Mods", () => _view = View.Mods));
+        }
         if (net != null && !net.IsHost && net.Connected && net.HostVersion != Mod.Version)
             status += $"\nThe host has mod version {(net.HostVersion.Length > 0 ? net.HostVersion : "older than 1.0")}, you have {Mod.Version}.";
         SetText(_status, ref _statusText, status);
@@ -230,7 +238,7 @@ internal static unsafe partial class Menu
 
     // ---------------------------------------------------------------- hosting and joining by IP address
 
-    private enum View { Main, HostChoice, Join, Difficulty, Multiplayer }
+    private enum View { Main, HostChoice, Join, Difficulty, Multiplayer, Mods }
     private static View _view = View.Main;
 
     /// <summary>Test hook and the address box's click: start typing the host's address.</summary>
@@ -264,6 +272,7 @@ internal static unsafe partial class Menu
                        (inMenu ? "\nStart or continue a game: friends join your world." : "");
             }
             items.Add(("Leave", Session.Leave));
+            if (!net.Connected && net.ModMismatch.Length > 0) return net.ModMismatch;
             if (Session.LastError.Length > 0 && !net.Connected) return Session.LastError;
             return !net.Connected ? (net.RejectedBy.Length > 0 ? Mismatch(net, Session.HostName) : $"Connecting to {Session.HostName}...")
                 : Sync.JoinStatus switch
@@ -337,7 +346,7 @@ internal static unsafe partial class Menu
         return status;
     }
 
-    private static string Mismatch(Net net, string host) =>
+    private static string Mismatch(Net net, string host) => net.ModMismatch.Length > 0 ? net.ModMismatch :
         $"{host} has multiplayer mod version {net.RejectedBy} and you have {Mod.Version}: everyone needs the same version. " +
         "Update with the newest QCMP-Setup.exe.";
 
