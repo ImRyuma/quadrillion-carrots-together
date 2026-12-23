@@ -13,6 +13,7 @@ internal enum MsgType : byte
     Ack = 7,       // cumulative ack: seq
     Reset = 8,     // host -> unknown sender: "I don't know you (any more), say Hello again"
     Reject = 9,    // host -> client: protoVersion, host mod version (the client's mod doesn't fit)
+    Look = 10,     // any, every second and when it changes: playerId, how its animal is dressed; host relays
     Stream = 20,   // unreliable world state stream (moving boxes, robots, ...): origin, payload; host relays
 }
 
@@ -34,6 +35,7 @@ internal sealed class Peer
     public ulong? EndPoint;          // host side: transport address of this client
     public PlayerState Last;
     public bool HasState;
+    public Look? Look;               // null until its first Look message
     public long LastHeardMs;
     public ReliableLink Link = new(); // host side: reliable channel to this client
 }
@@ -44,7 +46,7 @@ internal sealed class Peer
 /// </summary>
 internal sealed class Net : IDisposable
 {
-    public const byte ProtocolVersion = 10; // 10: the host's gameplay options; 9: wallet total sent as a double (game build 27552034); 8: game update of December 2026, explosion sound flag; 7: events packed several to a datagram; 6: robot beacon; 3: chat, inventory events moved to 30/31; 4: compressed world; 5: box table with places, how each dug carrot left the ground
+    public const byte ProtocolVersion = 11; // 11: looks; 10: the host's gameplay options; 9: wallet total sent as a double (game build 27552034); 8: game update of December 2026, explosion sound flag; 7: events packed several to a datagram; 6: robot beacon; 3: chat, inventory events moved to 30/31; 4: compressed world; 5: box table with places, how each dug carrot left the ground
     public const int MaxClients = 16;
     /// <summary>Host: how many of them may play at once (max_players, without the host).</summary>
     public static int ClientLimit = MaxClients;
@@ -217,6 +219,17 @@ internal sealed class Net : IDisposable
             Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); w.Write(Mods.SetHash()); }));
         }
 
+        if (Connected && (NowMs - _lookSentMs >= 1000 || Wardrobe.Own != _lookSent))
+        {
+            (_lookSentMs, _lookSent) = (NowMs, Wardrobe.Own);
+            if (IsHost)
+            {
+                Broadcast(LookPacket(0, _lookSent), except: null);
+                foreach (var p in Peers.Values) if (p.Look is { } worn) Broadcast(LookPacket(p.Id, worn), except: p);
+            }
+            else Send(_hostEp, LookPacket(MyId, _lookSent));
+        }
+
         List<Peer>? gone = null;
         foreach (var p in Peers.Values)
             if (NowMs - p.LastHeardMs > TimeoutMs) (gone ??= new()).Add(p);
@@ -230,7 +243,10 @@ internal sealed class Net : IDisposable
             LoseHost("lost the host (nothing heard for " + TimeoutMs / 1000 + " s), re-handshaking");
     }
 
-    private long _lastStateFromHostMs;
+    private long _lastStateFromHostMs, _lookSentMs;
+    private Look _lookSent;
+
+    private static byte[] LookPacket(byte id, Look look) => Build(MsgType.Look, w => { w.Write(id); w.Write(Wardrobe.Bytes(look)); });
 
     /// <summary>Client: the session with the host is gone; keep saying Hello until it answers again.</summary>
     private void LoseHost(string why)
@@ -388,6 +404,19 @@ internal sealed class Net : IDisposable
                     _lastStateFromHostMs = NowMs;
                     Apply(GetOrAdd(s.Id), s);
                 }
+                break;
+            }
+            case MsgType.Look:
+            {
+                var id = r.ReadByte();
+                if (Wardrobe.From(r.ReadBytes(Look.Size + 1)) is not { } look) return;
+                if (IsHost)
+                {
+                    if (PeerAt(ep) is not { } peer || peer.Id != id || peer.Look == look) return;
+                    peer.Look = look;
+                    Broadcast(LookPacket(id, look), except: peer);
+                }
+                else if (ep == _hostEp && Peers.TryGetValue(id, out var peer)) peer.Look = look;
                 break;
             }
             case MsgType.Event:

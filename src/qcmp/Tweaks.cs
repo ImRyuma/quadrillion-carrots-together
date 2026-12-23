@@ -116,10 +116,14 @@ internal static class Tweaks
         foreach (var (i, v) in changes) _own[i] = v;
         if (!ChatOn) { Chat.Lines.Clear(); Chat.Revision++; }
         Refresh();
-        if (!save) return;
+        if (save) Save(changes.Select(c => (Option.All[c.option].Key, Option.Text(c.value))));
+    }
+
+    public static void Save(IEnumerable<(string key, string value)> changes)
+    {
         try
         {
-            Config.SetValues(_ini, changes.Select(c => (Option.All[c.option].Key, Option.Text(c.value))));
+            Config.SetValues(_ini, changes);
             SaveError = "";
         }
         catch (Exception e)

@@ -139,6 +139,7 @@ public static unsafe class Mod
             if (_cfg.Role != "off")
             {
                 Tweaks.Init(_cfg, Path.Combine(_modDir, "qcmp.ini"));
+                Wardrobe.Init(_cfg);
                 Emotes.OpenKey = _cfg.EmoteKey;
                 Session.Init(_cfg, _modDir);
                 try
@@ -257,6 +258,7 @@ public static unsafe class Mod
         {
             Session.Tick(_scene);
             Menu.Tick(_scene, frame);
+            Menu.PreviewTick();
             Menu.ChatTick();
         }
 
@@ -390,7 +392,7 @@ public static unsafe class Mod
         }
         foreach (var peer in net.Peers.Values)
         {
-            bool show = inGame && peer.HasState && (peer.Last.Flags & 1) != 0;
+            bool show = inGame && peer is { HasState: true, Look: not null } && (peer.Last.Flags & 1) != 0;
             Avatars.TryGetValue(peer.Id, out var av);
             if (av != null && !av.Alive)
             {
@@ -408,11 +410,11 @@ public static unsafe class Mod
             }
             if (av == null)
             {
-                // Everyone gets another animal until players can choose theirs.
-                av = RemoteAvatar.Create(peer.Id, (byte)(peer.Id % RemoteAvatar.ModelCount));
+                av = RemoteAvatar.Create(peer.Id, peer.Look!.Value);
                 Avatars[peer.Id] = av;
                 if (Emotes.Node.Looping.TryGetValue(peer.Id, out var emote)) av.PlayEmote(emote); // still sitting or dancing
             }
+            av.SetLook(peer.Look!.Value);
             av.Update(peer.Last, dt, local);
             av.UpdateTag(peer.Name, camera);
         }
@@ -456,6 +458,7 @@ public static unsafe class Mod
                     w.WriteString("role", _net.IsHost ? "host" : "client");
                     w.WriteBoolean("connected", _net.Connected);
                     w.WriteNumber("my_id", _net.MyId);
+                    w.WriteString("look", Wardrobe.Text(Wardrobe.Own));
                     w.WriteNumber("packets_in", _net.PacketsIn);
                     w.WriteNumber("packets_out", _net.PacketsOut);
                     w.WriteBoolean("lost", _net.Lost);
@@ -472,6 +475,7 @@ public static unsafe class Mod
                         w.WriteString("name", peer.Name);
                         if (peer.Version.Length > 0) w.WriteString("version", peer.Version);
                         w.WriteBoolean("has_state", peer.HasState);
+                        if (peer.Look is { } worn) w.WriteString("look", Wardrobe.Text(worn));
                         w.WriteBoolean("in_game", (peer.Last.Flags & 1) != 0);
                         w.WriteVec("pos", peer.Last.Pos);
                         w.WriteNumber("yaw", peer.Last.Yaw);
@@ -485,6 +489,7 @@ public static unsafe class Mod
                             w.WriteNumber("avatar_tool", av.Tool);
                             w.WriteNumber("tool_parts", av.ToolParts);
                             w.WriteString("name_tag", av.TagText);
+                            w.WriteString("avatar_look", Wardrobe.Text(av.Look));
                         }
                         w.WriteEndObject();
                     }
@@ -568,10 +573,9 @@ public static unsafe class Mod
                 w.WriteBoolean("equipped", ok);
                 return true;
             }
-            case "avatar_model":
-                // {"cmd":"avatar_model","player":1,"model":4}: see another player as another animal, on this copy only.
-                if (!Avatars.TryGetValue(req.GetProperty("player").GetByte(), out var figure)) { w.WriteString("error", "not here"); return false; }
-                figure.SetModel(req.GetProperty("model").GetByte());
+            case "wear": // {"cmd":"wear","look":"4 0 0 0 0 0"}: as if chosen on the Character tab
+                if (Wardrobe.Parse(req.GetProperty("look").GetString()!) is not { } look) { w.WriteString("error", "not a look"); return false; }
+                Wardrobe.Wear(look);
                 return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);

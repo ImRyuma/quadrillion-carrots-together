@@ -90,6 +90,12 @@ The same works from settings alone, without the panel:
 - Over the internet the host forwards UDP port 1234 (or uses a VPN such as Tailscale/ZeroTier).
 - `role = off` (or the `QCMP_DISABLE` environment variable) turns the mod off.
 
+## Your character
+
+Everyone is an animal in farm clothes. The **Character** tab of the Multiplayer screen changes yours: which animal, its
+coat, the colours of its clothes and eyes, and an accessory, or **Surprise me** for anything at all. A figure beside it
+shows the result, and the other players see it at once, also in the middle of a game. `look` in `qcmp.ini` keeps it.
+
 ## Options
 
 The Multiplayer screen has them on two tabs, **Difficulty** and **Options**. Everything is saved in `QCMP\qcmp.ini`,

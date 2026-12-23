@@ -6,7 +6,7 @@ import time
 
 import qc
 import winshot
-from tests import HOST_CTRL, _check, _log, _start_client, _start_host, _wait
+from tests import CLIENT_CTRL, HOST_CTRL, _check, _log, _start_client, _start_host, _wait
 
 ENTER, ESC, SPACE = 0x0D, 0x1B, 0x20
 
@@ -51,7 +51,12 @@ def test_menu(keep: bool = False) -> bool:
         key(ENTER, 1.2)
         ok &= _check(_mp(c)["panel_open"], "S and Enter in the main menu open the Multiplayer screen")
         key(winshot.at("E"), 0.8)
-        ok &= _check(_mp(c)["panel_tab"] == "Difficulty", f"E goes to the next tab ({_mp(c)['panel_tab']})")
+        ok &= _check(_mp(c)["panel_tab"] == "Character", f"E goes to the next tab ({_mp(c)['panel_tab']})")
+        c.call("wear", look="0 0 0 0 0 0")
+        key(winshot.at("D"), 0.8)
+        ok &= _check(shown("Character: Cat (female)"), "D on Character: the next one")
+        shot("character")
+        key(winshot.at("E"), 0.8)
         key(winshot.at("D"), 0.8)
         ok &= _check(shown("Difficulty: Hard") and own("tweaks") == 1 and own("price_multiplier") == 1.5, "D on Difficulty: from Normal to Hard")
         shot("hard")
@@ -103,15 +108,72 @@ def test_menu(keep: bool = False) -> bool:
         c.call("teleport", pos=[at[0], at[1] + 0.3, at[2] + 2.2])
         c.call("look", yaw=180, pitch=0)
         time.sleep(1.5)
-        for model in range(6):
-            h.call("avatar_model", player=1, model=model)
+        for i, look in enumerate(("0 0 0 0 0 0", "1 3 4 1 2 6", "2 4 9 3 1 2", "3 0 0 0 0 7", "4 2 12 2 4 5", "5 7 1 11 3 1")):
+            c.call("wear", look=look)
+            seen = lambda: next(p.get("avatar_look") for p in h.call("state")["net"]["peers"] if p["id"] == 1)
+            ok &= _check(bool(_wait(lambda: seen() == look, 3)), f"the host sees the client's new look at once ({look})")
             time.sleep(0.4)
-            shot(f"figure{model}")
+            shot(f"figure{i}")
         for emote, wait in ((1, 0.8), (2, 1.0), (5, 1.0)):
             c.call("emote", id=emote)
             time.sleep(wait)
             shot(f"emote{emote}")
             time.sleep(1)
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e!r}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+            time.sleep(1)
+        ini.write_bytes(before)
+    _log("PASS" if ok else "FAIL")
+    return ok
+
+
+def test_looks(keep: bool = False) -> bool:
+    """How players dress reaches everyone: at once, through the host to other clients, and to those who join later.
+    Three copies in the main menu, no real keys."""
+    ok = True
+    ini = qc.GAME_DIR / "QCMP" / "qcmp.ini"
+    before = ini.read_bytes()
+    qc.kill_all()
+    time.sleep(1)
+
+    def start(role, port, tag, **env):
+        qc.launch(role, port, tag, width=640, height=360, extra_env=env)
+        ctl = qc.Ctl(port).connect(120)
+        ctl.wait_for(lambda s: s.get("scene") == "Menu", f"{tag} main menu", timeout=120)
+        return ctl
+
+    def look(ctl, player):
+        return next((p.get("look") for p in ctl.call("state")["net"]["peers"] if p["id"] == player), None)
+
+    def sees(ctl, player, want, within=4.0):
+        return bool(_wait(lambda: look(ctl, player) == want, within))
+
+    try:
+        h = start("host", HOST_CTRL, "looks-host", QCMP_LOOK="1 0 3 0 0 0")
+        a = start("client", CLIENT_CTRL, "looks-a", QCMP_JOIN="0", QCMP_LOOK="2 1 0 0 0 0")
+        ok &= _check(sees(h, 1, "2 1 0 0 0 0", 20), "the host sees how the client is dressed")
+        a.call("wear", look="3 2 5 0 1 4")
+        began = time.perf_counter()
+        while look(h, 1) != "3 2 5 0 1 4" and time.perf_counter() - began < 5:
+            time.sleep(0.01)
+        took = time.perf_counter() - began
+        ok &= _check(took < 0.5, f"a change is there at once ({took * 1000:.0f} ms)")
+        b = start("client", CLIENT_CTRL + 1, "looks-b", QCMP_JOIN="0", QCMP_LOOK="5 0 0 0 0 0")
+        ok &= _check(sees(b, 1, "3 2 5 0 1 4", 20), "someone who joins later sees the look chosen before")
+        ok &= _check(sees(a, 2, "5 0 0 0 0 0"), "the first client sees the newcomer")
+        ok &= _check(sees(a, 0, "1 0 3 0 0 0") and sees(b, 0, "1 0 3 0 0 0"), "both see the host")
+        a.call("wear", look="0 1 0 2 0 7")
+        ok &= _check(sees(b, 1, "0 1 0 2 0 7", 1), "a change goes through the host to the other client")
+        try:
+            refused = "error" in a.call("wear", look="1 2")
+        except Exception:  # noqa: BLE001  the harness raises on an error reply
+            refused = True
+        a.call("wear", look="200 99 99 99 99 99")
+        ok &= _check(refused and sees(h, 1, "0 0 0 0 0 0"), "nonsense is refused, unknown choices become the default")
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False

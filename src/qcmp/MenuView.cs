@@ -11,7 +11,7 @@ namespace Qcmp;
 internal static unsafe partial class Menu
 {
     private const string ScreenId = "QCMP_Multiplayer"; // the game's screens go by the name of their object
-    private static readonly string[] GameTabs = ["Game", "Display", "Graphics", "Audio"]; // the copied tabs, one for each of ours
+    private static readonly string[] GameTabs = ["Game", "Display", "Graphics", "Audio", "Controls"]; // the copied tabs, one for each of ours
 
     /// <summary>One line on the screen: a copy of one of the game's controls.</summary>
     private sealed class Widget
@@ -22,9 +22,9 @@ internal static unsafe partial class Menu
         public int Value = -1;
     }
 
-    private static readonly List<Widget>[] _widgets = [[], [], [], []]; // per tab
-    private static readonly nint[] _contents = new nint[4], _panels = new nint[4], _statusTexts = new nint[4]; // gchandles
-    private static readonly string[] _statusShown = ["", "", "", ""];
+    private static readonly List<Widget>[] _widgets = [[], [], [], [], []]; // per tab
+    private static readonly nint[] _contents = new nint[5], _panels = new nint[5], _statusTexts = new nint[5]; // gchandles
+    private static readonly string[] _statusShown = ["", "", "", "", ""];
     private static nint _screen, _tabScreen, _workshop, _switchSample, _choiceSample, _buttonSample; // gchandles
     private static readonly nint[] _entries = new nint[2]; // gchandles: our button in the main menu and in the pause menu
 
@@ -406,6 +406,8 @@ internal static unsafe partial class Menu
             _statusShown[tab] = "";
             _widgets[tab].Clear();
         }
+        try { BuildPreview(Unity.GameObjectTransform(Il2Cpp.Target(_panels[(int)Tab.Character]))); }
+        catch (Exception e) { _previewBroken = true; Log.Error("character preview (left out)", e); }
         var canvas = Il2Cpp.Invoke(Il2Cpp.Method(_rtClass, "get_parent", 0), original);
         Unity.SetParent(t, canvas, false);
         int order = Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_getSibling, original)) + 1;

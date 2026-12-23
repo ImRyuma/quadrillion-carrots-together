@@ -64,6 +64,7 @@ internal sealed class Config
     public int TimeoutSec = 15;           // silence after which another player (or the host) counts as gone
     public float[] Options = Option.Defaults(); // the panel's Options, in the order of Option.All
     public char EmoteKey = 'B';         // the letter that opens the emote picker
+    public string Look = "";              // how this player's animal is dressed (Wardrobe.Text), "" = never chosen
     public string Warning = "";           // a problem with the settings, logged at startup
 
     public static Config Load(string dir)
@@ -76,7 +77,7 @@ internal sealed class Config
             foreach (var line in File.ReadAllLines(ini))
                 if (ParseLine(line) is var (key, from, to)) values[key] = line[from..to];
         }
-        foreach (var key in new[] { "role", "host", "port", "control_port", "name", "send_rate", "tag", "window", "save_dir", "join", "timeout", "save_all", "emote_key" }
+        foreach (var key in new[] { "role", "host", "port", "control_port", "name", "send_rate", "tag", "window", "save_dir", "join", "timeout", "save_all", "emote_key", "look" }
                      .Concat(Option.All.Select(o => o.Key)))
         {
             var env = Environment.GetEnvironmentVariable("QCMP_" + key.ToUpperInvariant());
@@ -103,6 +104,7 @@ internal sealed class Config
             if (v.Length == 1 && char.IsAsciiLetter(v[0])) c.EmoteKey = char.ToUpperInvariant(v[0]);
             else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"emote_key = '{v}' in qcmp.ini isn't a letter from A to Z: using {c.EmoteKey}";
         }
+        if (values.TryGetValue("look", out v)) c.Look = v;
         if (values.TryGetValue("join", out v)) c.AutoJoin = v is not ("0" or "off" or "false");
         // A client's world comes from the host, so keep it away from the player's own single-player save.
         if (c.SaveDir.Length == 0 && c.Role == "client") c.SaveDir = Path.Combine(dir, "client-save");

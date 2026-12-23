@@ -5,7 +5,7 @@ namespace Qcmp;
 
 /// <summary>
 /// The in-game Multiplayer screen, opened with a "Multiplayer" button in the game's main menu and pause menu: play with
-/// friends, options, mods. This file says what's on it; MenuView.cs makes it out of the game's own Settings screen.
+/// friends, how you look, options, mods. This file says what's on it; MenuView.cs makes it out of the game's own Settings screen.
 /// </summary>
 internal static unsafe partial class Menu
 {
@@ -15,7 +15,7 @@ internal static unsafe partial class Menu
     private const float CardEdge = 60; // the game's popup picture has that much empty room around the card, for its shadow
     private static readonly Unity.Color Dark = new(0.224f, 0.365f, 0.247f); // the game's text on light backgrounds
 
-    private enum Tab { Play, Difficulty, Options, Mods }
+    private enum Tab { Play, Character, Difficulty, Options, Mods }
     private enum View { Main, HostChoice, Join } // steps of the Play tab
     private enum Kind { Button, Switch, Choice }
 
@@ -56,6 +56,7 @@ internal static unsafe partial class Menu
             var net = Session.Net;
             _status = _tab switch
             {
+                Tab.Character => CharacterTab(),
                 Tab.Difficulty => DifficultyTab(net),
                 Tab.Options => OptionsTab(),
                 Tab.Mods => ModsTab(),
@@ -97,6 +98,15 @@ internal static unsafe partial class Menu
         bool onOff = o is { Multiplier: false, Max: 1 };
         _rows.Add(new(onOff ? Kind.Switch : Kind.Choice, o.Label, steps.Select(o.Show).ToArray(), Array.IndexOf(steps, own),
             i => Tweaks.Choose(option, steps[i])));
+    }
+
+    private static string CharacterTab()
+    {
+        var own = Wardrobe.Own;
+        foreach (var part in Wardrobe.Parts)
+            _rows.Add(new(Kind.Choice, part.Label, part.Choices(own), part.Get(own), i => Wardrobe.Wear(part.With(Wardrobe.Own, (byte)i))));
+        AddButton("Surprise me", Wardrobe.WearRandom);
+        return Saved("This is how the others see you. They see a change right away.");
     }
 
     private static string DifficultyTab(Net? net)
