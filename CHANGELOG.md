@@ -22,7 +22,7 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - New: other players are animals in farm clothes (cat, rabbit or wolf, each as a male and a female) that walk, jump and
   play the emotes. The **Character** tab changes how you look, with a preview; the others see it at once.
 - New: you see your own animal in first person, alone or with friends: its paws hold the tools, its body is there when
-  you look down, on a chair and in the intro. "See your own body" in the options turns it off.
+  you look down. Cutscenes stay as they were. "See your own body" in the options turns it off.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
 - Changed: a **Multiplayer** button in the main menu and the pause menu opens a screen that works like the game's own
   Settings, with tabs to play, for the difficulty, options and mods. It replaces the panel in the corner.

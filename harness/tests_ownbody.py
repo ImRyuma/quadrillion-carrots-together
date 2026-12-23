@@ -1,4 +1,4 @@
-"""The player's own animal in first person: in the intro, on the chair, standing and holding each tool.
+"""The player's own animal in first person: standing and holding each tool, but not in the cutscenes.
 One copy, control port only: no real keys. Pictures go to runs/ownbody."""
 
 import time
@@ -25,32 +25,20 @@ def test_ownbody(keep: bool = False) -> bool:
         shot = lambda name: winshot.capture_png(win, str(qc.RUNS / "ownbody" / f"{name}.png"))
         _new_game(h, "ownbody")
         h.wait_for(lambda s: s["scene"] == "Intro", "the intro", timeout=60)
-        began, sat, seen, reach = time.time(), 0, 0, 0
-        while (s := h.call("state"))["scene"] == "Intro":
-            b = s.get("own_body")
-            seen += bool(b and b["head_hidden"] and b["eye_gap"] < 0.1)
-            sat = max(sat, b["sit"] if b else 0)
-            reach = max(reach, b["reach"] if b else 0)
-            shot(f"intro-{time.time() - began:04.1f}")
-            time.sleep(0.7)
-        ok &= _check(seen >= 15, f"the body is under the camera through the intro ({seen} of the looks at it)")
-        ok &= _check(sat == 1, "it sits down in the armchair")
-        ok &= _check(reach == 1, "it reaches for the television")
-        reach = 0
-        for i in range(8):
-            reach = max(reach, (body() or {"reach": 0})["reach"])
-            shot(f"wake-{i}")
-            time.sleep(0.7)
-        ok &= _check(reach > 0.9, "it stretches when it wakes up")
-        b = body()
-        ok &= _check(b and b["sit"] == 1 and b["head_hidden"] and b["eye_gap"] < 0.1, f"it sits on the chair of the game's start: {b}")
+        seen = looks = 0
+        while (s := h.call("state"))["scene"] == "Intro" or not s["player"]["sitting"]:
+            seen, looks = seen + bool(s.get("own_body")), looks + 1
+            time.sleep(0.2)
+        for i in range(35):  # waking up, then looking around from the chair
+            if i > 30:
+                h.call("look", pitch=60)
+            seen, looks = seen + bool(body()), looks + 1
+            time.sleep(0.2)
         shot("chair")
-        for pitch in (30, 60, -40):
-            h.call("look", pitch=pitch)
-            time.sleep(0.5)
-            shot(f"chair{pitch}")
+        ok &= _check(seen == 0 and looks > 60, f"no body in the intro and on the chair after it ({seen} of {looks} looks)")
         h.call("stand")
-        ok &= _check(bool(_wait(lambda: body()["sit"] == 0, 5)), "it stands up with the player")
+        ok &= _check(bool(_wait(body, 5, 0.05)) and body()["sit"] == 0 and body()["eye_gap"] < 0.03, "it is there once the player stands")
+        shot("stood")
         time.sleep(1.5)
         b, feet = body(), h.call("state")["player"]["pos"]
         ok &= _check(abs(b["pos"][1] - feet[1]) < 0.02 and b["eye_gap"] < 0.03, f"standing, its feet are on the ground and its eyes at the camera: {b}")
@@ -88,7 +76,7 @@ def test_ownbody(keep: bool = False) -> bool:
             shot(f"tool-{tool}-down")
         h.call("wear", look="7 1 0 0 0 0")
         time.sleep(0.5)
-        ok &= _check(body()["look"].startswith("7 1") and body()["head_hidden"], "it changes with the look chosen")
+        ok &= _check(body()["look"].startswith("7 1"), "it changes with the look chosen")
         shot("lynx")
         h.call("tweaks", set={"own_body": 0})
         ok &= _check(bool(_wait(lambda: body() is None, 2)), "turned off, it goes")

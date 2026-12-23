@@ -5,12 +5,12 @@ namespace Qcmp;
 /// <summary>
 /// The player's own animal, seen in first person: the game shows only the held tool. It is placed right after the game
 /// has placed the camera and moved the tools (CinemachineBrain.LateUpdate), so it never lags behind them. The head only
-/// casts its shadow, since the camera is inside it, except in cutscenes that film from elsewhere. In the intro and on a
-/// chair the body goes where the game's camera does: there the camera is all there is of the player.
+/// casts its shadow, since the camera is inside it. Cutscenes stay as the game made them, without it: the intro, waking
+/// up on the chair after it, and any that films from elsewhere.
 /// </summary>
 internal static unsafe class OwnBody
 {
-    private const float StandingEye = 1.7f, IntroEye = 1.83f; // metres above the ground, measured in the game
+    private const float StandingEye = 1.7f; // metres above the ground, measured in the game
 
     /// <summary>
     /// Where the right paw holds each tool: the part, seen from the tool's object, a point in metres along that part's
@@ -26,24 +26,22 @@ internal static unsafe class OwnBody
         ("Held Boomerang", new(0, 0, 0), 0),
     ];
 
-    private static nint _lateUpdateOrig, _cameraMain, _cameraFov, _find, _getLayer, _activeInHierarchy, _currentChair;
+    private static nint _lateUpdateOrig, _cameraMain, _getName, _activeInHierarchy, _currentChair;
     private static int _chairCameraOff, _chairRestOff, _toolsHiddenOff;
     private static RemoteAvatar? _body;
     private static byte _id, _gesture;
-    private static float _sit, _hands, _reach, _last;
+    private static float _sit, _hands, _last;
     private static Vec3 _seat;   // the direction the chair faces
-    private static int _frame, _layer;
-    private static bool _broken, _headHidden;
+    private static int _frame;
+    private static bool _broken;
     private static float _eyeGap, _pawGap = -1; // for the tests
 
     public static void Init()
     {
         const string core = "UnityEngine.CoreModule", game = "Assembly-CSharp";
         _cameraMain = Il2Cpp.Method(Il2Cpp.Class(core, "UnityEngine", "Camera"), "get_main", 0);
-        _cameraFov = Il2Cpp.Method(Il2Cpp.Class(core, "UnityEngine", "Camera"), "get_fieldOfView", 0);
+        _getName = Il2Cpp.Method(Il2Cpp.Class(core, "UnityEngine", "Object"), "get_name", 0);
         var go = Il2Cpp.Class(core, "UnityEngine", "GameObject");
-        _find = Il2Cpp.Method(go, "Find", 1);
-        _getLayer = Il2Cpp.Method(go, "get_layer", 0);
         _activeInHierarchy = Il2Cpp.Method(go, "get_activeInHierarchy", 0);
         var chair = Il2Cpp.Class(game, "QuadrillionCarrots", "Chair");
         _chairCameraOff = Il2Cpp.FieldOffset(chair, "_camera");
@@ -86,86 +84,53 @@ internal static unsafe class OwnBody
         _last = now;
 
         nint player = Mod.LivePlayer(), main;
-        if (player == 0 || !Tweaks.OwnBody || Mod.Scene is not ("World" or "Intro") || (main = Il2Cpp.Invoke(_cameraMain, 0)) == 0)
+        if (player == 0 || !Tweaks.OwnBody || Mod.Scene != "World" || (main = Il2Cpp.Invoke(_cameraMain, 0)) == 0)
         {
             Remove();
             return;
         }
         var view = Unity.ComponentTransform(main);
-        Vec3 camera = Unity.GetPosition(view), eye = camera, ahead = Level(Unity.GetRotation(view));
+        Vec3 camera = Unity.GetPosition(view);
         var (flags, tool) = Mod.LocalFlags(player);
-        bool intro = Mod.Scene == "Intro", sitting, filmed = false;
-        float floor;
-        int layer = 0;
-        if (intro)
+        var chair = Il2Cpp.Invoke(_currentChair, player);
+        bool sitting = chair != 0;
+        nint head = Unity.Find(Unity.ComponentTransform(player), "Body/PlayerCamera");
+        if (sitting)
         {
-            var chair = Il2Cpp.Invoke(_find, 0, Il2Cpp.NewString("Home/Cutscene_Start/Chair"));
-            if (chair == 0) { Remove(); return; }
-            var t = Unity.GameObjectTransform(chair);
-            var at = Unity.GetPosition(t);
-            floor = at.Y;
-            layer = Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_getLayer, chair)); // the intro's camera only films its own
-            _seat = AvatarPose.Turn(Unity.GetRotation(t), new Vec3(1, 0, 0));
-            sitting = Flat(at, camera) < 0.45f;
-            (flags, tool) = ((byte)Mod.StateFlags.InGame, 255);
+            _seat = Level(*(Quat*)(chair + _chairRestOff));
+            head = Unity.ComponentTransform(*(nint*)(chair + _chairCameraOff));
         }
-        else
+        var own = Unity.GetPosition(head);
+        // Coming back takes a camera that has arrived. The chair the player wakes up on is "Chair", the others are benches.
+        if (own.DistanceTo(camera) > (_body == null ? 0.3f : 1.5f) || (sitting && Il2Cpp.ReadString(Il2Cpp.Invoke(_getName, chair)) == "Chair"))
         {
-            floor = Unity.GetPosition(Unity.ComponentTransform(player)).Y;
-            var chair = Il2Cpp.Invoke(_currentChair, player);
-            sitting = chair != 0;
-            nint head = Unity.Find(Unity.ComponentTransform(player), "Body/PlayerCamera");
-            if (sitting)
-            {
-                _seat = Level(*(Quat*)(chair + _chairRestOff));
-                head = Unity.ComponentTransform(*(nint*)(chair + _chairCameraOff));
-            }
-            var own = Unity.GetPosition(head);
-            filmed = own.DistanceTo(camera) > 1.5f;
-            if (filmed || (!sitting && _sit < 0.01f)) eye = own; // not the camera itself: explosions shake it
-            float yaw = Mod.Yaw(player) * (MathF.PI / 180f);
-            ahead = new Vec3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
+            Remove();
+            return;
         }
+        var eye = !sitting && _sit < 0.01f ? own : camera; // standing, not the camera itself: explosions shake it
+        float yaw = Mod.Yaw(player) * (MathF.PI / 180f), floor = Unity.GetPosition(Unity.ComponentTransform(player)).Y;
 
         byte id = Session.Net?.MyId ?? 0;
-        if (_body is { Alive: false } || _id != id || _layer != layer) Remove();
-        if (_body == null)
-        {
-            _body = RemoteAvatar.Make(_id = id, Wardrobe.Own, _layer = layer);
-            Log.Info($"own body in {Mod.Scene}, layer {layer}");
-            (_sit, _hands, _reach, _headHidden) = (sitting ? 1 : 0, 0, 0, false);
-        }
+        if (_body is { Alive: false } || _id != id) Remove();
+        bool made = _body == null;
+        if (made) (_sit, _hands) = (sitting ? 1 : 0, 0);
+        _body ??= RemoteAvatar.Make(_id = id, Wardrobe.Own, 0);
         var was = _body.Look;
         _body.SetLook(Wardrobe.Own);
-        if (_headHidden == filmed || was != _body.Look) _body.ShadowOnlyHead(_headHidden = !filmed);
+        if (made || was != _body.Look) _body.ShadowOnlyHead();
 
         _sit = Math.Clamp(_sit + (sitting ? dt : -dt) * 2.5f, 0, 1);
         float sit = _sit * _sit * (3 - 2 * _sit);
-        var facing = Vec3.Lerp(ahead, _seat, sit);
+        var facing = Vec3.Lerp(new Vec3(MathF.Sin(yaw), 0, MathF.Cos(yaw)), _seat, sit);
         float turn = MathF.Atan2(facing.X, facing.Z) * (180f / MathF.PI);
-        _body.UpdateOwn(eye, floor, turn, intro ? IntroEye : StandingEye, sit, flags, dt);
-        _eyeGap = filmed ? -1 : _body.EyeAt().DistanceTo(eye);
+        _body.UpdateOwn(eye, floor, turn, StandingEye, sit, flags, dt);
+        _eyeGap = _body.EyeAt().DistanceTo(eye);
 
         // The paws: around the tool, or out in front to pull carrots by hand and to carry a propeller.
         _pawGap = -1;
         var look = Unity.GetRotation(view);
         Vec3 InView(float right, float up, float forward) => Add(camera, AvatarPose.Turn(look, new Vec3(right, up, forward)));
-        // The game's two scenes on a chair look over the player: the animal reaches for the television that draws it in
-        // (the view widens then), and stretches when it wakes up under the sky.
-        bool drawnIn = intro && Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(_cameraFov, main)) > 53 && ahead.X > 0.9f;
-        bool waking = !intro && sitting && AvatarPose.Turn(look, new Vec3(0, 0, 1)).Y > 0.8f;
-        _reach = Math.Clamp(_reach + (drawnIn || waking ? dt : -dt), 0, 1);
-        if (_reach > 0)
-        {
-            float slow = MathF.Sin(now * (intro ? 3f : 1.3f)), k = _reach * _reach * (3 - 2 * _reach);
-            foreach (int side in (int[])[-1, 1])
-            {
-                if (intro) _body.HoldAt(side < 0, InView(0.2f * side, -0.2f + 0.02f * slow * side, 0.62f), _body.ShoulderAt(side < 0), k);
-                else _body.HoldAt(side < 0, InView((0.3f + 0.05f * slow) * side, -0.1f + 0.06f * slow, 0.42f), InView(0.55f * side, -0.5f, -0.1f), k);
-            }
-            return;
-        }
-        bool busy = sit > 0.5f || filmed || _body.Emote is not (0 or AvatarPose.Wave or AvatarPose.ThumbsUp);
+        bool busy = sit > 0.5f || _body.Emote is not (0 or AvatarPose.Wave or AvatarPose.ThumbsUp);
         bool pulling = tool == 0 && (flags & (byte)Mod.StateFlags.UsingTool) != 0, carrying = tool == Sync.ToolPropeller;
         if (_body.Emote != 0) _gesture = _body.Emote; // these two are beside or below what the player sees: shown in front
         else if (pulling || carrying) _gesture = 0;
@@ -207,8 +172,6 @@ internal static unsafe class OwnBody
 
     private static Vec3 Add(Vec3 a, Vec3 b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
 
-    private static float Flat(Vec3 a, Vec3 b) => new Vec3(a.X, 0, a.Z).DistanceTo(new Vec3(b.X, 0, b.Z));
-
     /// <summary>The way someone faces who looks along q, even straight up or down.</summary>
     private static Vec3 Level(Quat q)
     {
@@ -222,10 +185,8 @@ internal static unsafe class OwnBody
         w.WriteStartObject("own_body");
         w.WriteVec("pos", body.Pos);
         w.WriteNumber("sit", _sit);
-        w.WriteBoolean("head_hidden", _headHidden);
         w.WriteNumber("eye_gap", _eyeGap);
         w.WriteNumber("paw_gap", _pawGap);
-        w.WriteNumber("reach", _reach);
         w.WriteNumber("emote", body.Emote);
         w.WriteString("look", Wardrobe.Text(body.Look));
         w.WriteEndObject();
@@ -323,12 +284,12 @@ internal sealed unsafe partial class RemoteAvatar
         a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y, a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
         a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W, a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z);
 
-    /// <summary>Shows only the shadow of the head and what it wears, or all of it again.</summary>
-    public void ShadowOnlyHead(bool only)
+    /// <summary>Shows only the shadow of the head and what it wears.</summary>
+    public void ShadowOnlyHead()
     {
         InitTools();
-        int mode = only ? 3 : 1; // ShadowCastingMode.ShadowsOnly, On
+        int shadowsOnly = 3; // ShadowCastingMode
         var set = Il2Cpp.Method(_rendererClass, "set_shadowCastingMode", 1);
-        foreach (var r in ComponentsInChildren(Unity.ComponentGameObject(_head), _meshRendererClass)) Il2Cpp.Invoke(set, r, (nint)(&mode));
+        foreach (var r in ComponentsInChildren(Unity.ComponentGameObject(_head), _meshRendererClass)) Il2Cpp.Invoke(set, r, (nint)(&shadowsOnly));
     }
 }
