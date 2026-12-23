@@ -26,7 +26,7 @@ internal static unsafe partial class Sync
 
     private static void FieldTick()
     {
-        if (_net == null || !_net.IsHost || WorldBusy()) return;
+        if (_net == null || !_net.IsHost) return;
         float now = Unity.RealTime;
         if (now < _nextFieldCheck) return;
         _nextFieldCheck = now + 5f;

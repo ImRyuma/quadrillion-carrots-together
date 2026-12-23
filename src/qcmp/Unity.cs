@@ -25,9 +25,15 @@ internal static unsafe class Unity
     private static nint _component_get_transform, _gameobject_get_transform, _transform_get_position,
         _transform_set_position, _transform_get_rotation, _transform_set_rotation, _transform_set_localScale,
         _transform_set_localPosition, _transform_SetParent, _object_set_name, _object_Destroy, _gameobject_CreatePrimitive,
-        _gameobject_GetComponent, _time_get_frameCount, _time_get_realtimeSinceStartup, _application_Quit,
-        _scenemanager_GetActiveScene, _scene_GetNameInternal, _quaternion_Euler, _gameobject_SetActive,
-        _object_op_Implicit, _object_FindAnyObjectByType, _screen_get_width, _screen_get_height, _screen_SetResolution;
+        _gameobject_GetComponent, _application_Quit,
+        _scenemanager_GetActiveScene, _scene_GetNameInternal, _gameobject_SetActive,
+        _object_FindAnyObjectByType, _screen_get_width, _screen_get_height, _screen_SetResolution;
+
+    // Called straight through their code pointer (as hooks do): il2cpp_runtime_invoke allocates a box for every result,
+    // and these run hundreds of times a frame. Only for methods that cannot throw: nothing catches an exception here.
+    private static delegate* unmanaged<nint, nint, byte> _object_op_Implicit;
+    private static delegate* unmanaged<nint, int> _time_get_frameCount;
+    private static delegate* unmanaged<nint, float> _time_get_realtimeSinceStartup;
 
     private static nint _colliderType;
 
@@ -41,7 +47,6 @@ internal static unsafe class Unity
         var app = Il2Cpp.Class(Core, "UnityEngine", "Application");
         var sceneManager = Il2Cpp.Class(Core, "UnityEngine.SceneManagement", "SceneManager");
         var scene = Il2Cpp.Class(Core, "UnityEngine.SceneManagement", "Scene");
-        var quaternion = Il2Cpp.Class(Core, "UnityEngine", "Quaternion");
 
         _component_get_transform = Il2Cpp.Method(component, "get_transform", 0);
         _gameobject_get_transform = Il2Cpp.Method(gameObject, "get_transform", 0);
@@ -57,31 +62,26 @@ internal static unsafe class Unity
         _transform_SetParent = Il2Cpp.Method(transform, "SetParent", 2);
         _object_set_name = Il2Cpp.Method(obj, "set_name", 1);
         _object_Destroy = Il2Cpp.Method(obj, "Destroy", 1);
-        _object_op_Implicit = Il2Cpp.Method(obj, "op_Implicit", 1);
+        _object_op_Implicit = (delegate* unmanaged<nint, nint, byte>)Il2Cpp.MethodPointer(Il2Cpp.Method(obj, "op_Implicit", 1));
         var screen = Il2Cpp.Class(Core, "UnityEngine", "Screen");
         _screen_get_width = Il2Cpp.Method(screen, "get_width", 0);
         _screen_get_height = Il2Cpp.Method(screen, "get_height", 0);
         _screen_SetResolution = Il2Cpp.Method(screen, "SetResolution", "System.Int32", "System.Int32", "UnityEngine.FullScreenMode");
         _object_FindAnyObjectByType = Il2Cpp.Method(obj, "FindAnyObjectByType", "System.Type");
-        _time_get_frameCount = Il2Cpp.Method(time, "get_frameCount", 0);
-        _time_get_realtimeSinceStartup = Il2Cpp.Method(time, "get_realtimeSinceStartup", 0);
+        _time_get_frameCount = (delegate* unmanaged<nint, int>)Il2Cpp.MethodPointer(Il2Cpp.Method(time, "get_frameCount", 0));
+        _time_get_realtimeSinceStartup = (delegate* unmanaged<nint, float>)Il2Cpp.MethodPointer(Il2Cpp.Method(time, "get_realtimeSinceStartup", 0));
         _application_Quit = Il2Cpp.Method(app, "Quit", 0);
         _scenemanager_GetActiveScene = Il2Cpp.Method(sceneManager, "GetActiveScene", 0);
         _scene_GetNameInternal = Il2Cpp.Method(scene, "GetNameInternal", 1);
-        _quaternion_Euler = Il2Cpp.Method(quaternion, "Euler", 3);
 
         _colliderType = Il2Cpp.TypeObject(Il2Cpp.Class("UnityEngine.PhysicsModule", "UnityEngine", "Collider"));
     }
 
-    public static int FrameCount => Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_time_get_frameCount, 0));
-    public static float RealTime => Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(_time_get_realtimeSinceStartup, 0));
+    public static int FrameCount => _time_get_frameCount(0);
+    public static float RealTime => _time_get_realtimeSinceStartup(0);
 
     /// <summary>Unity's overloaded bool operator: false for destroyed objects.</summary>
-    public static bool Alive(nint unityObject)
-    {
-        if (unityObject == 0) return false;
-        return Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_object_op_Implicit, 0, unityObject)) != 0;
-    }
+    public static bool Alive(nint unityObject) => unityObject != 0 && _object_op_Implicit(unityObject, 0) != 0;
 
     public static string ActiveSceneName()
     {
@@ -106,8 +106,14 @@ internal static unsafe class Unity
         Il2Cpp.Invoke(_transform_SetParent, transform, parent, (nint)(&b));
     }
 
-    public static Quat Euler(float x, float y, float z) =>
-        Il2Cpp.UnboxValue<Quat>(Il2Cpp.Invoke(_quaternion_Euler, 0, (nint)(&x), (nint)(&y), (nint)(&z)));
+    /// <summary>Quaternion.Euler: degrees, turned around z, then x, then y.</summary>
+    public static Quat Euler(float x, float y, float z)
+    {
+        var (sx, cx) = MathF.SinCos(x * (MathF.PI / 360f));
+        var (sy, cy) = MathF.SinCos(y * (MathF.PI / 360f));
+        var (sz, cz) = MathF.SinCos(z * (MathF.PI / 360f));
+        return new(cy * sx * cz + sy * cx * sz, sy * cx * cz - cy * sx * sz, cy * cx * sz - sy * sx * cz, cy * cx * cz + sy * sx * sz);
+    }
 
     public enum Primitive { Sphere = 0, Capsule = 1, Cylinder = 2, Cube = 3, Plane = 4, Quad = 5 }
 
@@ -207,7 +213,16 @@ internal static unsafe class Unity
     public static nint AddComponent(nint go, nint klass) { InitExtra(); return Il2Cpp.Invoke(_goAddComponent, go, Il2Cpp.TypeObject(klass)); }
     public static nint GetComponent(nint go, nint klass) => Il2Cpp.Invoke(_gameobject_GetComponent, go, Il2Cpp.TypeObject(klass));
     public static nint ComponentGameObject(nint component) { InitExtra(); return Il2Cpp.Invoke(_componentGetGameObject, component); }
-    public static nint Find(nint transform, string path) { InitExtra(); return Il2Cpp.Invoke(_transformFind, transform, Il2Cpp.NewString(path)); }
+    private static readonly Dictionary<string, nint> PathHandles = new();
+
+    /// <summary>Transform.Find. The path's string object is kept for good, so pass constant paths only.</summary>
+    public static nint Find(nint transform, string path)
+    {
+        InitExtra();
+        if (!PathHandles.TryGetValue(path, out var h)) PathHandles[path] = h = Il2Cpp.Pin(Il2Cpp.NewString(path));
+        return Il2Cpp.Invoke(_transformFind, transform, Il2Cpp.Target(h));
+    }
+
     public static void SetLocalRotation(nint transform, Quat q) { InitExtra(); Il2Cpp.Invoke(_transformSetLocalRotation, transform, (nint)(&q)); }
 
     public static void Quit() => Il2Cpp.Invoke(_application_Quit, 0);

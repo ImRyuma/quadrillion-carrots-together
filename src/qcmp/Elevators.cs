@@ -72,32 +72,28 @@ internal static unsafe partial class Sync
         _behaviourGetEnabled = Il2Cpp.Method(Il2Cpp.Class("UnityEngine.CoreModule", "UnityEngine", "Behaviour"), "get_enabled", 0);
     }
 
-    /// <summary>The world's elevators by a hash of their save key.</summary>
-    private static List<(uint key, string id, nint el)> Elevators()
+    /// <summary>The world's elevators by a hash of their save key (id: that key, the game's string object).</summary>
+    private static List<(uint key, nint id, nint el)> Elevators()
     {
-        var res = new List<(uint, string, nint)>();
+        var res = new List<(uint, nint, nint)>();
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
         if (world == 0) return res;
         if (world != _liftWorld) { _liftWorld = world; Lifts.Clear(); _hatchesOpen.Clear(); _hatchesSeeded = false; }
         foreach (var (k, v) in DictEntries(*(nint*)(world + _wsElevatorsOff)))
         {
-            if (!Unity.Alive(v)) continue;
-            var id = Il2Cpp.ReadString(k) ?? "";
-            res.Add((Fnv32(id), id, v));
+            if (Unity.Alive(v)) res.Add((Fnv32(Il2Cpp.Chars(k)), k, v));
         }
         return res;
     }
 
-    private static List<(uint key, string id, nint hatch)> Hatches()
+    private static List<(uint key, nint id, nint hatch)> Hatches()
     {
-        var res = new List<(uint, string, nint)>();
+        var res = new List<(uint, nint, nint)>();
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
         if (world == 0) return res;
         foreach (var (k, v) in DictEntries(*(nint*)(world + _wsHatchesOff)))
         {
-            if (!Unity.Alive(v)) continue;
-            var id = Il2Cpp.ReadString(k) ?? "";
-            res.Add((Fnv32(id), id, v));
+            if (Unity.Alive(v)) res.Add((Fnv32(Il2Cpp.Chars(k)), k, v));
         }
         return res;
     }
@@ -121,7 +117,7 @@ internal static unsafe partial class Sync
 
     private static void ElevatorTick()
     {
-        if (_net == null || WorldBusy()) return;
+        if (_net == null) return;
         var net = _net;
         float now = Unity.RealTime;
         var lifts = Elevators();
@@ -138,10 +134,8 @@ internal static unsafe partial class Sync
                 s.Known = cur;
                 s.Pending = cur;
                 s.PendingUntil = now + 2f;
-                bool enabled = LiftEnabled(el);
-                Send(EvElevatorCall, w => { w.Write(key); w.Write((byte)cur); w.Write(enabled); });
-                ElevatorCallsSent++;
-                Log.Info($"elevator {id}: called to floor {cur} here, asking the host");
+                CallElevator(key, cur, LiftEnabled(el));
+                Log.Info($"elevator {Il2Cpp.ReadString(id)}: called to floor {cur} here, asking the host");
             }
             if (s.HostIndex < 0) continue;
             if (s.Pending >= 0 && (s.HostIndex == s.Pending || now >= s.PendingUntil)) s.Pending = -1;
@@ -177,12 +171,26 @@ internal static unsafe partial class Sync
         net.SendStream(ms.ToArray());
     }
 
+    // The sends below are methods of their own so that the ticks don't allocate their closures for every object, every frame.
+    private static void CallElevator(uint key, int floor, bool enabled)
+    {
+        Send(EvElevatorCall, w => { w.Write(key); w.Write((byte)floor); w.Write(enabled); });
+        ElevatorCallsSent++;
+    }
+
+    private static void AnnounceHatch(string id)
+    {
+        SendWorld(EvHatchOpened, w => w.Write(id));
+        HatchesSent++;
+        Log.Info($"elevator hatch {id} opened here");
+    }
+
     /// <summary>
     /// Client: our copy moves itself; it only gets moved when it is far off the host's (more than a few metres, which
     /// a ride with the same floor never gets to), e.g. right after joining. Small differences close by themselves as
     /// both copies settle on the same floor. Moving it under a riding player is rare and only ever one step.
     /// </summary>
-    private static void Reconcile(string id, nint el, Lift s, float now)
+    private static void Reconcile(nint id, nint el, Lift s, float now)
     {
         if (now - s.HostSeenAt > 2f) return;
         var rb = LiftBody(el);
@@ -195,7 +203,7 @@ internal static unsafe partial class Sync
         Il2Cpp.Invoke(_rbSetVel, rb, (nint)(&v));
         Unity.SetPosition(Unity.ComponentTransform(el), p);
         ElevatorSnaps++;
-        Log.Info($"elevator {id}: {off:0.0} m off the host's, moved to {p}");
+        Log.Info($"elevator {Il2Cpp.ReadString(id)}: {off:0.0} m off the host's, moved to {p}");
     }
 
     private static void OnElevatorStream(byte origin, BinaryReader r)
@@ -221,12 +229,8 @@ internal static unsafe partial class Sync
     {
         foreach (var (key, id, h) in Hatches())
         {
-            if (*(byte*)(h + _hatchIsOpenOff) == 0 || _hatchesOpen.Contains(key)) continue;
-            _hatchesOpen.Add(key);
-            if (!_hatchesSeeded) continue; // open in the saved world
-            SendWorld(EvHatchOpened, w => w.Write(id));
-            HatchesSent++;
-            Log.Info($"elevator hatch {id} opened here");
+            if (*(byte*)(h + _hatchIsOpenOff) == 0 || !_hatchesOpen.Add(key)) continue;
+            if (_hatchesSeeded) AnnounceHatch(Il2Cpp.ReadString(id) ?? ""); // else it was open in the saved world
         }
         _hatchesSeeded = true;
     }
@@ -236,7 +240,7 @@ internal static unsafe partial class Sync
         if (kind == EvHatchOpened)
         {
             var id = r.ReadString();
-            var h = Hatches().FirstOrDefault(x => x.id == id).hatch;
+            var h = Hatches().FirstOrDefault(x => Il2Cpp.ReadString(x.id) == id).hatch;
             if (h == 0) { Log.Warn($"elevator hatch '{id}' not found"); return true; }
             _hatchesOpen.Add(Fnv32(id));
             if (*(byte*)(h + _hatchIsOpenOff) == 0)
@@ -258,7 +262,7 @@ internal static unsafe partial class Sync
         if (Lifts.TryGetValue(key, out var s)) s.Known = Floor(el);
         _nextElevatorStream = 0; // tell everyone right away
         ElevatorCallsApplied++;
-        Log.Info($"elevator {lid}: a player called it to floor {index}");
+        Log.Info($"elevator {Il2Cpp.ReadString(lid)}: a player called it to floor {index}");
         return true;
     }
 
@@ -273,7 +277,7 @@ internal static unsafe partial class Sync
                 {
                     var rb = LiftBody(el);
                     w.WriteStartObject();
-                    w.WriteString("id", id);
+                    w.WriteString("id", Il2Cpp.ReadString(id));
                     w.WriteNumber("floor", Floor(el));
                     w.WriteNumber("floors", FloorCount(el));
                     w.WriteBoolean("moving", LiftMoving(el));
@@ -296,7 +300,7 @@ internal static unsafe partial class Sync
                 foreach (var (_, id, h) in Hatches())
                 {
                     w.WriteStartObject();
-                    w.WriteString("id", id);
+                    w.WriteString("id", Il2Cpp.ReadString(id));
                     w.WriteBoolean("open", *(byte*)(h + _hatchIsOpenOff) != 0);
                     w.WriteEndObject();
                 }
@@ -312,7 +316,7 @@ internal static unsafe partial class Sync
             {
                 // {"cmd":"hatch_open","id":"..."}: open an elevator hatch here (ElevatorHatch.Open, what the game calls).
                 var id = req.GetProperty("id").GetString();
-                var h = Hatches().FirstOrDefault(x => x.id == id).hatch;
+                var h = Hatches().FirstOrDefault(x => Il2Cpp.ReadString(x.id) == id).hatch;
                 if (h == 0) { w.WriteString("error", $"hatch '{id}' not found"); return false; }
                 Il2Cpp.Invoke(_hatchOpen, h);
                 w.WriteBoolean("open", *(byte*)(h + _hatchIsOpenOff) != 0);
@@ -324,7 +328,7 @@ internal static unsafe partial class Sync
                 // would (falls back to setting the floor when the elevator has none for it).
                 var id = req.GetProperty("id").GetString();
                 int floor = req.GetProperty("floor").GetInt32();
-                var el = Elevators().FirstOrDefault(x => x.id == id).el;
+                var el = Elevators().FirstOrDefault(x => Il2Cpp.ReadString(x.id) == id).el;
                 if (el == 0) { w.WriteString("error", $"elevator '{id}' not found"); return false; }
                 foreach (var (klass, elOff, tOff) in new[] { (_leverClass, _leverElevatorOff, _leverTargetOff), (_buttonClass, _buttonElevatorOff, _buttonTargetOff) })
                     foreach (var c in FindAll(klass))
