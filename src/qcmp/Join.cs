@@ -349,6 +349,9 @@ internal static unsafe partial class Sync
             case (Ev)Tweaks.EvTweaks:
                 Tweaks.Receive(origin, r);
                 return true;
+            case (Ev)EmoteNode.Event:
+                Emotes.Node.Receive(origin, payload);
+                return true;
             case Ev.WorldSnapshot:
                 if (_join != JoinState.Requested) return true;
                 _join = JoinState.Receiving;

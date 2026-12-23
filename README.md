@@ -64,6 +64,9 @@ and the pause menu (Esc).
 - Everything goes through Steam's relay network: no port forwarding, and nobody sees anyone's IP address.
 - **Chat:** press **Enter**, type, **Enter** sends (**Esc** cancels). Lines show at the bottom left for a few
   seconds, along with who joined or left. While the line is open the game ignores the keyboard and mouse.
+- **Emotes:** press **B**, then a number: wave, dance, clap, laugh, sit, sad or thumbs up. With another player in front
+  of you, also high five, pat, hug (they press **B** to agree to a high five or hug) and **Space** to give them up to 10
+  of your carrots. What they have no room for stays with you. `emote_key` in `qcmp.ini` changes the key.
 - **Versions:** everyone needs the same mod version (in the panel's title). Joining a host with another version
   says which version the host has.
 - While you play in a friend's world, saves go to `QCMP\client-save`; your own save is untouched and comes back
@@ -105,9 +108,10 @@ values in between (with a point: `1.5`).
 | `max_players` | 2 to 17 | 17 | Players in a game you host, you included. On Steam a higher number counts from the next time you host |
 | `name_tags` | 0 or 1 | 1 | Names above the other players |
 | `chat` | 0 or 1 | 1 | In-game chat |
+| `emotes` | 0 or 1 | 1 | Emotes and interactions. At 0 there is no picker, and nobody can pat or hug you or give you carrots |
 
 - In multiplayer the **host's** gameplay options count for everyone. Friends see them in their panel but can't change
-  them, and get their own back when they leave. The last three settings are each player's own.
+  them, and get their own back when they leave. The last four settings are each player's own.
 - **The coins are real:** what you earn, save or lose through the multipliers goes into the host's saved world and stays
   there, also after you turn the options off. Copy your save first if that matters to you.
 - An option a game update broke shows "not available" and does nothing; the log says why.
@@ -181,6 +185,8 @@ uninstalls with QCMP-Setup.exe in a scratch folder.
 open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
 `test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing
 changes while they're off.
+`test emotes` checks emotes, interactions and giving carrots, also when a connection drops halfway.
+`dotnet run -c Release --project harness/emotecheck` checks their messages and thousands of cut-off gifts without the game.
 `test avatar` checks the other player's figure (walk, crouch, jump, pulling, held tools) and saves screenshots of each pose.
 
 ## License

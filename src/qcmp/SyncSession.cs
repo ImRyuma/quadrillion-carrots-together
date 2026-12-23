@@ -6,6 +6,7 @@ internal static unsafe partial class Sync
     /// <summary>The session ended: forget the network and any join in progress.</summary>
     public static void Detach()
     {
+        Emotes.Stop(); // while the inventory still counts as this session's
         if (_net != null) { _net.OnEvent = null; _net.OnReconnected = null; }
         _resync = false;
         _net = null;

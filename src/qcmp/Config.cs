@@ -8,7 +8,7 @@ namespace Qcmp;
 internal sealed record Option(string Key, string Label, bool Multiplier, float Min, float Max, float Default, float[] Steps)
 {
     public const int Tweaks = 0, Coins = 1, Prices = 2, ToolDamage = 3, Toughness = 4, PlayerSpeed = 5, RobotSpeed = 6,
-        MaxPlayers = 7, NameTags = 8, Chat = 9;
+        MaxPlayers = 7, NameTags = 8, Chat = 9, Emotes = 10;
     /// <summary>The options that follow the host, and only count while Tweaks is on.</summary>
     public const int FirstGameplay = Coins, LastGameplay = RobotSpeed;
 
@@ -26,6 +26,7 @@ internal sealed record Option(string Key, string Label, bool Multiplier, float M
         new("max_players", "Players at most", false, 2, 17, 17, [2, 3, 4, 6, 8, 12, 17]),
         new("name_tags", "Names above players", false, 0, 1, 1, OffOn),
         new("chat", "Chat", false, 0, 1, 1, OffOn),
+        new("emotes", "Emotes and interactions", false, 0, 1, 1, OffOn),
     ];
 
     public static float[] Defaults() => All.Select(o => o.Default).ToArray();
@@ -55,6 +56,7 @@ internal sealed class Config
     public int WindowWidth, WindowHeight; // force windowed mode at this size (testing), 0 = leave alone
     public int TimeoutSec = 15;           // silence after which another player (or the host) counts as gone
     public float[] Options = Option.Defaults(); // the panel's Options, in the order of Option.All
+    public char EmoteKey = 'B';         // the letter that opens the emote picker
     public string Warning = "";           // a problem with the settings, logged at startup
 
     public static Config Load(string dir)
@@ -67,7 +69,7 @@ internal sealed class Config
             foreach (var line in File.ReadAllLines(ini))
                 if (ParseLine(line) is var (key, from, to)) values[key] = line[from..to];
         }
-        foreach (var key in new[] { "role", "host", "port", "control_port", "name", "send_rate", "tag", "window", "save_dir", "join", "timeout", "save_all" }
+        foreach (var key in new[] { "role", "host", "port", "control_port", "name", "send_rate", "tag", "window", "save_dir", "join", "timeout", "save_all", "emote_key" }
                      .Concat(Option.All.Select(o => o.Key)))
         {
             var env = Environment.GetEnvironmentVariable("QCMP_" + key.ToUpperInvariant());
@@ -89,6 +91,11 @@ internal sealed class Config
         if (values.TryGetValue("save_dir", out v) && v.Length > 0) { c.SaveDir = v; c.SaveDirSet = true; }
         // save_all = 0: save_dir only takes the world (as for a client in a friend's world); used by the tests.
         if (c.SaveDirSet && values.TryGetValue("save_all", out v) && v is "0" or "off" or "false") c.SaveDirSet = false;
+        if (values.TryGetValue("emote_key", out v) && v.Length > 0)
+        {
+            if (v.Length == 1 && char.IsAsciiLetter(v[0])) c.EmoteKey = char.ToUpperInvariant(v[0]);
+            else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"emote_key = '{v}' in qcmp.ini isn't a letter from A to Z: using {c.EmoteKey}";
+        }
         if (values.TryGetValue("join", out v)) c.AutoJoin = v is not ("0" or "off" or "false");
         // A client's world comes from the host, so keep it away from the player's own single-player save.
         if (c.SaveDir.Length == 0 && c.Role == "client") c.SaveDir = Path.Combine(dir, "client-save");

@@ -327,7 +327,7 @@ internal static unsafe partial class Menu
         }
         else
         {
-            var (first, last) = difficulty ? (Option.Tweaks, Option.LastGameplay) : (Option.MaxPlayers, Option.Chat);
+            var (first, last) = difficulty ? (Option.Tweaks, Option.LastGameplay) : (Option.MaxPlayers, Option.Emotes);
             for (int i = first; i <= last; i++)
             {
                 int option = i;

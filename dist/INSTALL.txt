@@ -27,6 +27,8 @@ Play
   "Join <name>" in the panel. Your own save is never touched: a friend's world is kept in QCMP\client-save.
 - Chat: press Enter, type, Enter sends (Esc cancels). Lines show at the bottom left for a few seconds; the game
   also says there when someone joins or leaves.
+- Emotes: press B, then a number. With another player in front of you there is more: high five, pat, hug, and Space
+  to give them some of your carrots. Another key: emote_key in QCMP\qcmp.ini.
 - Through Steam everything goes over Steam's relay network: no port forwarding needed.
 
 Settings are in QCMP\qcmp.ini (role = off turns multiplayer off). Logs are in QCMP\logs; please include them
