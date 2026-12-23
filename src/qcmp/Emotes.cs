@@ -97,8 +97,8 @@ internal static unsafe class Emotes
     /// <summary>A player starts (or, with 0, ends) an emote. Id 12 is the one being patted.</summary>
     public static void Show(int playerId, byte id)
     {
-        // To be connected to the avatar's PlayEmote / StopEmote.
         _shown[playerId] = id;
+        Mod.PlayEmote((byte)playerId, id);
         Log.Info($"emotes: player {playerId} plays {id}");
     }
 

@@ -18,6 +18,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   the key; "Emotes and interactions" in the options turns it all off.
 - Fixed: hosting a world that had been saved since the game started could forget the other players' stored inventories,
   and hosting two worlds in a row could mix them up.
+- New: other players are animals in farm clothes (cat, rabbit or wolf, each as a male and a female) that walk, jump and
+  play the emotes.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
 - Changed: a **Multiplayer** button in the main menu and the pause menu opens a screen that works like the game's own
   Settings, with tabs to play, for the difficulty, options and mods. It replaces the panel in the corner.

@@ -67,7 +67,7 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
 - **Emotes:** press **B**, then a number: wave, dance, clap, laugh, sit, sad or thumbs up. With another player in front
   of you, also high five, pat, hug (they press **B** to agree to a high five or hug) and **Space** to give them up to 10
   of your carrots. What they have no room for stays with you. `emote_key` in `qcmp.ini` changes the key.
-- **Versions:** everyone needs the same mod version (in the panel's title). Joining a host with another version
+- **Versions:** everyone needs the same mod version (on the Play tab). Joining a host with another version
   says which version the host has.
 - While you play in a friend's world, saves go to `QCMP\client-save`; your own save is untouched and comes back
   when you return to the main menu. **Leave** disconnects you.

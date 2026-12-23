@@ -408,12 +408,19 @@ public static unsafe class Mod
             }
             if (av == null)
             {
-                av = RemoteAvatar.Create(peer.Id);
+                // Everyone gets another animal until players can choose theirs.
+                av = RemoteAvatar.Create(peer.Id, (byte)(peer.Id % RemoteAvatar.ModelCount));
                 Avatars[peer.Id] = av;
+                if (Emotes.Node.Looping.TryGetValue(peer.Id, out var emote)) av.PlayEmote(emote); // still sitting or dancing
             }
             av.Update(peer.Last, dt, local);
             av.UpdateTag(peer.Name, camera);
         }
+    }
+
+    public static void PlayEmote(byte player, byte emote)
+    {
+        if (Avatars.TryGetValue(player, out var av) && av.Alive) av.PlayEmote(emote);
     }
 
     // ---------------- control commands (main thread) ----------------
