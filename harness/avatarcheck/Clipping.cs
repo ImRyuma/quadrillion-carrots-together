@@ -123,8 +123,25 @@ internal sealed class Clipping(AvatarData data)
         string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))}";
         return _parts.GetOrAdd(key, _ => new(() =>
         {
-            var points = on.SelectMany(p => data.Meshes[p.Mesh].Vertices.Chunk(3).Select(v => new Vector3(p.Mirrored ? -v[0] : v[0], v[1], v[2]))).Distinct().ToArray();
-            return new Part(joint, key, points, new(() => new Solid(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)))));
+            // Points all over the surface, one in every centimetre and a half: the corners alone are far apart where it is flat.
+            var points = new Dictionary<(int, int, int), Vector3>();
+            foreach (var p in on)
+            {
+                var m = data.Meshes[p.Mesh];
+                Vector3 At(int i) => new(p.Mirrored ? -m.Vertices[i * 3] : m.Vertices[i * 3], m.Vertices[i * 3 + 1], m.Vertices[i * 3 + 2]);
+                foreach (var t in m.Triangles.Chunk(3))
+                {
+                    var (a, b, c) = (At(t[0]), At(t[1]), At(t[2]));
+                    int n = 1 + (int)(MathF.Max(Vector3.Distance(a, b), MathF.Max(Vector3.Distance(b, c), Vector3.Distance(c, a))) / 0.015f);
+                    for (int i = 0; i <= n; i++)
+                        for (int j = 0; i + j <= n; j++)
+                        {
+                            var q = a + (b - a) * (i / (float)n) + (c - a) * (j / (float)n);
+                            points.TryAdd(((int)MathF.Floor(q.X / 0.015f), (int)MathF.Floor(q.Y / 0.015f), (int)MathF.Floor(q.Z / 0.015f)), q);
+                        }
+                }
+            }
+            return new Part(joint, key, [.. points.Values], new(() => new Solid(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)))));
         })).Value;
     }
 

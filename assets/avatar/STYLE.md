@@ -9,7 +9,7 @@ meshes and materials opened read-only) was only looked at, to match the followin
 | Hand-painted, very saturated colours, warm light, blue-violet shadows; greens, earth browns, carrot orange | Each colour is a painted ramp from a hue-shifted shadow to a warm light; the shading (occlusion, height, light edges) picks the spot on it |
 | Chunky, toy-like shapes with wide bevels; the dressed-up carrots wear oversized hats and scarves | Big round head (a third of the height), pot belly, thick cuffs, collars and hems, oversized hats |
 | Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map: the surface is painted |
-| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 35,000 to 42,000 triangles as designed, 47,000 at most, much of it fur, hair and paws (they fill the screen in first person) |
+| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 20,500 to 26,100 triangles as designed, 29,900 in the heaviest clothes (30,000 is the limit, checked), much of it fur, hair and paws (they fill the screen in first person). `lighter.py` gets them there from nearly twice as many: model freely, then look at what it took away |
 | Smooth shading with crisp creases, no outlines | Smooth, edges over 48 degrees kept sharp |
 
 Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin

@@ -346,7 +346,7 @@ internal struct AvatarPose
                 Reach(left, new Vec3(paw.X + Shoulder.X * s + push.X * most, paw.Y + Shoulder.Y + push.Y * most, paw.Z + Shoulder.Z + push.Z * most));
             }
         }
-        float k = 1 - MathF.Exp(-14f * dt);
+        float k = 1 - MathF.Exp(-13f * dt);
         static float Back(float a) => a > 180 ? a - 360 : a < -180 ? a + 360 : a;
         turned.L = Vec3.Lerp(turned.L, new Vec3(Back(ArmL.X - wasL.X), 0, ArmL.Z - wasL.Z), k);
         turned.R = Vec3.Lerp(turned.R, new Vec3(Back(ArmR.X - was.X), 0, ArmR.Z - was.Z), k);

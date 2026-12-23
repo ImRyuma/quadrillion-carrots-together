@@ -10,6 +10,7 @@ Why they look so: STYLE.md.
 Blender space: metres, Z up, they look at -Y, so their right hand is at -X. Unity = (-x, z, -y).
 """
 import contextlib
+import glob
 import math
 import os
 import pickle
@@ -23,6 +24,7 @@ import zlib
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -590,7 +592,7 @@ def stitches_on(pivot, surface, centre, towards, outline, lift, color, n=28, twi
     for i, p in enumerate(line):
         along = (line[(i + 1) % n] - line[i - 1]).normalized()
         w = (across[i] - along * across[i].dot(along)).normalized() * 0.0030
-        rings.append([p - w + d * 0.001, p - d * 0.0024, p + w + d * 0.001])
+        rings.append([p - w - d * 0.0016, p + d * 0.003, p + w - d * 0.0016])
     part = loft(rings, color, closed=True, ao=0, tone=0.12, grad=0)
     part.kind = "all stitch"
     (both if twice else add)(pivot, part)
@@ -695,7 +697,7 @@ def waist(color, z0, z1, off, n=36):
 
 def skirt(color, hem=0.265, flare=0.31, folds=0.018, n=70, shown=True, pleats=9):
     """A flared shell, open below, hung on the Skirt pivot. color: f(ring, segment); ring 5 is the hem."""
-    rows = [(0.640, 0.245, 0.222), (0.600, 0.268, 0.246), (0.54, 0.284, 0.264), (0.45, 0.296, 0.280), (0.36, flare * 0.985, flare * 0.955), (hem + 0.028, flare, flare * 0.98),
+    rows = [(0.640, 0.245, 0.222), (0.600, 0.268, 0.246), (0.54, 0.284, 0.264), (0.45, 0.296, 0.280), (max(0.36, hem + 0.045), flare * 0.985, flare * 0.955), (hem + 0.028, flare, flare * 0.98),
             (hem, flare * 1.01, flare * 0.99), (hem + 0.004, flare * 0.93, flare * 0.91), (0.46, 0.262, 0.245), (0.58, 0.20, 0.18)]
     fine = [(a, tuple(p + (q - p) * t / 2 for p, q in zip(rows[a], rows[a + 1]))) for a in range(5) for t in (0, 1)] + [(a, rows[a]) for a in range(5, 10)]
     rings = []
@@ -757,7 +759,7 @@ def stitched(pivot, line, up, color, closed=False, twice=False, width=0.0055, th
         w = (w - along * w.dot(along)).normalized() * width / 2
         out = along.cross(w).normalized()
         out = out if closed and out.dot(p - middle) > 0 or not closed and out.dot(p - Vector((0, 0, p.z))) > 0 else -out
-        rings.append([p - w - out * 0.001, p + out * thick * 1.6, p + w - out * 0.001])
+        rings.append([p - w + out * thick, p + w + out * thick, p - out * 0.003])
     part = loft(rings, color, closed=closed, ao=0, tone=0.10, grad=0)
     part.kind = "all stitch"
     (both if twice else add)(pivot, part)
@@ -2852,6 +2854,8 @@ def shown_with(a, b):
     return (b[0] == "always" or b[0] == a[0] and a[1] & ~b[1] == 0) and b[2] & ~a[2] == 0
 
 
+ROOM = 0.02 * 2048  # looking for other layers this near is enough: further ones are out of LIGHTER's reach
+LIGHTER = 0.008  # how far the lighter meshes may be off, in metres
 MESHES = []  # (pivot, mesh_record), of both models of a species
 
 
@@ -2907,6 +2911,27 @@ def shows(piece, covers, hair=0, coat=0, outfit=0, accessory=0):
     return options >> (0, hair, coat, outfit, accessory)[slot] & 1 and not hides & covers[accessory]
 
 
+def rooms(together):
+    """For each mesh, by part and place, how far a corner may move (in the corners' unit) without coming through what is
+    worn over or under it in another colour or material: a third of the way there, so that both may move."""
+    trees = []
+    for _, corners in MESHES:
+        points = [Vector(c[:3]) for c in corners]
+        trees.append(BVHTree.FromPolygons(points, [(i, i + 1, i + 2) for i in range(0, len(points), 3)]))
+    made = []
+    for i, (pivot, corners) in enumerate(MESHES):
+        near = [j for j, (p, _) in enumerate(MESHES) if p == pivot and (j == i or together(i, j))]
+        room = {}
+        for c in corners:
+            if c[9] & 1 or (c[9], c[:3]) in room:
+                continue
+            gaps = [d for j in near for _, _, t, d in trees[j].find_nearest_range(Vector(c[:3]), ROOM) if MESHES[j][1][t * 3][7:9] != c[7:9] and (j != i or MESHES[j][1][t * 3][9] != c[9])]
+            if gaps:
+                room[c[9], c[:3]] = max(min(gaps) / 3, 1)
+        made.append(room)
+    return made
+
+
 def main():
     """avatars.bin, zlib-compressed, little endian: u8 palette width, u8 height, u16 texture size, u8 models, u16 meshes;
     u8 colour rows, their names from the bottom of the palette up; u8 materials and their names; the meshes (packed), each
@@ -2923,7 +2948,11 @@ def main():
         made = [build(first + k, cache) for k in (0, 1)]
         uses = [[(n, p[3], p[4]) for n, m in enumerate(made) for p in m["pieces"] if p[1] == i] for i in range(len(MESHES))]
         together = lambda i, j: any(m == n and (s != t or not s or a & b) for m, s, a in uses[i] for n, t, b in uses[j])
-        records = atlas(MESHES, together)
+        # Less where it is looked at, or seen from close by.
+        limit = lambda pivot: LIGHTER * (0.25 if "Eyes" in pivot else 0.5 if pivot in FINE or pivot == "Head" else 1)
+        python = glob.glob(os.path.join(os.path.dirname(bpy.app.binary_path), "*", "python", "bin", "python.exe"))[0]
+        made_lighter = subprocess.run([python, os.path.join(HERE, "lighter.py")], input=pickle.dumps([(c, limit(p), r) for (p, c), r in zip(MESHES, rooms(together))]), stdout=subprocess.PIPE, check=True)
+        records = atlas([(p, c) for (p, _), c in zip(MESHES, pickle.loads(made_lighter.stdout))], together)
         for m in made:
             m["pieces"] = [(p[0], records[p[1]], *p[2:]) for p in m["pieces"]]
         with open(store(args[1]), "wb") as f:

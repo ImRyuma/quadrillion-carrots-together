@@ -78,7 +78,7 @@ for (int id = 0; id < data.Animals.Length; id++)
     Check(look.Covers.Length == Look.Accessories(model).Length, $"model {id}: {look.Covers.Length} accessories");
     int Tris(Look l) => look.Pieces.Where(p => l.Shows(p, look.Covers) && look.Joints[p.Joint].Name is not ("HappyEyes" or "SadEyes" or "Thumb")).Sum(p => data.Meshes[p.Mesh].Triangles.Length / 3);
     var all = Every(model).Select(Tris).ToArray();
-    Check(all.Min() > 8000 && all.Max() < 48000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
+    Check(all.Min() > 8000 && all.Max() < 30000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
 }
 
 // ---------------- emotes

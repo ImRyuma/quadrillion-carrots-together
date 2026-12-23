@@ -17,26 +17,39 @@ internal sealed class AvatarShape
     public AvatarShape(AvatarData data, Look look)
     {
         var animal = data.Animals[look.Model];
+        float leg = 0;
         foreach (var p in animal.Pieces)
         {
             var (name, _, at) = animal.Joints[p.Joint];
             if (name is not ("Body" or "Skirt" or "LegL") || !look.Shows(p, animal.Covers)) continue;
-            var v = data.Meshes[p.Mesh].Vertices;
-            for (int i = 0; i < v.Length; i += 3)
+            var (v, triangles) = (data.Meshes[p.Mesh].Vertices, data.Meshes[p.Mesh].Triangles);
+            for (int i = 0; i < triangles.Length; i++)
             {
-                float x = MathF.Abs(v[i]), y = v[i + 1] + at.Y, z = v[i + 2];
-                if (name == "LegL")
-                {
-                    if (y is > 0.22f and < 0.42f) Leg = MathF.Max(Leg, x); // the legs' joints are in their middle
-                    continue;
-                }
-                int k = (int)((y - Lowest) / Slice);
-                if (k is < 0 or >= Slices || y > 0.90f) continue; // the collar is above where an arm gets
-                // Only what is well to a side says how wide it is there, so that a bow on the back doesn't make it wider.
-                if (x > MathF.Abs(z)) Side[k] = MathF.Max(Side[k], x);
-                else if (z > 0) Front[k] = MathF.Max(Front[k], z);
-                else if (x < 0.12f) Back[k] = MathF.Max(Back[k], MathF.Min(-z, 0.30f));
+                // Along each edge, as corners alone may be further apart than the slices are thick.
+                int a = triangles[i] * 3, b = triangles[i % 3 == 2 ? i - 2 : i + 1] * 3;
+                int steps = 1 + (int)(MathF.Abs(v[a + 1] - v[b + 1]) / (Slice / 2));
+                for (int n = 0; n < steps; n++) Take(name, at.Y, Mix(v[a], v[b], n / (float)steps), Mix(v[a + 1], v[b + 1], n / (float)steps), Mix(v[a + 2], v[b + 2], n / (float)steps));
             }
         }
+
+        void Take(string name, float up, float x, float y, float z)
+        {
+            (x, y) = (MathF.Abs(x), y + up);
+            if (name == "LegL")
+            {
+                if (y is > 0.22f and < 0.42f) leg = MathF.Max(leg, x); // the legs' joints are in their middle
+                return;
+            }
+            int k = (int)((y - Lowest) / Slice);
+            if (k is < 0 or >= Slices || y > 0.90f) return; // the collar is above where an arm gets
+            // Only what is well to a side says how wide it is there, so that a bow on the back doesn't make it wider.
+            // Wider than this above the belly is a cape: it hangs over the arms, which would else stick out sideways.
+            if (x > MathF.Abs(z)) Side[k] = MathF.Max(Side[k], y > 0.64f ? MathF.Min(x, 0.30f) : x);
+            else if (z > 0) Front[k] = MathF.Max(Front[k], z);
+            else if (x < 0.12f) Back[k] = MathF.Max(Back[k], MathF.Min(-z, 0.30f));
+        }
+        Leg = leg;
     }
+
+    private static float Mix(float a, float b, float k) => a + (b - a) * k;
 }
