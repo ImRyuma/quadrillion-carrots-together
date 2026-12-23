@@ -25,15 +25,19 @@ internal static unsafe partial class Sync
         public string Name = "";
         public int Carrots, Mandragoras, Ultimate, Keys;
         public int[] ByField = [];
+        public List<Gift> Gifts = []; // carrots on their way to or from another player (EmoteNode.cs)
 
         public bool SameAs(PlayerInv o) => Carrots == o.Carrots && Mandragoras == o.Mandragoras && Ultimate == o.Ultimate
-            && Keys == o.Keys && ByField.AsSpan().SequenceEqual(o.ByField);
+            && Keys == o.Keys && ByField.AsSpan().SequenceEqual(o.ByField)
+            && Gifts.Count == o.Gifts.Count && Gifts.Zip(o.Gifts).All(p => p.First.SameAs(p.Second));
 
         public void Write(BinaryWriter w)
         {
             w.Write(Rev); w.Write(Name); w.Write(Carrots); w.Write(Mandragoras); w.Write(Ultimate); w.Write(Keys);
             w.Write(ByField.Length);
             foreach (var v in ByField) w.Write(v);
+            w.Write((byte)Gifts.Count);
+            foreach (var g in Gifts) g.Write(w);
         }
 
         public static PlayerInv Read(BinaryReader r)
@@ -44,6 +48,7 @@ internal static unsafe partial class Sync
             if (fields < 0 || fields > (r.BaseStream.Length - r.BaseStream.Position) / 4) throw new InvalidDataException($"inventory with {fields} fields");
             p.ByField = new int[fields];
             for (int i = 0; i < p.ByField.Length; i++) p.ByField[i] = r.ReadInt32();
+            for (int n = r.ReadByte(); n > 0; n--) p.Gifts.Add(Gift.Read(r));
             return p;
         }
 
@@ -58,6 +63,7 @@ internal static unsafe partial class Sync
             w.WriteStartArray("carrots_by_field");
             foreach (var v in ByField) w.WriteNumberValue(v);
             w.WriteEndArray();
+            WriteGifts(w, "gifts", Gifts);
         }
 
         public static PlayerInv FromJson(JsonElement e)
@@ -69,6 +75,7 @@ internal static unsafe partial class Sync
                 Name = e.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
                 Carrots = Int("carrots"), Keys = Int("keys"), Mandragoras = Int("mandragoras"), Ultimate = Int("ultimate_points"),
                 ByField = e.TryGetProperty("carrots_by_field", out var bf) ? bf.EnumerateArray().Select(x => x.GetInt32()).ToArray() : [],
+                Gifts = Gift.ListFrom(e, "gifts"),
             };
         }
     }
@@ -79,6 +86,9 @@ internal static unsafe partial class Sync
     // host
     private static string _runId = "";
     private static readonly Dictionary<string, PlayerInv> _players = new();      // player id -> inventory
+    private static string _playersRunId = "";                                    // the run _players and the gifts belong to
+    private static List<Gift> _savedGifts = [];                                  // the host's own, as in its last saved world
+    private static bool _ownGiftsKnown;                                          // ... and taken over since the world was loaded
     private static readonly Dictionary<byte, string> _joinPlayerIds = new();     // net id -> player id (from WorldRequest)
     public static long InvReportsStored;
 
@@ -126,6 +136,7 @@ internal static unsafe partial class Sync
             Carrots = *(int*)(s + _isCarrotsOff), Mandragoras = *(int*)(s + _isMandragorasOff),
             Ultimate = *(int*)(s + _isUltimateOff), Keys = *(int*)(s + _isKeysOff),
             ByField = Il2Cpp.IntArray(*(nint*)(s + _isByFieldOff)) ?? [],
+            Gifts = _net is { IsHost: false } ? [.. Emotes.Node.Gifts] : [], // the host's own are in _savedGifts
         };
     }
 
@@ -157,10 +168,18 @@ internal static unsafe partial class Sync
     {
         if (worldSave == 0) return;
         var id = new Guid(new ReadOnlySpan<byte>((void*)(worldSave + _runIdOff), 16)).ToString("N");
-        if (id == _runId) return;
+        if (id != _runId) Log.Info($"players: world run id {id}");
         _runId = id;
-        Log.Info($"players: world run id {id}");
-        if (_net is { IsHost: true }) LoadPlayers();
+        // After hosting too: what came back when the session ended is in this save.
+        if (_net == null ? !_ownGiftsKnown || _playersRunId != id : !_net.IsHost) return;
+        // Also when hosting starts in a world that was saved before: its inventories haven't been read yet.
+        if (_playersRunId != id) LoadPlayers();
+        if (!_ownGiftsKnown) Emotes.Node.Gifts = [.. _savedGifts];
+        _ownGiftsKnown = true;
+        var gifts = Emotes.Node.Gifts;
+        if (gifts.Count == _savedGifts.Count && gifts.Zip(_savedGifts).All(p => p.First.SameAs(p.Second))) return;
+        _savedGifts = [.. gifts]; // the save being made has the carrots that go with these
+        SavePlayers();
     }
 
     // ---------------------------------------------------------------- host
@@ -169,8 +188,12 @@ internal static unsafe partial class Sync
 
     private static void LoadPlayers()
     {
-        var pending = new Dictionary<string, PlayerInv>(_players); // reports that came in before we knew the run
+        // Reports that came in before we knew the run. Those of another run stay out of this one.
+        var pending = _playersRunId.Length == 0 ? new Dictionary<string, PlayerInv>(_players) : new();
+        _playersRunId = _runId;
         _players.Clear();
+        _savedGifts = [];
+        Emotes.Node.Deals = [];
         try
         {
             if (File.Exists(PlayersPath))
@@ -178,6 +201,8 @@ internal static unsafe partial class Sync
                 using var doc = JsonDocument.Parse(File.ReadAllText(PlayersPath));
                 foreach (var e in doc.RootElement.GetProperty("players").EnumerateObject())
                     _players[e.Name] = PlayerInv.FromJson(e.Value);
+                _savedGifts = Gift.ListFrom(doc.RootElement, "host_gifts");
+                if (doc.RootElement.TryGetProperty("deals", out var deals)) Emotes.Node.Deals = deals.EnumerateArray().Select(Deal.FromJson).ToList();
                 Log.Info($"players: loaded {_players.Count} inventories from {PlayersPath}");
             }
         }
@@ -189,7 +214,7 @@ internal static unsafe partial class Sync
 
     private static void SavePlayers()
     {
-        if (_runId.Length == 0) return; // written once the run is known (first save capture)
+        if (_runId.Length == 0 || _playersRunId != _runId) return; // written once the run is known (first save capture)
         try
         {
             var ms = new MemoryStream();
@@ -200,6 +225,13 @@ internal static unsafe partial class Sync
                 w.WriteStartObject("players");
                 foreach (var (id, p) in _players) { w.WriteStartObject(id); p.WriteJson(w); w.WriteEndObject(); }
                 w.WriteEndObject();
+                WriteGifts(w, "host_gifts", _savedGifts);
+                if (Emotes.Node.Deals.Count > 0)
+                {
+                    w.WriteStartArray("deals");
+                    foreach (var d in Emotes.Node.Deals) d.WriteJson(w);
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             var tmp = PlayersPath + ".tmp";
@@ -207,6 +239,14 @@ internal static unsafe partial class Sync
             File.Move(tmp, PlayersPath, overwrite: true);
         }
         catch (Exception e) { Log.Error("players: writing " + PlayersPath, e); }
+    }
+
+    private static void WriteGifts(Utf8JsonWriter w, string key, List<Gift> gifts)
+    {
+        if (gifts.Count == 0) return;
+        w.WriteStartArray(key);
+        foreach (var g in gifts) g.WriteJson(w);
+        w.WriteEndArray();
     }
 
     /// <summary>Host: after a client's world went out, tell it which run this is and what it owned here.</summary>
@@ -320,6 +360,7 @@ internal static unsafe partial class Sync
         else if (_assignedInv != null) { chosen = _assignedInv; InvSource = "host"; }
         else { chosen = new PlayerInv(); InvSource = "fresh"; }
         if (!ApplyInv(chosen)) { Log.Warn("players: no inventory to apply to"); return; }
+        Emotes.Node.Gifts = [.. chosen.Gifts];
         _invRev = chosen.Rev;
         _lastSent = null;
         _invApplied = true;
@@ -336,12 +377,114 @@ internal static unsafe partial class Sync
         if (WorldBusy()) return;
         var cur = CaptureInv();
         if (cur == null || (_lastSent != null && cur.SameAs(_lastSent))) return;
+        StoreInventory(cur);
+    }
+
+    private static void StoreInventory(PlayerInv cur)
+    {
         cur.Rev = ++_invRev;
         cur.Name = Mod.PlayerName;
         _lastSent = cur;
         SaveLocalInv(cur);
         if (_net is { Connected: true })
             _net.SendEvent(Packet((Ev)EvInvReport, w => { w.Write(PlayerId); cur.Write(w); }));
+    }
+
+    // ---------------------------------------------------------------- giving carrots (EmoteNode.cs)
+
+    private static nint _invCollectCarrot, _invRemoveCarrots, _invCanCollect;
+
+    /// <summary>This player's own inventory is in the game, and it's known which gifts go with it.</summary>
+    public static bool InventoryReady() => _net != null && (_net.IsHost ? _ownGiftsKnown : _invApplied && _join == JoinState.Idle && !_resync) && Mod.InGameplay
+        && _loadingDepth == 0 && !WorldBusy() && Inventory() != 0;
+
+    public static string PlayerKey => _net!.IsHost ? "" : PlayerId;
+
+    /// <summary>Client: the inventory and its gifts, to this player's file and to the host. The host's own goes into
+    /// its world save (OnWorldCaptured).</summary>
+    public static void CommitInventory()
+    {
+        if (_net is { IsHost: false } && CaptureInv() is { } cur) StoreInventory(cur);
+    }
+
+    public static void SaveDeals() => SavePlayers();
+
+    public static bool HasRoom()
+    {
+        if (_invCanCollect == 0) _invCanCollect = Il2Cpp.Method(_inventoryClass, "CanCollectCarrots", 1);
+        int one = 1;
+        return Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_invCanCollect, Inventory(), (nint)(&one))) != 0;
+    }
+
+    /// <summary>Takes up to n carrots out, the way the game does: the field of each. What counts is what the inventory
+    /// says afterwards; if that isn't exactly n fewer, everything is put back and none are taken.</summary>
+    public static int[] TakeCarrots(int n)
+    {
+        if (CaptureInv() is not { } before) return [];
+        n = Math.Min(n, before.Carrots);
+        if (n <= 0) return [];
+        if (_invRemoveCarrots == 0) _invRemoveCarrots = Il2Cpp.Method(_inventoryClass, "RemoveCarrots", 2);
+        var fields = new List<int>();
+        try
+        {
+            nint byField = 0;
+            Il2Cpp.Invoke(_invRemoveCarrots, Inventory(), (nint)(&n), (nint)(&byField));
+            var after = CaptureInv()!;
+            for (int f = 0; f < before.ByField.Length; f++)
+                for (int k = after.ByField[f]; k < before.ByField[f]; k++) fields.Add(f);
+            if (fields.Count == n && after.Carrots == before.Carrots - n) return fields.ToArray();
+            Log.Warn($"gifts: taking {n} of {before.Carrots} carrots left {after.Carrots} and took {fields.Count} by field: put back");
+        }
+        catch (Exception e) { Log.Error("gifts: taking carrots", e); }
+        ApplyInv(before);
+        return [];
+    }
+
+    /// <summary>Puts carrots in one by one while there is room: how many went in. Checked like TakeCarrots.</summary>
+    public static int PutCarrots(int[] fields)
+    {
+        if (CaptureInv() is not { } before) return 0;
+        if (_invCollectCarrot == 0) _invCollectCarrot = Il2Cpp.Method(_inventoryClass, "CollectCarrot", 1);
+        var want = CaptureInv()!;
+        int n = 0;
+        try
+        {
+            foreach (int f in fields)
+            {
+                if (f >= want.ByField.Length || !HasRoom()) break;
+                int field = f;
+                n++;
+                want.Carrots++;
+                want.ByField[f]++;
+                Il2Cpp.Invoke(_invCollectCarrot, Inventory(), (nint)(&field));
+            }
+        }
+        catch (Exception e) { Log.Error("gifts: putting carrots in", e); }
+        if (n == 0 || Has(want)) return n;
+        Log.Warn($"gifts: the inventory isn't as expected after {n} carrots: set to {want.Carrots}");
+        ApplyInv(want);
+        if (Has(want)) return n;
+        ApplyInv(before);
+        return 0;
+
+        static bool Has(PlayerInv p) => CaptureInv() is { } now && now.Carrots == p.Carrots && now.ByField.AsSpan().SequenceEqual(p.ByField);
+    }
+
+    /// <summary>A gift that didn't happen after all: takes these out again, or others if they're gone. Returns those there was no carrot for.</summary>
+    public static int[] UndoCarrots(int[] fields)
+    {
+        if (CaptureInv() is not { Carrots: > 0 } p) return fields;
+        int n = 0;
+        foreach (int wanted in fields)
+        {
+            int f = wanted < p.ByField.Length && p.ByField[wanted] > 0 ? wanted : Array.FindIndex(p.ByField, c => c > 0);
+            if (f < 0 || p.Carrots == 0) break;
+            p.ByField[f]--;
+            p.Carrots--;
+            n++;
+        }
+        if (n > 0) ApplyInv(p);
+        return fields[n..];
     }
 
     // ---------------------------------------------------------------- control port

@@ -139,6 +139,7 @@ public static unsafe class Mod
             if (_cfg.Role != "off")
             {
                 Tweaks.Init(_cfg, Path.Combine(_modDir, "qcmp.ini"));
+                Emotes.OpenKey = _cfg.EmoteKey;
                 Session.Init(_cfg, _modDir);
                 try
                 {
@@ -276,6 +277,7 @@ public static unsafe class Mod
             }
             UpdateAvatars(dt);
             Sync.JoinTick(_scene, player != 0);
+            Emotes.Tick();
             if (player != 0) Sync.MoversTick(dt);
         }
         else if (Avatars.Count > 0)
@@ -368,6 +370,9 @@ public static unsafe class Mod
         var v = new Vec3(pos.X + MathF.Cos(yaw) * 1.5f, pos.Y + 0.3f, pos.Z - MathF.Sin(yaw) * 1.5f);
         Il2Cpp.Invoke(_playerTeleport, p, (nint)(&v));
     }
+
+    /// <summary>Where the player stands and which way they look (degrees), or null outside the world.</summary>
+    public static (Vec3 pos, float yaw)? LocalLook() => LivePlayer() is var p && p != 0 ? (PlayerPosition(p), *(float*)(p + _yawOffset)) : null;
 
     private static Vec3 PlayerPosition(nint player) => Unity.GetPosition(Unity.ComponentTransform(player));
 
@@ -561,7 +566,7 @@ public static unsafe class Mod
                 Unity.Quit();
                 return true;
             default:
-                if (_cfg.Role != "off" && (Session.HandleCommand(cmd!, req, w) || Chat.HandleCommand(cmd!, req, w))) return true;
+                if (_cfg.Role != "off" && (Session.HandleCommand(cmd!, req, w) || Chat.HandleCommand(cmd!, req, w) || Emotes.HandleCommand(cmd!, req, w))) return true;
                 if (Probe.Handle(cmd!, req, w, LivePlayer())) return true;
                 return Sync.HandleCommand(cmd!, req, w);
         }

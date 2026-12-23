@@ -8,8 +8,10 @@ internal static unsafe partial class Menu
     private const float ChatW = 760, ChatX = 30, ChatY = 280, ChatPad = 12, InputH = 40;
     private const int ChatShowMs = 12000, ChatFadeMs = 2000, ChatOpenLines = 12, ChatClosedLines = 6;
 
-    private static nint _chatRoot, _chatBg, _chatLog, _chatInputBg, _chatInput;
-    private static string _chatLogText = "", _chatInputText = "";
+    private const float EmoteW = 1300;
+
+    private static nint _chatRoot, _chatBg, _chatLog, _chatInputBg, _chatInput, _emoteBg, _emoteBox;
+    private static string _chatLogText = "", _chatInputText = "", _emoteText = "", _emoteDrawn = "";
     private static int _chatRevision = -1;
     private static long _chatNextRedraw;
     private static bool _chatShown, _chatBroken;
@@ -27,7 +29,9 @@ internal static unsafe partial class Menu
             long now = Environment.TickCount64;
             bool show = Session.Net != null && Mod.InGameplay;
             var visible = show ? VisibleLines(now) : new List<Chat.Line>();
-            bool want = show && (Chat.IsOpen || visible.Count > 0);
+            var emotes = show ? Emotes.BoxText() : "";
+            if (emotes != _emoteText) { _emoteText = emotes; _chatRevision = -1; }
+            bool want = show && (Chat.IsOpen || visible.Count > 0 || emotes.Length > 0);
             if (want && !Unity.Alive(Il2Cpp.Target(_chatRoot))) BuildChat();
             if (_chatRoot == 0) return;
             var root = Il2Cpp.Target(_chatRoot);
@@ -87,6 +91,18 @@ internal static unsafe partial class Menu
             SetText(_chatInput, ref _chatInputText, $"<color={color}>Say:</color> {Plain(draft)}<alpha=#AA>_");
             Place(ComponentRt(Il2Cpp.Target(_chatInputBg)), ChatX, ChatY, ChatW, InputH);
             Place(ComponentRt(Il2Cpp.Target(_chatInput)), ChatX + ChatPad, ChatY, ChatW - 2 * ChatPad, InputH);
+        }
+
+        // The emote picker, or a line about an interaction, in the middle.
+        Unity.SetActive(Unity.ComponentGameObject(Il2Cpp.Target(_emoteBg)), _emoteText.Length > 0);
+        Unity.SetActive(Unity.ComponentGameObject(Il2Cpp.Target(_emoteBox)), _emoteText.Length > 0);
+        SetText(_emoteBox, ref _emoteDrawn, _emoteText);
+        if (_emoteText.Length > 0)
+        {
+            // Above the middle: clear of the crosshair, the chat and the game's own things at the bottom.
+            float x = (Unity.ScreenWidth / CanvasScale() - EmoteW) / 2, y = Unity.ScreenHeight / CanvasScale() * 0.7f, h = 30 * (1 + _emoteText.Count(c => c == '\n')) + 2 * ChatPad;
+            Place(ComponentRt(Il2Cpp.Target(_emoteBg)), x, y, EmoteW, h);
+            Place(ComponentRt(Il2Cpp.Target(_emoteBox)), x + ChatPad, y + ChatPad, EmoteW - 2 * ChatPad, h - 2 * ChatPad);
         }
     }
 
@@ -156,12 +172,14 @@ internal static unsafe partial class Menu
             return Il2Cpp.Pin(img);
         }
 
-        Il2Cpp.Free(_chatBg); Il2Cpp.Free(_chatInputBg); Il2Cpp.Free(_chatLog); Il2Cpp.Free(_chatInput);
+        Il2Cpp.Free(_chatBg); Il2Cpp.Free(_chatInputBg); Il2Cpp.Free(_chatLog); Il2Cpp.Free(_chatInput); Il2Cpp.Free(_emoteBg); Il2Cpp.Free(_emoteBox);
         _chatBg = Panel("LogBg", new Unity.Color(0.08f, 0.06f, 0.05f, 0.55f));
         _chatInputBg = Panel("InputBg", new Unity.Color(0.08f, 0.06f, 0.05f, 0.86f));
         _chatLog = Il2Cpp.Pin(Text("Log", rootT, 24, false, 1025 /* BottomLeft */));
         _chatInput = Il2Cpp.Pin(Text("Input", rootT, 24, false, 4097 /* MidlineLeft */));
-        _chatLogText = _chatInputText = "";
+        _emoteBg = Panel("EmoteBg", new Unity.Color(0.08f, 0.06f, 0.05f, 0.86f));
+        _emoteBox = Il2Cpp.Pin(Text("Emotes", rootT, 24, false, 514 /* Center */));
+        _chatLogText = _chatInputText = _emoteDrawn = "";
         _chatRevision = -1;
         Il2Cpp.Free(_chatRoot);
         _chatRoot = Il2Cpp.Pin(root);

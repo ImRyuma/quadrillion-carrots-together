@@ -33,6 +33,7 @@ internal static class Tweaks
     public static int MaxPlayers => (int)_own[Option.MaxPlayers];
     public static bool NameTags => _own[Option.NameTags] != 0;
     public static bool ChatOn => _own[Option.Chat] != 0;
+    public static bool EmotesOn => _own[Option.Emotes] != 0;
 
     private static float[] Vanilla() => Option.All.Select(_ => 1f).ToArray();
 

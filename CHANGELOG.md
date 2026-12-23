@@ -13,6 +13,11 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - New: **Options** in the Multiplayer panel, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
   earned, prices (upgrades, robots, sell points), tool damage, mandragora toughness, player speed and robot speed. In
   multiplayer the host's values count for everyone. Coins won or saved this way stay in the host's saved world.
+- New: emotes. Press **B** and a number to wave, dance, clap, laugh, sit, look sad or give a thumbs up. With a player in
+  front of you, also high five, pat, hug, and give them up to 10 of your carrots. `emote_key` in `qcmp.ini` changes
+  the key; "Emotes and interactions" in the options turns it all off.
+- Fixed: hosting a world that had been saved since the game started could forget the other players' stored inventories,
+  and hosting two worlds in a row could mix them up.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
 - Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.

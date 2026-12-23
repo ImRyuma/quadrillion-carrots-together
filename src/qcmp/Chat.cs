@@ -176,20 +176,22 @@ internal static unsafe class Chat
             SendPending();
             var net = Session.Net;
             bool inWorld = net != null && Mod.InGameplay && !panelOpen;
-            _canOpen = inWorld && net!.Connected && Tweaks.ChatOn && CursorLocked();
+            bool free = inWorld && net!.Connected && CursorLocked();
+            _canOpen = free && Tweaks.ChatOn;
+            Emotes.SetFree(free && !_open);
             if (_canOpen && !_hinted) { _hinted = true; Notice("Press Enter to chat."); }
             if (_open && !_field && !inWorld) Close(); // left the world, or a menu came up
             if (_open && _field && !panelOpen) Close(); // the panel went away under the address box
             // Input comes back once the Enter/Esc that closed the line is up again: the Input System reads the
             // keyboard's state when it's switched on, and a held Esc would open the pause menu.
-            bool off = _open || (_closeOnKeyUp != 0 && (GetAsyncKeyState(_closeOnKeyUp) & 0x8000) != 0);
+            bool off = _open || Emotes.PickerOpen || (_closeOnKeyUp != 0 && (GetAsyncKeyState(_closeOnKeyUp) & 0x8000) != 0);
             if (off != _devicesOff) SetGameInput(!off);
         }
         catch (Exception e)
         {
             _broken = true;
             Log.Error("chat input (typing disabled)", e);
-            try { _open = false; if (_devicesOff) SetGameInput(true); } catch { }
+            try { _open = false; Emotes.SetFree(false); if (_devicesOff) SetGameInput(true); } catch { }
         }
     }
 
@@ -241,7 +243,7 @@ internal static unsafe class Chat
                 Il2Cpp.Invoke(_disableDevice, 0, device, (nint)(&keepSending));
             }
         }
-        Log.Info(on ? "chat: game input back on" : "chat: typing, game input off");
+        Log.Info(on ? "chat: game input back on" : "chat: game input off");
     }
 
     // ---------------------------------------------------------------- the game window's messages
@@ -299,6 +301,7 @@ internal static unsafe class Chat
         {
             _broken = true;
             _open = false;
+            Emotes.SetFree(false);
             try { Log.Error("chat window hook (typing disabled)", e); } catch { }
         }
         return CallWindowProcW(_origProc, hwnd, msg, wParam, lParam);
@@ -310,6 +313,7 @@ internal static unsafe class Chat
         if (!_open)
         {
             if (_closeOnKeyUp != 0 && msg == WM_KEYUP && key == _closeOnKeyUp) { _closeOnKeyUp = 0; return true; }
+            if (key != _closeOnKeyUp && Emotes.Key(msg, key)) return true;
             if (msg == WM_KEYDOWN && key == VK_RETURN && _canOpen) { Open(); return true; }
             if (msg == WM_CHAR && _closeOnKeyUp != 0) return true; // the Enter/Esc that closed it, as a character
             return false;
@@ -339,6 +343,11 @@ internal static unsafe class Chat
         }
         return false;
     }
+
+    /// <summary>The emote picker closed with this key: the game's input stays off until it's up again.</summary>
+    public static void SwallowUntilUp(int key) => _closeOnKeyUp = key;
+
+    public static void KeyForTest(int key) { Handle(WM_KEYDOWN, key); Handle(WM_KEYUP, key); }
 
     /// <summary>Test hooks: a typed character, and Enter, as the window would send them.</summary>
     public static void TypeForTest(char c) => Handle(WM_CHAR, c);
