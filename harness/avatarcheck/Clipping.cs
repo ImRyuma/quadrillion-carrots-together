@@ -306,6 +306,12 @@ internal sealed class Clipping(AvatarData data)
                 {
                     Interlocked.Increment(ref frames);
                     var (depth, count, where) = Sunk(free, middle, size, Place(look.Model, moving, f.Pose), b.Solid.Value, Place(look.Model, into, f.Pose), least);
+                    if (depth > least && moving[0] == 'A' && into[0] == 'L') // the shoulder's end and the top of a leg pulled up meet inside the body, where nobody sees them
+                    {
+                        Matrix4x4.Invert(Place(look.Model, "Body", f.Pose), out var toBody);
+                        var arm = Place(look.Model, moving, f.Pose) * toBody;
+                        (depth, count, where) = Sunk([.. free.Where(p => Carried(look, "Body").Solid.Value.At(Vector3.Transform(p, arm)) > -0.002f)], middle, size, Place(look.Model, moving, f.Pose), b.Solid.Value, Place(look.Model, into, f.Pose), least);
+                    }
                     if (depth > least)
                         Note(found, $"{Look.Models[look.Model]}: {moving} in {into}, {f.Name}", depth, count, () => $"at {f.Time:F2} s, {where:F2}, {Look.Outfits(look.Model)[look.Outfit]}, {Look.Hairs(look.Model)[look.Hair]}, {Look.Accessories(look.Model)[look.Accessory]}");
                 }

@@ -18,6 +18,8 @@ class Part:
         self.uvs = None    # by face, where its corners lie on the unrolled part, in metres: y runs along it
         self.kind = None   # what it is made of, if its colour doesn't say
         self.pooled = False  # so many alike that those with about the same tone share their place in the texture
+        self.charts = None   # by face, the patch of the unrolled part it is on, for one made of clay: finished as it is
+        self.sweep = self.shell = None  # how a lock or a cap of hair was made, for making it of clay
 
 
 FINE = 1.0
@@ -105,7 +107,9 @@ def tube(path, n, color, flat=1.0, creases=None, **kw):
         side = (side - d * side.dot(d)).normalized()
         up = d.cross(side)
         rings.append([p + path[i][3] * (side * math.cos(2 * math.pi * j / n) + up * flat * math.sin(2 * math.pi * j / n)) for j in range(n)])
-    return loft(creased(rings, **creases) if creases else rings, color, **kw)
+    part = loft(creased(rings, **creases) if creases else rings, color, **kw)
+    part.sweep = [(*p[:3], p[3], p[3]) for p in path], None
+    return part
 
 
 def ball(c, r, n, m, color, shape=None, rot=None, **kw):
@@ -256,7 +260,7 @@ def turned(profile, n, frame, color, wave=None, **kw):
 def mirrored(part):
     flip = lambda vs: vs and [Vector((-v.x, v.y, v.z)) for v in vs]
     out = Part(flip(part.verts), [f[::-1] for f in part.faces], part.colors, part.ao, part.tone, part.grad)
-    out.tones, out.soft, out.twin = part.tones, flip(part.soft), part
+    out.tones, out.soft, out.twin, out.charts = part.tones, flip(part.soft), part, part.charts
     out.uvs, out.kind, out.pooled = [q[::-1] for q in part.uvs], part.kind, part.pooled
     return out
 
@@ -316,7 +320,7 @@ def strand(rows, centre, color, n=6, per=2, tones=(-0.20, 0.10), **kw):
     """A thick lock of hair along (x, y, z, half width, half thickness), with a groove along it; its flat side faces the
     centre."""
     groove, n = (0.30, 9) if n == 6 else (0, n)
-    rows, centre = spline(rows, per), Vector(centre)
+    given, rows, centre = rows, spline(rows, per), Vector(centre)
     pts, rings, shade = [Vector(q[:3]) for q in rows], [], []
     for i, p in enumerate(pts):
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
@@ -335,6 +339,7 @@ def strand(rows, centre, color, n=6, per=2, tones=(-0.20, 0.10), **kw):
     kw.setdefault("ao", 0.45)
     part = loft(rings, color, grad=0, **kw)
     part.tones = shade + [tones[0], tones[1]]
+    part.sweep = given, centre
     return part
 
 
@@ -370,8 +375,9 @@ def painted(parts, near, rows, kinds):
     row, kind, chart = (bm.faces.layers.int.new(k) for k in ("row", "kind", "chart"))
     tone, soft = bm.verts.layers.float.new("tone"), bm.verts.layers.float_vector.new("soft")
     unrolled = bm.loops.layers.uv.new("UVMap")
-    tree = bvh(*parts, *near)
-    for number, p in enumerate(parts):
+    tree, number = bvh(*parts, *near), -1
+    for p in parts:
+        number += 1
         one = bmesh.new()
         vs = [one.verts.new(v) for v in p.verts]
         fs = [one.faces.new([vs[i] for i in f]) for f in p.faces]
@@ -384,19 +390,21 @@ def painted(parts, near, rows, kinds):
             if p.soft:
                 nv[soft] = p.soft[k]
             u = 0.56 + p.tone + (p.tones[k] if p.tones else 0) + p.grad * ((v.co.z - lo) / max(hi - lo, 1e-6) - 0.5) + 0.07 * v.normal.z
-            u += 0.22 * max(0, sum(e.calc_face_angle_signed(0) for e in v.link_edges) / len(v.link_edges) - 0.30)  # worn, lighter edges
+            if not p.charts:
+                u += 0.22 * max(0, sum(e.calc_face_angle_signed(0) for e in v.link_edges) / len(v.link_edges) - 0.30)  # worn, lighter edges
             if p.ao:
                 u -= 0.62 * p.ao * (1 - occlusion(tree, v.co, v.normal)) ** 1.3
             nv[tone] = min(max(u, 0.02), 0.98)
             new.append(nv)
         one.verts.index_update()
-        for f, corners, places, c in zip(fs, p.faces, p.uvs, p.colors):
+        for f, corners, places, c, patch in zip(fs, p.faces, p.uvs, p.colors, p.charts or [0] * len(fs)):
             nf = bm.faces.new([new[v.index] for v in f.verts])
-            nf[row], nf[kind], nf[chart] = rows.index(c), kinds(c, p.kind), number * 2 + p.pooled
+            nf[row], nf[kind], nf[chart] = rows.index(c), kinds(c, p.kind), (number + patch) * 4 + bool(p.charts) * 2 + p.pooled
             nf.smooth = True
             where = dict(zip(corners, places))
             for l, v in zip(nf.loops, f.verts):
                 l[unrolled].uv = where[v.index]
+        number += max(p.charts or [0])
         one.free()
     bm.normal_update()
     for e in bm.edges:

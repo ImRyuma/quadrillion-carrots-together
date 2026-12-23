@@ -9,11 +9,29 @@ meshes and materials opened read-only) was only looked at, to match the followin
 | Hand-painted, very saturated colours, warm light, blue-violet shadows; greens, earth browns, carrot orange | Each colour is a painted ramp from a hue-shifted shadow to a warm light; the shading (occlusion, height, light edges) picks the spot on it |
 | Chunky, toy-like shapes with wide bevels; the dressed-up carrots wear oversized hats and scarves | Big round head (a third of the height), pot belly, thick cuffs, collars and hems, oversized hats |
 | Matt materials (smoothness 0 to 0.6 on the props, 0 on creatures) | Smoothness 0.15, no normal map: the surface is painted |
-| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 20,500 to 26,100 triangles as designed, 29,900 in the heaviest clothes (30,000 is the limit, checked), much of it fur, hair and paws (they fill the screen in first person). `lighter.py` gets them there from nearly twice as many: model freely, then look at what it took away |
+| Carrot characters 700 to 2,000 triangles for 0.5 m, tools 250 to 7,500, the mandrake 23,700 | 20,500 to 26,100 triangles as designed, 29,900 in the heaviest clothes; the wolves of clay up to 70,000, much of it fur, hair and paws (they fill the screen in first person). `lighter.py` gets them there from nearly twice as many: model freely, then look at what it took away |
 | Smooth shading with crisp creases, no outlines | Smooth, edges over 48 degrees kept sharp |
+
+## In clay: the wolf and the she-wolf, and the others next
+
+The first two in a new style: a cute chibi furry, clean and round. Head, snout and cheek fluff are one surface, and so are an
+arm with its paw, a leg with its foot, the tail, an ear, a whole hairstyle, a boot. `clay.py` keeps such a piece as an exact
+shape (soft volumes that melt into one another) and makes its mesh from that:
+
+- few large locks with soft tips and soft furrows between them, no small ones; plain colours in large areas with clean edges;
+- big glossy eyes, each one lens with white, iris, pupil and lights drawn in its surface; a short snout, a small nose;
+- no edge runs more than about a millimetre off the exact shape, and the light falls on it as on the exact shape, because each
+  corner keeps the direction that one faces;
+- a border between two colours is cut into the mesh along the exact line.
+
+At most 70,000 triangles (checked). `lighter.py` leaves clay alone.
+
+## In parts: cat, rabbit and lynx
 
 Fur is small locks lying on the skin, combed away from the face, which stays clean. They borrow the normals of the skin
 underneath, so they shade as one coat instead of as scales. Hair is thick smooth strands over a shell of the same colour.
+
+## All of them
 
 Every part is unrolled into one texture of 1024 x 1024 for its animal (arms and paws twice as finely as the rest). The file
 holds no picture: each corner of the meshes says how light it is, which colour it has and what it is made of, and the mod

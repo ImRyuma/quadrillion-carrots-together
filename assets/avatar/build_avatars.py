@@ -23,11 +23,14 @@ import zlib
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import clay  # noqa: E402
+import shapes  # noqa: E402
 from shapes import (Part, ball, bvh, creased, decal, ellipse, facing, flat_shape, lock, loft, mirrored, moved, oval, painted, poly, ribbon,  # noqa: E402
                     RAYS, sculpted, spline, strand, tube, turned)
 
@@ -51,7 +54,7 @@ PIVOTS = {
     "Eyes": ("Head", Vector((0, 0, 0.93))), "HappyEyes": ("Head", Vector((0, 0, 0.93))), "SadEyes": ("Head", Vector((0, 0, 0.93))),
     "Thumb": ("ArmR", Vector((-0.325, -0.03, 0.44))),
 }
-EARS = {"cat": Vector((0.195, 0.045, 1.345)), "rabbit": Vector((0.085, 0.03, 1.42)), "wolf": Vector((0.175, 0.03, 1.36)), "lynx": Vector((0.185, 0.04, 1.35))}
+EARS = {"cat": Vector((0.195, 0.045, 1.345)), "rabbit": Vector((0.085, 0.03, 1.42)), "wolf": Vector((0.185, 0.03, 1.37)), "lynx": Vector((0.185, 0.04, 1.35))}
 
 # Each colour is a painted ramp (shadow, middle, light); a vertex picks a spot on it, so shading can shift hue.
 RAMPS = {
@@ -200,13 +203,18 @@ def both(pivot, part):
 HEAD = Vector((0, -0.01, 1.2))
 
 
+def skull_size(species):
+    """Half its width, how far up and how far down, how round the cheeks are, how narrow the crown, half its depth, how boxy it is."""
+    return {"cat": (0.325, 0.245, 0.27, 0.10, 0.08, 0.285, 2.35), "rabbit": (0.292, 0.262, 0.265, 0.17, 0.10, 0.285, 2.35),
+            "wolf": (0.322, 0.285, 0.258, 0.07, 0.05, 0.298, 2.12), "lynx": (0.318, 0.248, 0.268, 0.12, 0.09, 0.285, 2.35)}[species]
+
+
 def skull(species):
-    rx, up, down, cheeks, narrow = {"cat": (0.325, 0.245, 0.27, 0.10, 0.08), "rabbit": (0.292, 0.262, 0.265, 0.17, 0.10), "wolf": (0.312, 0.250, 0.262, 0.12, 0.13), "lynx": (0.318, 0.248, 0.268, 0.12, 0.09)}[species]
+    rx, up, down, cheeks, narrow, deep, n = skull_size(species)
 
     def f(d):
-        n = 2.35
         k = (abs(d.x) ** n + abs(d.y) ** n + abs(d.z) ** n) ** (-1 / n)
-        x, y, z = rx * d.x * k, 0.285 * d.y * k, (down if d.z < 0 else up) * d.z * k
+        x, y, z = rx * d.x * k, deep * d.y * k, (down if d.z < 0 else up) * d.z * k
         x *= 1 + cheeks * math.exp(-((d.z + 0.35) / 0.42) ** 2) - narrow * max(0, d.z)
         if d.y < 0:
             y *= 0.94
@@ -236,7 +244,7 @@ def hair(species, *strands, color="hair", n=6, per=3, cover=0, at=on_head, wisps
     with under(cover):
         for rows in strands:
             add("Head", strand([(*at(species, *q[:3]), *q[3:]) for q in rows], HEAD, color, n=n, per=per, tone=rnd.uniform(-0.05, 0.05)))
-            for side in (-1, 1) if wisps else ():
+            for side in (-1, 1) if wisps and species not in CLAY else ():
                 off, k = side * rnd.uniform(0.45, 0.8), rnd.uniform(0.40, 0.55)
                 thin = []
                 for i, q in enumerate(rows):
@@ -319,45 +327,31 @@ def head(species, coat_=None):
         return coat_(HEAD + shape(d), d) if coat_ and d.y > 0 else "fur"
     solid = add("Head", ball(HEAD, None, n, m, under_fur, shape=shape, ao=0.45))
     face = bvh(ball(HEAD, None, 96, 60, "fur", shape=shape))  # patches follow the smooth shape, not the facets
-    if species == "wolf":
-        def snout(d):
-            t = 1 - 0.34 * max(0, -d.y)
-            return Vector((0.108 * d.x * t, (0.150 if d.y < 0 else 0.10) * d.y, 0.068 * d.z * t - 0.012 * max(0, -d.y)))
-        at = (0, -0.300, 1.108)
-        muzzle = bvh(ball(at, None, 48, 24, "white", shape=snout), solid)
-        add("Head", ball(at, None, 26, 15, lambda i, j: "fur" if i >= 10 else "white", shape=snout, ao=0.7))
-        add("Head", ball((0, -0.446, 1.124), (0.036, 0.026, 0.027), 16, 10, "nose", ao=0))
-        smile(muzzle, [(0, 1.110), (0.004, 1.082), (0.024, 1.064), (0.050, 1.066), (0.072, 1.086)])
-        # The pale mask and the cheek ruff.
-        for s in (-1, 1):
-            add("Head", decal(face, (s * 0.165, 0, 1.095), (-s * 0.35, 1, 0), ellipse(0.165, 0.078, s * 0.30, 1.8), (0.005, 0.007), "white", n=30, rings=4))
-            add("Head", decal(face, (s * 0.108, 0, 1.338), (-s * 0.1, 1, 0.1), ellipse(0.040, 0.020, -s * 0.25), (0.003, 0.009), "white", n=18, rings=1))
+    r, y, z = {"cat": ((0.116, 0.050, 0.060), -0.292, 1.104), "rabbit": ((0.088, 0.050, 0.052), -0.282, 1.108), "lynx": ((0.128, 0.062, 0.066), -0.290, 1.100)}[species]
+    k = r[0] / 0.116
+    soft = {"cat": (0.058, 0.052, 0.049), "rabbit": (0.048, 0.050, 0.046), "lynx": (0.064, 0.060, 0.054)}[species]
+    lumps = [("ball", (s * 0.050 * k, y, z), soft, 0.016) for s in (-1, 1)] + [("ball", (0, y + 0.014, z - 0.036), (0.046 * k, 0.040, 0.030), 0.024), ("ball", (0, y + 0.012, z + 0.034), (0.034 * k, 0.040, 0.034), 0.034)]
+    skin = lambda n, m: sculpted((0, y + 0.02, z), lumps, n, m, "white", poles=(0, 1, 0), ao=0.6)
+    muzzle = bvh(skin(64, 40), solid)
+    add("Head", skin(34, 20))
+    front = lambda x, up: muzzle.ray_cast(Vector((x, -0.8, z + up)), Vector((0, 1, 0)))[0]
+    n_ = {"cat": 1, "rabbit": 0.80, "lynx": 1.25}[species]  # the nose: broad above, pointed below
+    at = front(0, 0.032) + Vector((0, 0.004, 0))
+    add("Head", ball(at, None, 20, 12, "nose", shape=lambda d: Vector((0.034 * n_ * d.x * (1 + 0.42 * d.z), 0.020 * n_ * d.y, 0.021 * n_ * d.z * (1 - 0.25 * abs(d.x)))), ao=0.2, tone=0.03))
+    for s in (-1, 1):
+        add("Head", ball(at + Vector((s * 0.013, -0.0155, -0.007)) * n_, (0.0055 * n_, 0.005, 0.0038 * n_), 8, 6, "nose", ao=0, tone=-0.42))
+        for x, up in ((0.052, 0.012), (0.074, 0.002), (0.056, -0.012)):  # where the whiskers grow
+            p = front(s * x * k, up)
+            add("Head", ball(p, (0.0042, 0.003, 0.0042), 6, 4, "mark", ao=0))
+    if species != "rabbit":
+        smile(muzzle, [(0, z + 0.020), (0.002, z - 0.006), (0.016, z - 0.026), (0.040, z - 0.030), (0.062, z - 0.016), (0.071, z + 0.002)])
+        whiskers(-0.306, ((1.116, 0.03, 0.016), (1.104, 0.02, -0.022), (1.090, 0.04, -0.058)), 0.235, "mark")
     else:
-        r, y, z = {"cat": ((0.116, 0.050, 0.060), -0.292, 1.104), "rabbit": ((0.088, 0.050, 0.052), -0.282, 1.108), "lynx": ((0.128, 0.062, 0.066), -0.290, 1.100)}[species]
-        k = r[0] / 0.116
-        soft = {"cat": (0.058, 0.052, 0.049), "rabbit": (0.048, 0.050, 0.046), "lynx": (0.064, 0.060, 0.054)}[species]
-        lumps = [("ball", (s * 0.050 * k, y, z), soft, 0.016) for s in (-1, 1)] + [("ball", (0, y + 0.014, z - 0.036), (0.046 * k, 0.040, 0.030), 0.024), ("ball", (0, y + 0.012, z + 0.034), (0.034 * k, 0.040, 0.034), 0.034)]
-        skin = lambda n, m: sculpted((0, y + 0.02, z), lumps, n, m, "white", poles=(0, 1, 0), ao=0.6)
-        muzzle = bvh(skin(64, 40), solid)
-        add("Head", skin(34, 20))
-        front = lambda x, up: muzzle.ray_cast(Vector((x, -0.8, z + up)), Vector((0, 1, 0)))[0]
-        n_ = {"cat": 1, "rabbit": 0.80, "lynx": 1.25}[species]  # the nose: broad above, pointed below
-        at = front(0, 0.032) + Vector((0, 0.004, 0))
-        add("Head", ball(at, None, 20, 12, "nose", shape=lambda d: Vector((0.034 * n_ * d.x * (1 + 0.42 * d.z), 0.020 * n_ * d.y, 0.021 * n_ * d.z * (1 - 0.25 * abs(d.x)))), ao=0.2, tone=0.03))
+        smile(muzzle, [(0, 1.135), (0.002, 1.104), (0.014, 1.090), (0.034, 1.088), (0.052, 1.102)], 0.0075)
+        whiskers(-0.285, ((1.118, 0.03, 0.016), (1.098, 0.04, -0.030)), 0.17, "mark")
+        both("Head", ball((0.0105, front(0.0105, -0.034).y - 0.002, 1.074), (0.0115, 0.008, 0.021), 10, 7, "shine", ao=0))
         for s in (-1, 1):
-            add("Head", ball(at + Vector((s * 0.013, -0.0155, -0.007)) * n_, (0.0055 * n_, 0.005, 0.0038 * n_), 8, 6, "nose", ao=0, tone=-0.42))
-            for x, up in ((0.052, 0.012), (0.074, 0.002), (0.056, -0.012)):  # where the whiskers grow
-                p = front(s * x * k, up)
-                add("Head", ball(p, (0.0042, 0.003, 0.0042), 6, 4, "mark", ao=0))
-        if species != "rabbit":
-            smile(muzzle, [(0, z + 0.020), (0.002, z - 0.006), (0.016, z - 0.026), (0.040, z - 0.030), (0.062, z - 0.016), (0.071, z + 0.002)])
-            whiskers(-0.306, ((1.116, 0.03, 0.016), (1.104, 0.02, -0.022), (1.090, 0.04, -0.058)), 0.235, "mark")
-        else:
-            smile(muzzle, [(0, 1.135), (0.002, 1.104), (0.014, 1.090), (0.034, 1.088), (0.052, 1.102)], 0.0075)
-            whiskers(-0.285, ((1.118, 0.03, 0.016), (1.098, 0.04, -0.030)), 0.17, "mark")
-            both("Head", ball((0.0105, front(0.0105, -0.034).y - 0.002, 1.074), (0.0115, 0.008, 0.021), 10, 7, "shine", ao=0))
-            for s in (-1, 1):
-                add("Head", decal(face, (s * 0.215, 0, 1.110), (-s * 0.55, 1, 0), ellipse(0.040, 0.025), (0.002, 0.004), "pink", n=22, rings=1, tone=0.40))
+            add("Head", decal(face, (s * 0.215, 0, 1.110), (-s * 0.55, 1, 0), ellipse(0.040, 0.025), (0.002, 0.004), "pink", n=22, rings=1, tone=0.40))
     return face
 
 
@@ -469,12 +463,6 @@ def rabbit_ears(straight_up):
     add("EarL", one)
 
 
-def wolf_ears(_):
-    rows = [(0, 0.070, 0.045), (0.18, 0.092, 0.052), (0.40, 0.086, 0.048), (0.65, 0.062, 0.038), (0.86, 0.032, 0.024), (0.97, 0.013, 0.011), (1.0, 0.005, 0.005)]
-    both("EarL", ear(rows, lambda t: Vector((0.160 + 0.050 * t, 0.04 - 0.005 * t, 1.30 + 0.335 * t)), (-0.15, -0.16), "white", "ear", 4))
-    ear_tufts(0.180, 0.010, 1.335, 1.05, "fur")
-
-
 def lynx_ears(_):
     """Broad ears, dark at the tip, each with the long black brush that tells a lynx from a cat."""
     rows = [(0, 0.070, 0.042), (0.2, 0.098, 0.050), (0.42, 0.092, 0.047), (0.66, 0.066, 0.038), (0.86, 0.036, 0.026), (0.97, 0.018, 0.015), (1.0, 0.008, 0.007)]
@@ -500,7 +488,9 @@ def head_shell(species, tilt, reach, lift, color, n=36, m=8, wave=None, crown=0.
         rings.append(ring)
         if k == m:
             rim = ring
-    return loft(rings, color, **kw), rim
+    part = loft(rings, color, **kw)
+    part.shell = species, tilt, reach, lift, wave
+    return part, rim
 
 
 def cuff(ring, r, color, flat=1.0, n=6, bumps=0.0, **kw):
@@ -571,6 +561,8 @@ def top(color, n=40, per=2):
 
 def trousers(color, band):
     rows = [(0.375, 0.160, 0.140, 0.0), (0.42, 0.224, 0.196, -0.003), (0.49, 0.254, 0.228, -0.010), (0.56, 0.262, 0.236, -0.015), (0.608, 0.257, 0.232, -0.014)]
+    if IN_CLAY:  # no paunch over the legs
+        rows = [(0.345, 0.110, 0.070, 0.0), (0.362, 0.176, 0.122, 0.0), (0.40, 0.226, 0.160, -0.002), (0.44, 0.244, 0.182, -0.004), (0.49, 0.254, 0.202, -0.008), (0.56, 0.262, 0.230, -0.014), (0.608, 0.257, 0.232, -0.014)]
     add("Body", loft(creased([oval((0, cy, z), rx, ry, 40, 2.2) for z, rx, ry, cy in spline(rows, 2)], 0.004, seed=5, count=3, steep=22), color))
     add("Body", loft([oval((0, -0.014, z), 0.254 + o, 0.229 + o, 44, 2.2) for z, o in ((0.600, -0.004), (0.602, 0.004), (0.607, 0.0065), (0.632, 0.0065), (0.638, 0.004), (0.640, -0.004), (0.640, -0.018))], band))
     if color in CLOTH:
@@ -681,6 +673,15 @@ def round_collar(color):
 
 
 def pointed_collar(color, lift=0.0):
+    if IN_CLAY:
+        c = clay.Clay(0.004)
+        around = lambda a, r=0.0: ((0.140 + r) * sin(rad(a)), -(0.130 + r) * cos(rad(a)), 0.922 - 0.020 * max(0, cos(rad(a))))
+        c.sweep([(*around(a), 0.024, 0.015) for a in range(-166, 167, 24)] + [(*around(180), 0.024, 0.015)], (0, 0, 0.920), least=0.004)
+        c.sweep([(*around(a), 0.024, 0.015) for a in (160, 180, 200)], (0, 0, 0.920), 0.004)
+        for s in (-1, 1):
+            c.sweep([(s * 0.056, -0.138 - lift, 0.910, 0.050, 0.013), (s * 0.072, -0.170 - lift, 0.876, 0.048, 0.013), (s * 0.094, -0.190 - lift, 0.826, 0.009, 0.008)], (0, 0, 0.880), 0.010)
+        add("Body", c.part(color, 0.00012, ao=0.4, tone=lambda p, t: 0.05 + 0.1 * t, smooth=0.0008))
+        return
     neck_ring(0.026, color)
     for s in (-1, 1):
         shape = poly((-s * 0.048, 0.022), (s * 0.052, 0.036), (s * 0.064, 0.0), (s * 0.018, -0.052))
@@ -722,7 +723,10 @@ def neck(species):
     """What is left to see of the neck from above, in first person: fur, combed outwards."""
     c = Vector((0, 0.0, 0.930))
     shape = lambda d: Vector((0.108 * d.x, 0.100 * d.y, 0.052 * d.z))
-    add("Body", ball(c, None, 26, 12, "fur", shape=shape, ao=0.5))
+    skin = add("Body", ball(c, None, 26, 12, "fur", shape=shape, ao=0.5))
+    if species in CLAY:
+        skin.kind = "all plain"
+        return
     skin = bvh(ball(c, None, 48, 24, "fur", shape=shape))
     for r_, count, l in ((0.012, 6, 0.050), (0.040, 12, 0.052), (0.068, 18, 0.048)):
         for k in range(count):
@@ -889,6 +893,8 @@ def bare_feet(species):
 def boots(color, trim, height=0.21):
     """Laced ones of leather, wellingtons of anything else."""
     laced = color == "leather"
+    if IN_CLAY and laced:
+        return clay_boots(color, height)
     rows = [(0.048, 0.066), (0.085, 0.072), (0.115, 0.074), (min(0.13, height - 0.042), 0.076), (height - 0.036, 0.083)]
     shaft = lambda n: creased([oval((LEG, 0.002, z), r, r, n) for z, r in spline(rows, 2)], 0.0055, seed=3, count=2, steep=40, where=lambda t: 1 - 0.7 * t)
     both("LegL", loft(shaft(24), color))
@@ -926,8 +932,45 @@ def boots(color, trim, height=0.21):
         both("LegL", ribbon(skin, [((c.x + 0.4 * sin(rad(a)), -0.125, c.z + 0.4 * cos(rad(a))), (-sin(rad(a)), 0, -cos(rad(a))), (0, 1, 0), 0.0035) for a in range(-80, 81, 10)], 0.009, trim, sink=0.004, ao=0.2))
 
 
+def clay_boots(color, height):
+    """Round and stout, on a thick sole, laced over the instep."""
+    o = Vector((LEG + 0.002, -0.045, 0.050))
+    c = clay.Clay(0.004)
+    c.sweep([(LEG, 0.002, z, r, r) for z, r in ((0.060, 0.074), (0.110, 0.077), (height - 0.030, 0.083), (height, 0.084))], per=2)
+    c.ball(o + Vector((0, -0.060, 0.002)), (0.100, 0.090, 0.066), 0.045)
+    c.ball(o + Vector((0, 0.036, 0.000)), (0.088, 0.086, 0.062), 0.045)
+    c.sweep([(LEG + 0.084 * cos(a), 0.002 + 0.084 * sin(a), height - 0.006, 0.013, 0.013) for a in (2 * pi * k / 16 for k in range(17))], (LEG, 0.002, height), 0.006, per=2)  # its padded rim
+    upper = clay.Clay(0.004)
+    upper.lumps = list(c.lumps)
+    print_ = lambda p: upper.far(np.column_stack([p[:, 0], p[:, 1], np.full(len(p), 0.048)])) - 0.007
+    c.add(lambda p: np.maximum(print_(p), p[:, 2] - 0.034), (o.x - 0.12, -0.21, -0.01), (o.x + 0.12, 0.10, 0.034), 0.005)
+    c.add(lambda p: p[:, 2] - 0.003, (-0.1, -0.3, -0.1), (0.35, 0.25, 0.003), 0.008, dig=True)
+    both("LegL", c.part(color, 0.00020, [("sole", lambda p: 0.0345 - p[:, 2])], ao=0.8, smooth=0.0010))
+    skin = c.skin(c.surface)
+
+    def on(x, a, lift):
+        way = Vector((0, cos(rad(a)), -sin(rad(a))))
+        p, normal = skin.ray_cast(Vector((LEG + x, -0.5 * cos(rad(a)) - 0.02, 0.055 + 0.5 * sin(rad(a)))), way)[:2]
+        return p + (normal if normal.dot(way) < 0 else -normal) * lift
+    laces, holes = clay.Clay(0.0025), clay.Clay(0.0025)
+    for a in (14, 29, 44):
+        laces.sweep([(*on(x, a, 0.003), 0.0062, 0.0052) for x in (-0.032, -0.016, 0, 0.016, 0.032)], (LEG, 0.02, 0.05), 0.002, least=0.003, per=2)
+        for x in (-0.034, 0.034):
+            holes.ball(on(x, a, 0.001), (0.0085, 0.0085, 0.0085))
+    both("LegL", laces.part("straw", 0.00003, ao=0.3))
+    both("LegL", holes.part("sole", 0.00003, ao=0.2))
+    tie = on(0, 60, 0.006)
+    knot = clay.Clay(0.0025)
+    knot.ball(tie, (0.010, 0.009, 0.009))
+    for s in (-1, 1):
+        knot.sweep([(*tie, 0.005, 0.005), (*(tie + Vector((s * 0.022, -0.008, 0.012))), 0.011, 0.006), (*(tie + Vector((s * 0.036, -0.010, -0.004))), 0.010, 0.006), (*(tie + Vector((s * 0.012, -0.004, -0.004))), 0.005, 0.005)], (LEG, 0.05, 0.05), 0.002, least=0.003)
+        knot.sweep([(*tie, 0.004, 0.004), (*(tie + Vector((s * 0.016, -0.010, -0.020))), 0.005, 0.004), (*(tie + Vector((s * 0.024, -0.020, -0.034))), 0.004, 0.004)], (LEG, 0.05, 0.05), 0.002, least=0.003)
+    both("LegL", knot.part("straw", 0.00003, ao=0.3))
+
+
 def leg_tube(rows, color, creases=0.006, seed=6, per=3, **kw):
-    both("LegL", loft(creased([oval((LEG, 0, z), r, r, 30) for z, r in spline(rows, per)], creases, seed=seed, count=3, steep=30, where=lambda t: 0.3 + 0.7 * t), color, **kw))
+    deep = lambda z: 1 + 0.30 * max(0, min(1, (z - 0.24) / 0.16)) if IN_CLAY else 1
+    both("LegL", loft(creased([oval((LEG, 0, z), r, r * deep(z), 30 if not IN_CLAY else 44) for z, r in spline(rows, per)], creases, seed=seed, count=3, steep=30, where=lambda t: 0.3 + 0.7 * t), color, **kw))
 
 
 def leg_cuff(rows, color, cuff_tone, z):
@@ -988,6 +1031,291 @@ def hood(color):
     for z, w, y, d in spline(((0.928, 0.150, 0.125, 0.040), (0.905, 0.172, 0.160, 0.072), (0.860, 0.165, 0.200, 0.085), (0.790, 0.115, 0.232, 0.062), (0.735, 0.050, 0.245, 0.030), (0.715, 0.010, 0.248, 0.008)), 2):
         rings.append([Vector((w * cos(b), y + d * sin(b) - 0.25 * abs(cos(b)) * w, z)) for b in (2 * pi * j / 26 for j in range(26))])
     add("Body", loft(rings, color, ao=0.7))
+
+
+# ------------------------------------------------------------------ in clay: animals sculpted in one piece
+
+CLAY = {"wolf"}  # the others are still made of parts, with locks of fur on them
+IN_CLAY = False  # whether the one being made now is one of them
+
+
+def skull_far(species, p):
+    """How far points are outside of the skull, for clay."""
+    rx, up, down, cheeks, narrow, deep, n = skull_size(species)
+    q = p - np.array(HEAD)
+    way = clay.unit(q)
+
+    def shape(d):  # as skull()
+        k = (np.abs(d) ** n).sum(-1) ** (-1 / n)
+        x, y, z = rx * d[:, 0] * k, deep * d[:, 1] * k, np.where(d[:, 2] < 0, down, up) * d[:, 2] * k
+        x = x * (1 + cheeks * np.exp(-((d[:, 2] + 0.35) / 0.42) ** 2) - narrow * np.maximum(0, d[:, 2]))
+        front = d[:, 1] < 0
+        y = np.where(front, y * 0.94 - 0.03 * np.exp(-(d[:, 0] ** 2 / 0.16 + (d[:, 2] + 0.3) ** 2 / 0.10)), y)
+        return np.stack([x, y, z], -1)
+    d = way
+    for _ in range(5):  # the direction that ends up there
+        d = clay.unit(d + way - clay.unit(shape(d)))
+    return np.linalg.norm(q, axis=1) - np.linalg.norm(shape(d), axis=1)
+
+
+def with_skull(c, species, lift=0.0, **kw):
+    size = Vector((0.40, 0.36, 0.30)) + Vector((lift,) * 3)
+    c.add(lambda p: skull_far(species, p) - lift, HEAD - size, HEAD + size, **kw)
+    return c
+
+
+def tuft(c, species, a, b, out, w, h, melt=0.022, sink=-0.030, belly=0.030, **kw):
+    """A thick lock out of the skull at a to the tip near b, (az, el) both, `out` off the skull."""
+    mid = [(x * 0.42 + y * 0.58) for x, y in zip(a, b)]
+    c.sweep([(*on_head(species, *a, sink), w * 0.9, h), (*on_head(species, *mid, belly), w, h), (*on_head(species, *b, out), 0.010, 0.009)], HEAD, melt, **kw)
+
+
+def clay_head(species):
+    """Skull, cheeks, a small snout and the fluff of the cheeks, in one. Returns what patches lie on, and the clay itself."""
+    c = with_skull(clay.Clay(0.005), species)
+    for s in (-1, 1):
+        c.ball((s * 0.165, -0.165, 1.070), (0.125, 0.105, 0.085), 0.06)
+    c.sweep([(0, -0.200, 1.108, 0.105, 0.070), (0, -0.320, 1.096, 0.080, 0.054), (0, -0.378, 1.092, 0.060, 0.046)], (0, -0.2, 0), 0.050)
+    face = clay.Clay(0.005)
+    face.lumps = list(c.lumps)
+    for s in (-1, 1):  # three big soft locks on each cheek, each over the next
+        for a, b, out, w, h in (((56, 5), (87, -6), 0.110, 0.058, 0.034), ((52, -15), (86, -28), 0.140, 0.062, 0.036), ((44, -34), (76, -45), 0.090, 0.055, 0.034)):
+            tuft(c, species, (s * a[0], a[1]), (s * b[0], b[1]), out, w, h, 0.016, belly=0.036)
+
+    def mask(p):
+        """Snout, cheeks and chin are pale, but for the bridge of the nose."""
+        x, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
+        line = 1.085 + 0.052 * clay.ramp(0.008, 0.062, x) - 0.034 * clay.ramp(0.075, 0.150, x) + 0.040 * clay.ramp(0.17, 0.29, x) - 0.40 * clay.ramp(-0.02, 0.18, y)
+        return line - z
+
+    def brows(p):
+        x, z = np.abs(p[:, 0]) - 0.112, p[:, 2] - 1.352
+        x, z = x * 0.95 - z * 0.30, z * 0.95 + x * 0.30
+        return np.where(p[:, 1] < 0, 0.02 - 0.02 * np.sqrt((x / 0.040) ** 2 + (z / 0.019) ** 2), -1)
+    add("Head", c.part("fur", 0.00030, [("white", mask), ("white", brows)], ao=0.6, smooth=0.0009))
+    skin = c.skin(c.surface)
+    y = skin.ray_cast(Vector((0, -0.8, 1.110)), Vector((0, 1, 0)))[0].y
+    nose = clay.Clay(0.0025)
+    nose.ball((0, y + 0.002, 1.126), (0.031, 0.022, 0.016))
+    nose.ball((0, y - 0.001, 1.114), (0.016, 0.018, 0.017), 0.022)
+    add("Head", nose.part("nose", 0.00003, ao=0.2, tone=lambda p, t: 0.40 * clay.ramp(1.128, 1.142, p[:, 2])))
+    mouth = clay.Clay(0.0015)
+    on = lambda x, z: skin.ray_cast(Vector((x, -0.8, z)), Vector((0, 1, 0)))[0] + Vector((0, 0.0012, 0))
+    mouth.sweep([(*on(0, z), 0.0036, 0.0036) for z in (1.106, 1.090, 1.074)], least=0.002, per=3)
+    for s in (-1, 1):
+        mouth.sweep([(*on(s * x, z), r, r) for x, z, r in ((0, 1.075, 0.0036), (0.013, 1.064, 0.0040), (0.031, 1.063, 0.0040), (0.046, 1.074, 0.0034), (0.052, 1.085, 0.0022))], melt=0.002, least=0.002, per=4)
+    add("Head", mouth.part("dark", 0.000012, ao=0))
+    return face.skin(), face
+
+
+def clay_eyes(face, species, lashes):
+    """Each eye is one glassy lens that lies on the face, with everything on it drawn in its surface."""
+    for s in (-1, 1):
+        look = Vector((-s * 0.38, 1, 0)).normalized()
+        side, middle = np.array((look.y * s, -look.x * s, 0)), np.array((s * 0.138, 0, 1.198))  # side: outwards
+        middle = on_face(face, middle, np.array((1, 0, 0)), 0, 0)
+
+        def flat(p):
+            q = p - middle
+            v = q[:, 2]
+            u = q @ side
+            return u, v - 0.16 * u
+
+        def open_(p):
+            """How far inside of the lids, in metres or so."""
+            u, v = flat(p)
+            k = (np.abs(u / 0.066) ** 2.25 + np.abs(v / np.where(v > 0, 0.084 if lashes else 0.077, 0.074)) ** 2.25) ** (1 / 2.25)
+            return (1 - k) * 0.072
+
+        def lid(p):
+            u, v = flat(p)
+            return 0.0035 + 0.0125 * clay.ramp(0.000, 0.060, v) * (0.55 + 0.45 * clay.ramp(-0.05, 0.03, u))
+        whole = lambda p: open_(p) + lid(p)
+        lens = clay.Clay(0.0025)
+
+        def glass(p):
+            far, inside = face.far(p), whole(p)
+            return np.maximum(-clay.melted(inside, 0.0035 + 0.0075 * np.clip(inside / 0.03, 0, 1) - far, 0.004), -far - 0.006)
+        lens.add(glass, (s * 0.138 - 0.10, -0.38, 1.08), (s * 0.138 + 0.10, -0.08, 1.32))
+        wing = lambda u, v, r: (*on_face(face, middle, side, u, v), r, r)
+        # The lid runs out into a point; hers has lashes.
+        points = [((0.044, 0.066), (0.066, 0.064), (0.088, 0.080), 0.0085)] if lashes else [((0.044, 0.060), (0.060, 0.058), (0.074, 0.065), 0.0080)]
+        points += [((0.030, 0.080), (0.047, 0.094), (0.063, 0.117), 0.0065), ((0.058, 0.046), (0.079, 0.046), (0.102, 0.056), 0.0060)] if lashes else []
+        for a, b, tip, r in points:
+            lens.sweep([wing(*a, r), wing(*b, r * 0.85), wing(*tip, r * 0.3)], melt=0.006, least=0.0016)
+
+        def disc(u0, v0, ru, rv):
+            def f(p):
+                u, v = flat(p)
+                x = p[:, 0] - middle[0]
+                return (1 - np.sqrt(((x - u0) / ru) ** 2 + ((v + 0.16 * u - v0) / rv) ** 2)) * min(ru, rv)
+            return f
+        iris = disc(-s * 0.006, -0.003, 0.053, 0.069)
+        within = lambda f: lambda p: np.minimum(f(p), open_(p))
+
+        def tone(p, t):
+            v = p[:, 2] - middle[2]
+            shade = -0.34 + 0.72 * clay.ramp(0.045, -0.055, v) - 0.22 * clay.ramp(0.012, 0.002, iris(p))
+            return np.where(within(iris)(p) > -0.0005, shade, 0.0)
+        add("Eyes", lens.part("dark", 0.000012, [("shine", open_), ("iris", within(iris)), ("dark", within(disc(-s * 0.006, 0.002, 0.026, 0.038))), ("shine", within(disc(0.017, 0.032, 0.0175, 0.0205))),
+                                                 ("shine", within(disc(-0.022, -0.034, 0.0095, 0.0110)))], tone=tone, ao=0, grad=0, line=0.0022, smooth=0.0005))
+        for name, up in (("HappyEyes", 1), ("SadEyes", -1)):
+            arc = clay.Clay(0.0025)
+            rows = [(0.064 * cos(rad(a)), up * (0.052 * sin(rad(a)) - 0.022), 0.0030 + 0.0062 * sin(pi * k / 10) ** 0.7) for k, a in enumerate(range(-10, 191, 20))]
+            arc.sweep([(*on_face(face, middle, side, u, v), r, r) for u, v, r in rows], least=0.002, per=2)
+            if lashes:
+                for a, b, tip, r in (((0.058, 0.006), (0.076, 0.010), (0.094, 0.022), 0.0055),) + ((((0.046, 0.022), (0.062, 0.034), (0.078, 0.054), 0.0055),) if up > 0 else ()):
+                    dz = 0 if up > 0 else -0.018
+                    arc.sweep([(*on_face(face, middle, side, u, v + dz), r_, r_) for (u, v), r_ in ((a, r), (b, r * 0.85), (tip, r * 0.3))], melt=0.004, least=0.0016)
+            add(name, arc.part("dark", 0.00002, ao=0, grad=0))
+
+
+def on_face(face, middle, side, u, v):
+    """The point of the face u outwards of and v above the middle of an eye."""
+    p = np.array([middle + side * u + np.array((0, 0, v))])
+    way = np.array((-side[1], side[0], 0)) * np.sign(side[0])  # into the head
+    p = p - way * 0.40
+    for _ in range(40):
+        p = p + way * np.minimum(face.far(p), 0.02)[:, None] * 0.8
+    return p[0] - way * 0.001
+
+
+def clay_ears(species):
+    """Big ones, round at the tip and along the rim, hollow, with soft hair inside."""
+    at = lambda t: Vector((0.162 + 0.092 * t, 0.045 - 0.006 * t, 1.300 + 0.350 * t))
+    c = clay.Clay(0.004)
+    front = (0.20, 3.0, 1.0)
+    c.sweep([(*at(t), w, h) for t, w, h in ((-0.05, 0.090, 0.060), (0.15, 0.112, 0.064), (0.40, 0.108, 0.058), (0.66, 0.078, 0.046), (0.86, 0.046, 0.032), (1.0, 0.020, 0.018))], front)
+    hollow = clay.Clay(0.004)
+    hollow.sweep([(*(at(t) + Vector((-0.004, -0.050, 0))), w, h) for t, w, h in ((0.05, 0.060, 0.034), (0.22, 0.076, 0.044), (0.45, 0.068, 0.042), (0.66, 0.045, 0.033), (0.86, 0.016, 0.016))], front)
+    c.join(hollow, 0.026, dig=True)
+    hairs = clay.Clay(0.004)
+    for x, l, lean in ((-0.044, 0.62, -0.012), (0.044, 0.78, 0.030), (0.000, 1.0, 0.012)):
+        p = at(0.08) + Vector((x, -0.030, 0))
+        hairs.sweep([(*p, 0.034, 0.020), (*(p + Vector((lean * 0.5, -0.014, 0.080 * l))), 0.036, 0.022), (*(p + Vector((lean * 1.6, -0.002, 0.170 * l))), 0.006, 0.006)], front, 0.006)
+    c.join(hairs, 0.006)
+    both("EarL", c.part("ear", 0.00014, [("white", lambda p: np.maximum(0.004 - hollow.far(p), 0.003 - hairs.far(p)))], ao=0.7, smooth=0.0009))
+
+
+def clay_tail(species):
+    """A big soft brush of thick locks, dark before its pale tip."""
+    c, back = clay.Clay(0.006), (0, -1.0, 0.9)
+    c.sweep([(0, 0.10, 0.485, 0.040, 0.040), (0.010, 0.225, 0.440, 0.074, 0.074), (0.045, 0.350, 0.435, 0.114, 0.114), (0.100, 0.455, 0.510, 0.138, 0.138), (0.150, 0.515, 0.625, 0.134, 0.134),
+             (0.178, 0.532, 0.725, 0.098, 0.098), (0.170, 0.510, 0.810, 0.050, 0.050), (0.135, 0.475, 0.862, 0.010, 0.010)], back)
+    for a, b, tip, w in (((0.180, 0.520, 0.620), (0.290, 0.555, 0.700), (0.325, 0.540, 0.785), 0.064), ((0.110, 0.500, 0.600), (0.060, 0.610, 0.685), (0.045, 0.625, 0.780), 0.066),  # flicks beside the tip
+                         ((0.100, 0.440, 0.480), (0.210, 0.520, 0.500), (0.275, 0.555, 0.565), 0.066), ((0.060, 0.440, 0.470), (0.020, 0.560, 0.520), (-0.010, 0.590, 0.600), 0.064),
+                         ((0.030, 0.330, 0.430), (0.110, 0.400, 0.370), (0.175, 0.450, 0.390), 0.056)):  # and lower down
+        c.sweep([(*a, w, w * 0.8), (*b, w * 0.85, w * 0.65), (*tip, 0.010, 0.009)], back, 0.026)
+
+    def above(z):
+        def f(p):
+            turn = np.arctan2(p[:, 1] - 0.50, p[:, 0] - 0.15)
+            return p[:, 2] + 0.30 * (p[:, 1] - 0.50) - z + 0.022 * np.sin(turn * 4 + 0.6)
+        return f
+    add("Tail", c.part("tail", 0.00028, [("mark", above(0.610)), ("tip", above(0.690))], ao=0.5, smooth=0.0010))
+
+
+def clay_arms(species):
+    """Arm and paw in one, half closed around the grip: three plump fingers and a thumb."""
+    k = PAWS.get(species, 1)
+    at = on_hand(k)
+    c = clay.Clay(0.0035)
+    c.sweep([(*ARM0.lerp(ARM1, t), r, r) for t, r in ((0.24, 0.046), (0.40, 0.055), (0.55, 0.059), (0.70, 0.057), (0.82, 0.052), (0.95, 0.048))], per=2)
+    c.sweep([(*at(-0.062, 0, -0.002), 0.050 * k, 0.046 * k), (*at(-0.022, 0, -0.004), 0.063 * k, 0.050 * k), (*at(0.014, 0, -0.004), 0.058 * k, 0.044 * k)], at(0, 0, -1), 0.030, per=2)
+    fingers = clay.Clay(0.0035)
+    for t, l, lean in FINGERS:
+        fingers.sweep([(*at(0.004, t * 0.90, -0.022), *(0.0285 * k,) * 2), (*at(0.050 * l, t + 0.02 * lean, -0.014), *(0.0285 * k,) * 2), (*at(0.070 * l, t + 0.05 * lean, 0.012), *(0.0275 * k,) * 2),
+                       (*at(0.058 * l, t + 0.08 * lean, 0.040), *(0.0255 * k,) * 2)], melt=0.007, per=3)
+    c.join(fingers, 0.016)
+    c.sweep([(*at(-0.046, 0.030, 0.002), *(0.032 * k,) * 2), (*at(-0.006, 0.064, 0.022), *(0.0295 * k,) * 2), (*at(0.022, 0.054, 0.050), *(0.0265 * k,) * 2)], melt=0.020, per=3)
+    middle, axes = np.array(at(0, 0, 0)), [np.array(v) for v in (ALONG, THUMB, PALM)]
+    tips = [np.array(at(0.056 * l, t + 0.08 * lean, 0.040) + (PALM * 0.75 - ALONG * 0.65).normalized() * 0.022 * k) for t, l, lean in FINGERS] + [np.array(at(0.022, 0.054, 0.050) + (PALM * 0.75 - ALONG * 0.65).normalized() * 0.022 * k)]
+
+    def pads(p):
+        a, t, o = (((p - middle) @ v) / k for v in axes)
+        broad = np.where(o > 0, 0.024 - np.sqrt((a + 0.012) ** 2 * 1.1 + (t + 0.004) ** 2 * 0.55), -1)
+        return np.maximum(broad, np.max([0.013 * k - np.linalg.norm(p - q, axis=1) for q in tips], 0))
+    t_ = lambda p: (p - np.array(ARM0)) @ np.array(AXIS) / (ARM1 - ARM0).length
+    band = lambda p: np.maximum(0.045 - np.abs(t_(p) - 0.445), 0.040 - np.abs(t_(p) - 0.615)) * 0.4
+    both("ArmL", c.part("fur", 0.00009, [("band", band), ("paw", lambda p: (t_(p) - 0.745) * 0.4), ("pink", pads)], ao=0.7, smooth=0.0006))
+    claw = {"cat": ("white", 0.0060, 0.008), "lynx": ("dark", 0.0080, 0.013), "wolf": ("dark", 0.0085, 0.013), "rabbit": ("dark", 0.0060, 0.008)}[species]
+    for t, l, lean in (*FINGERS, (0, 0, 0)):  # the last: the thumb
+        tip = at(0.058 * l, t + 0.08 * lean, 0.040) if l else at(0.022, 0.056, 0.050)
+        way = (ALONG * 0.55 + PALM).normalized()
+        one = clay.Clay(0.002)
+        one.sweep([(*(tip + way * 0.018 * k), *(claw[1] * k,) * 2), (*(tip + way * (0.024 * k + claw[2] * 0.5)), *(claw[1] * 0.8 * k,) * 2), (*(tip + way * (0.024 * k + claw[2])), *(claw[1] * 0.4 * k,) * 2)], least=0.002, per=2)
+        both("ArmL", one.part(claw[0], 0.00002, ao=0.2, tone=lambda p, t: 0.15 * t))
+    g, thumb = PIVOTS["Grip"][1], clay.Clay(0.003)  # stands up when the arm reaches forward
+    thumb.sweep([(g.x + 0.030, g.y - 0.030, g.z + 0.002, 0.031, 0.031), (g.x + 0.030, g.y - 0.090, g.z + 0.010, 0.029, 0.029)])
+    add("Thumb", thumb.part("paw", 0.0001, ao=0))
+
+
+def clay_feet(species):
+    """Leg and foot in one, broad and flat below, with three round toes."""
+    k = PAWS.get(species, 1)
+    c, o = clay.Clay(0.004), Vector((LEG + 0.002, -0.045, 0.042))
+    c.sweep([(LEG, 0, z, r, r) for z, r in ((0.300, 0.060), (0.22, 0.068), (0.13, 0.070), (0.06, 0.064))], per=2)
+    c.ball(o + Vector((0, 0.028, 0.000)), (0.078 * k, 0.092 * k, 0.058), 0.045)
+    c.ball(o + Vector((0, -0.048 * k, -0.004)), (0.090 * k, 0.082 * k, 0.050), 0.040)
+    toes, ends = clay.Clay(0.004), []
+    for x, y in ((-0.056, 0.100), (0.0, 0.122), (0.056, 0.100)):
+        ends.append(o + Vector((x * k, -y * k, -0.010)))
+        toes.ball(ends[-1], (0.034 * k, 0.040 * k, 0.034 * k), 0.007)
+    c.join(toes, 0.014)
+    c.add(lambda p: p[:, 2] - 0.003, (0, -0.3, -0.1), (0.3, 0.2, 0.003), 0.014, dig=True)  # stands on the ground
+    front = lambda p: (o.y - 0.092 * k + 0.35 * np.abs(p[:, 0] - o.x) - p[:, 1])
+
+    def pads(p):
+        q = p - np.array(o)
+        broad = 0.040 * k - np.sqrt(q[:, 0] ** 2 + ((q[:, 1] + 0.035) * 1.2) ** 2)
+        round_ = np.max([0.018 * k - np.linalg.norm((p - np.array(e))[:, :2] + (0, -0.004), axis=1) for e in ends], 0)
+        return np.where(p[:, 2] < 0.012, np.maximum(broad, round_), -1)
+    both("LegL", c.part("fur", 0.00020, [("paw", lambda p: 0.150 - p[:, 2]), ("toe", front), ("pink", pads)], ao=0.7))
+    claw = {"cat": ("white", 0.0060, 0.009), "lynx": ("dark", 0.0085, 0.014), "wolf": ("dark", 0.0090, 0.014), "rabbit": ("dark", 0.0060, 0.009)}[species]
+    for e in ends:
+        p, one = e + Vector((0, -0.034 * k, 0.012)), clay.Clay(0.002)
+        one.sweep([(*p, claw[1], claw[1]), (p.x, p.y - claw[2] * 0.6, p.z - 0.003, claw[1] * 0.8, claw[1] * 0.8), (p.x, p.y - claw[2], p.z - 0.008, claw[1] * 0.4, claw[1] * 0.4)], least=0.002, per=2)
+        both("LegL", one.part(claw[0], 0.00002, ao=0.2, tone=lambda p, t: 0.15 * t))
+
+
+def clay_crown(species):
+    """For a head without hair: three soft locks between the ears."""
+    c = clay.Clay(0.004)
+    for a, b, out, w in ((-14, (-30, 44), 0.060, 0.036), (16, (34, 46), 0.055, 0.034), (0, (6, 36), 0.075, 0.042)):
+        c.sweep([(*on_head(species, a, 74, -0.020), w, 0.024), (*on_head(species, (a + b[0]) / 2, 62, 0.040), w, 0.026), (*on_head(species, *b, out), 0.009, 0.008)], HEAD, 0.010)
+    add("Head", c.part("fur", 0.00016, ao=0.6, tone=lambda p, t: -0.06 + 0.16 * t))
+
+
+def hair_in_clay():
+    """The hair, given lock by lock, becomes one piece: plump locks with soft furrows between them."""
+    for (pivot, group), parts in PARTS.items():
+        made = [p for p in parts if p.colors[0] == "hair" and (p.sweep or p.shell)]
+        if group[0] != "hair" or not made:
+            continue
+        c = clay.Clay(0.0055)
+        for p in made:
+            if p.shell:
+                cap_in_clay(c, *p.shell)
+            else:
+                rows, centre = p.sweep
+                c.sweep([(*q[:3], q[3] * 1.12, q[4] * (1.35 if centre else 1)) for q in rows], centre, 0.010, least=0.0075, per=3)
+        one = c.part("hair", 0.00028, ao=0.8, smooth=0.0009, tone=lambda p, t: -0.12 + 0.22 * t)
+        PARTS[pivot, group] = [one] + [p for p in parts if p not in made]
+
+
+def cap_in_clay(c, species, tilt, reach, lift, wave):
+    turn = np.array(Matrix.Rotation(rad(tilt), 3, "X"))
+
+    def far(p):
+        q = (p - np.array(HEAD)) @ turn  # from the middle of the cap
+        long = np.linalg.norm(q, axis=1)
+        a = np.arctan2(q[:, 1], q[:, 0])
+        least = rad(reach) * (1 + (np.array([wave(x) for x in np.linspace(-pi, pi, 181)])[np.round((a + pi) / (2 * pi) * 180).astype(int)] if wave else 0))
+        off = skull_far(species, p) - lift
+        rim = (np.arccos(np.clip(q[:, 2] / np.maximum(long, 1e-9), -1, 1)) - least) * long
+        return -clay.melted(-off, -np.maximum(rim, -off - 0.050), 0.022)
+    size = Vector((0.40, 0.36, 0.30)) + Vector((lift,) * 3)
+    c.add(far, HEAD - size, HEAD + size, 0.010)
 
 
 # ------------------------------------------------------------------ the eight: face and fur, then hair, then clothes
@@ -1205,15 +1533,21 @@ def falling(species, *locks, cover=NAPE, start=44, wave=0.0, w=0.064):
 
 def curls(species, where, count, r, lift, color="hair", covered=lambda d: (TOP if d.z > 0.70 else FRINGE if d.y < -0.3 else NAPE) | (BAND if abs(math.degrees(math.acos(d.z * cos(rad(6)) - d.y * sin(rad(6)))) - 40) < 9 else 0)):
     """Round curls, or wool, all over a part of the head."""
-    rnd = random.Random(3)
+    rnd, wool = random.Random(3), {}
     for i in range(count):
         z = 1 - 2 * (i + 0.5) / count
         a = i * 2.399963
         d = Vector((math.sqrt(1 - z * z) * cos(a), math.sqrt(1 - z * z) * sin(a), z))
         if where(d):
             q = r * rnd.uniform(0.88, 1.15)
+            if IN_CLAY:
+                wool.setdefault(covered(d), clay.Clay(0.0045)).ball(HEAD + skull(species)(d) + d * lift, (q * 1.08, q * 1.08, q), r * 0.35)
+                continue
             with under(covered(d)):
                 add("Head", ball(HEAD + skull(species)(d) + d * lift, (q, q, q * 0.92), 16, 10, color, ao=0.8, tone=rnd.uniform(-0.05, 0.05)))
+    for cover, c in wool.items():
+        with under(cover):
+            add("Head", c.part(color, 0.00018, ao=0.9, smooth=0.0010))
 
 
 def puff(at, r, color="hair"):
@@ -1687,28 +2021,9 @@ def cardigan():
     boots("leather", "shirt", 0.17)
 
 
-def wolf_tail():
-    path = spline([(0, 0.12, 0.480, 0.036), (0.01, 0.235, 0.440, 0.056), (0.045, 0.345, 0.430, 0.086), (0.095, 0.440, 0.490, 0.103),
-                   (0.140, 0.490, 0.590, 0.096), (0.165, 0.500, 0.690, 0.066), (0.170, 0.490, 0.765, 0.012)], 2)
-    furry_tail(path, lambda i: "tip" if i >= 8 else "mark" if i >= 6 else "fur", 9, 0.130, 0.040, 0.020, 0.040)
-
-
-def wolf_coat(at, d):
-    return "white" if at.z < 1.10 and d.y < 0.35 else "mark" if d.y > 0.1 and abs(at.x) < 0.10 else "fur"
-
-
-def ruff(face):
-    """The long fur on a wolf's cheeks."""
-    for az, el, out, w, c in ((66, 6, 0.090, 0.040, "fur"), (76, -8, 0.125, 0.044, "fur"), (70, -20, 0.115, 0.044, "white"), (84, -26, 0.120, 0.042, "white"), (66, -36, 0.095, 0.040, "white"), (84, -44, 0.080, 0.036, "white")):
-        a, b = on_head("wolf", az - 20, el + 6, -0.012), on_head("wolf", az + 6, el - 6, out)
-        mid = on_head("wolf", az - 4, el + 2, 0.040)
-        both("Head", strand([(*a, w * 0.7, 0.014), (*mid, w, 0.024), (*b, 0.001, 0.001)], HEAD, c, tones=(-0.10, 0.12)))
-
-
 def straw_chewer(face):
-    ruff(face)
-    add("Head", tube([(0.050, -0.395, 1.070, 0.0055), (0.120, -0.445, 1.075, 0.0055), (0.190, -0.480, 1.098, 0.005)], 4, "straw", ao=0))
-    add("Head", tube([(0.185, -0.478, 1.096, 0.005), (0.215, -0.490, 1.112, 0.014), (0.250, -0.503, 1.130, 0.011), (0.272, -0.511, 1.142, 0.002)], 5, "straw2", ao=0))
+    add("Head", tube([(0.050, -0.395, 1.070, 0.0055), (0.120, -0.445, 1.075, 0.0055), (0.190, -0.480, 1.098, 0.005)], 10, "straw", ao=0))
+    add("Head", tube([(0.185, -0.478, 1.096, 0.005), (0.215, -0.490, 1.112, 0.014), (0.250, -0.503, 1.130, 0.011), (0.272, -0.511, 1.142, 0.002)], 10, "straw2", ao=0))
 
 
 def plain(face):
@@ -1729,9 +2044,12 @@ def red_wolf(face):
 
 def wolf_male_hair():
     crown_hair("wolf", 44)
-    hair("wolf", *([(a, 44, 0.004, 0.028, 0.014), (a + b * 0.4, 34, 0.034, 0.042, 0.022), (a + b, e, 0.022, 0.002, 0.002)]  # a shaggy fringe
-                   for a, b, e in ((-50, -10, 14), (-30, -14, 21), (-12, 14, 22), (8, 14, 18), (30, 10, 24), (48, 14, 15))), cover=FRINGE)
-    hair("wolf", *([(a, 40, -0.004, 0.032, 0.014), (a, 8, 0.034, 0.050, 0.024), (a + b, e, 0.050, 0.002, 0.002)]
+    hair("wolf", [(-34, 66, 0.000, 0.050, 0.020), (-14, 50, 0.046, 0.082, 0.034), (12, 36, 0.050, 0.060, 0.030), (36, 24, 0.034, 0.004, 0.004)],  # a fringe swept to one side
+         [(-34, 64, 0.000, 0.046, 0.020), (-28, 46, 0.042, 0.066, 0.030), (-18, 32, 0.042, 0.046, 0.026), (0, 21, 0.026, 0.004, 0.004)],
+         [(-40, 64, 0.000, 0.046, 0.020), (-50, 46, 0.040, 0.062, 0.030), (-54, 30, 0.036, 0.044, 0.024), (-42, 14, 0.024, 0.004, 0.004)],
+         [(24, 66, 0.000, 0.046, 0.020), (44, 50, 0.040, 0.066, 0.030), (60, 34, 0.036, 0.050, 0.026), (66, 12, 0.026, 0.004, 0.004)],
+         [(-60, 60, 0.000, 0.046, 0.020), (-72, 40, 0.036, 0.056, 0.026), (-80, 20, 0.030, 0.040, 0.022), (-76, 2, 0.022, 0.004, 0.004)], cover=FRINGE)
+    hair("wolf", *([(a, 40, -0.004, 0.050, 0.014), (a, 8, 0.034, 0.072, 0.026), (a + b, e, 0.050, 0.002, 0.002)]
                    for a, b, e in ((104, 4, -10), (128, 6, -22), (152, 6, -14), (176, 4, -28), (200, -4, -18), (226, -6, -24), (252, -6, -10))), cover=NAPE)
 
 
@@ -1742,20 +2060,20 @@ def wolf_mane():
     hair("wolf", [(4, 62, 0.004, 0.034, 0.014), (20, 50, 0.020, 0.056, 0.020), (46, 36, 0.014, 0.052, 0.018), (66, 14, 0.020, 0.002, 0.002)],
          [(-4, 62, 0.004, 0.034, 0.014), (-22, 50, 0.020, 0.056, 0.020), (-48, 36, 0.014, 0.052, 0.018), (-66, 14, 0.020, 0.002, 0.002)],
          [(2, 60, 0.004, 0.026, 0.014), (12, 44, 0.018, 0.036, 0.018), (22, 28, 0.014, 0.002, 0.002)], cover=FRINGE)
-    falling("wolf", (82, 0.20, 0.060), (-82, 0.20, 0.060), cover=0, w=0.058)
+    falling("wolf", (94, 0.20, 0.060), (-94, 0.20, 0.060), cover=0, w=0.058)
     falling("wolf", *((a, 0.27 + 0.05 * (k % 2), 0.060) for k, a in enumerate((102, 122, 142, 161, 180, 199, 218, 238, 258))))
 
 
 def wolf_spikes():
     """Big spikes swept up and back."""
     add("Head", head_shell("wolf", -22, 64, 0.014, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
-    for along, sides, up, lean, cover in ((46, (-40, -20, 0, 20, 40), 0.120, 0.050, TOP), (66, (-26, -9, 9, 26), 0.165, 0.080, TOP), (90, (-20, 0, 20), 0.170, 0.095, TOP),
+    for along, sides, up, lean, cover in ((46, (-40, -20, 0, 20, 40), 0.120, 0.110, TOP), (66, (-26, -9, 9, 26), 0.165, 0.080, TOP), (90, (-20, 0, 20), 0.170, 0.095, TOP),
                                           (112, (-46, -28, -9, 9, 28, 46), 0.160, 0.110, TOP), (136, (-56, -36, -12, 12, 36, 56), 0.130, 0.120, TOP), (158, (-50, -25, 0, 25, 50), 0.090, 0.110, NAPE)):
         for k, side in enumerate(sides):
             base, ahead = over_head("wolf", side, along, -0.012), (over_head("wolf", side, along + 1) - over_head("wolf", side, along - 1)).normalized()
             out, high = (base - HEAD).normalized(), up * (1.10 if k % 2 else 0.95)
             with under(cover):
-                add("Head", strand([(*(base - ahead * 0.030), 0.050, 0.020), (*(base + out * high * 0.34 + ahead * lean * 0.10), 0.062, 0.050), (*(base + out * high * 0.72 + ahead * lean * 0.5), 0.036, 0.030), (*(base + out * high + ahead * lean), 0.001, 0.001)], base - ahead, "hair", n=6, per=2))
+                add("Head", strand([(*(base - ahead * 0.030), 0.060, 0.030), (*(base + out * high * 0.34 + ahead * lean * 0.10), 0.056, 0.042), (*(base + out * high * 0.72 + ahead * lean * 0.5), 0.034, 0.026), (*(base + out * high + ahead * lean), 0.001, 0.001)], base - ahead, "hair", n=6, per=2))
 
 
 def wolf_braid():
@@ -1779,7 +2097,7 @@ def checked_shirt():
     for z in (0.825, 0.765, 0.705):
         on_front(0, z, ellipse(0.0115, 0.0115), (0.009, 0.017), "shirt", n=16)
     trousers("cloth", "leather")
-    on_front(0, 0.628, ellipse(0.034, 0.024, 0, 6), (0.018, 0.026), "brass", n=24)
+    belt_buckle(0.620)
     straps(0.105, 0.060, 0.034, "leather", lifts=(0.012, 0.012, 0.012), start=-30, stop=210, tone=0.0)
     for s in (-1, 1):
         on_front(s * 0.106, 0.672, ellipse(0.017, 0.017), (0.014, 0.022), "brass", n=16)
@@ -1794,7 +2112,8 @@ def wolf_female_hair():
          [(-30, 64, 0.012, 0.034, 0.014), (-32, 48, 0.036, 0.050, 0.024), (-44, 34, 0.030, 0.040, 0.020), (-58, 18, 0.018, 0.002, 0.002)],
          [(-26, 62, 0.012, 0.028, 0.014), (-22, 46, 0.032, 0.038, 0.020), (-24, 32, 0.024, 0.026, 0.016), (-18, 24, 0.012, 0.002, 0.002)])
     hair("wolf", *([(a, 58, 0.012, 0.040, 0.016), (a + b * 0.4, 28, 0.030, 0.070, 0.028), (a + b * 0.8, -6, 0.036, 0.074, 0.030), (a + b, e - 6, 0.030, 0.004, 0.004)]  # combed over to it
-                   for a, b, e in ((-68, -14, -20), (-92, -20, -34), (-114, -32, -44), (-138, -46, -50), (-162, -56, -50), (174, -58, -46), (150, -48, -40), (126, -32, -30), (100, -16, -22))))
+                   for a, b, e in ((-92, -20, -34), (-114, -32, -44), (-138, -46, -50), (-162, -56, -50), (174, -58, -46), (150, -48, -40), (126, -32, -30), (100, -16, -22))))
+    hair("wolf", [(-66, 58, 0.012, 0.046, 0.018), (-73, 38, 0.034, 0.064, 0.028), (-79, 20, 0.036, 0.046, 0.026), (-80, 4, 0.030, 0.004, 0.004)])  # ends above the cheek
     plait([(0.292, 0.060, 1.13), (0.345, 0.000, 1.085), (0.345, -0.075, 1.035), (0.300, -0.160, 0.990), (0.235, -0.235, 0.955)])  # ends above the arm
 
 
@@ -1802,8 +2121,8 @@ def wolf_cut():
     """Layered and shaggy, short above, longer and flicked out at the neck."""
     add("Head", head_shell("wolf", -38, 90, 0.012, "hair", wave=lambda a: 0.14 * max(0, sin(a)), ao=0.5)[0])
     hair("wolf", *([(a * 0.4, 68, 0.006, 0.030, 0.012), (a * 0.8, 50, 0.036, 0.046, 0.024), (a, e, 0.020, 0.002, 0.002)] for a, e in ((-52, 14), (-34, 25), (-16, 20), (3, 27), (20, 19), (37, 25), (54, 13))))
-    for a0, a1, m, rows, cover in ((70, 290, 9, ((62, 0.004, 0.020, 0.010), (38, 0.044, 0.066, 0.026), (14, 0.062, 0.002, 0.002)), TOP),
-                                   (76, 284, 10, ((36, 0.004, 0.030, 0.012), (8, 0.042, 0.066, 0.026), (-18, 0.072, 0.002, 0.002)), NAPE), (84, 276, 9, ((4, 0.000, 0.030, 0.012), (-28, 0.036, 0.062, 0.026), (-54, 0.110, 0.002, 0.002)), NAPE)):
+    for a0, a1, m, rows, cover in ((76, 284, 9, ((62, 0.004, 0.020, 0.010), (38, 0.044, 0.066, 0.026), (14, 0.062, 0.002, 0.002)), TOP),
+                                   (96, 264, 9, ((36, 0.004, 0.030, 0.012), (8, 0.042, 0.066, 0.026), (-18, 0.072, 0.002, 0.002)), NAPE), (104, 256, 8, ((4, 0.000, 0.030, 0.012), (-28, 0.036, 0.062, 0.026), (-54, 0.110, 0.002, 0.002)), NAPE)):
         for k in range(m):
             a = a0 + (a1 - a0) * k / (m - 1)
             hair("wolf", [(a, el - 5 * (k % 2) * (el < 30) + 20 * (el < -50 and abs(a - 180) > 45), lift, w, h) for el, lift, w, h in rows], cover=cover)
@@ -1845,10 +2164,10 @@ def hooded_cape():
     trousers("cloth2", "cloth2")
     round_ = skirt(lambda i, j: "player2" if i in (4,) else "cloth", hem=0.235, flare=0.30, folds=0.016)
     waist("leather", 0.612, 0.652, 0.026)
-    on_front(0, 0.632, ellipse(0.030, 0.024, 0, 6), (0.026, 0.034), "brass", n=24)
+    belt_buckle(0.632)
     # The cape: closed under the chin, longer behind, short enough to clear the tail.
     n, rings = 48, []
-    for k, (t, rx, ry) in enumerate(((0.0, 0.140, 0.130), (0.08, 0.235, 0.180), (0.25, 0.315, 0.232), (0.55, 0.350, 0.272), (1.0, 0.380, 0.310), (1.03, 0.378, 0.308), (1.0, 0.366, 0.296), (0.5, 0.335, 0.25), (0.12, 0.20, 0.15))):
+    for t, rx, ry in (*spline([(0.0, 0.140, 0.130), (0.08, 0.235, 0.180), (0.25, 0.315, 0.232), (0.55, 0.350, 0.272), (1.0, 0.380, 0.310)], 4), (1.03, 0.378, 0.308), (1.0, 0.366, 0.296), (0.5, 0.335, 0.25), (0.12, 0.20, 0.15)):
         ring = []
         for j in range(n):
             a = 2 * pi * j / n
@@ -1856,8 +2175,8 @@ def hooded_cape():
             f = 1 + 0.022 * t * cos(8 * a)
             ring.append(Vector((rx * f * cos(a), ry * f * sin(a), 0.925 + (low - 0.925) * t)))
         rings.append(ring)
-    add("Body", loft(rings, lambda i, j: "player2" if i in (4, 5) else "player", ao=0.8))
-    over = bvh(loft(rings[:5], "player"))
+    add("Body", loft(rings, lambda i, j: "player2" if i in (16, 17) else "player", ao=0.8))
+    over = bvh(loft(rings[:17], "player"))
     add("Body", decal(over, (0, 0, 0.785), (0, 1, 0), ellipse(0.010, 0.082, 0, 6), (0.003, 0.005), "player2", n=20, rings=4, ao=0, tone=-0.2))
     for s in (-1, 1):  # two leaf-shaped clasps
         add("Body", decal(over, (s * 0.030, 0, 0.852), (0, 1, 0), leaf(-s * 0.036, 0.020), (0.004, 0.014), "brass", n=20, rings=1))
@@ -1867,15 +2186,46 @@ def hooded_cape():
     both("LegL", loft([oval((LEG, 0, z), r, r, 22) for z, r in ((0.44, 0.062), (0.262, 0.062), (0.256, 0.080), (0.225, 0.075), (0.195, 0.082), (0.165, 0.076), (0.135, 0.083), (0.110, 0.079), (0.104, 0.06))], "shirt"))
 
 
+def fluff(line, r, color="shirt", pivot="Body"):
+    """A trim of soft fleece along a closed line: one cloud of round tufts."""
+    line = [Vector(p) for p in line]
+    long = sum((p - q).length for p, q in zip(line, line[1:] + line[:1]))
+    count, c = max(8, round(long / (r * 1.25))), clay.Clay(0.0045)
+    middle, rnd = sum(line, Vector()) / len(line), random.Random(5)
+    for k in range(count):
+        at = k * len(line) / count
+        p = line[int(at)].lerp(line[(int(at) + 1) % len(line)], at % 1)
+        out = (p - middle).normalized()
+        q = r * rnd.uniform(0.92, 1.12)
+        p = p + out * r * 0.10 * (1 if k % 2 else -1) + Vector((0, 0, r * 0.22 * (1 if k % 2 else -1)))
+        c.ball(p, (q, q, q), r * 0.45)
+    part = c.part(color, 0.00022, ao=0.9, smooth=0.0012)
+    (both if pivot[-1] == "L" else add)(pivot, part)
+
+
+def belt_buckle(z, color="brass", w=0.036, h=0.028):
+    """A rounded frame on the belt, with its tongue. Goes by what the belt is, so after waist or trousers."""
+    y = bvh(*(p for (pivot, group), ps in PARTS.items() if pivot == "Body" and group in (GROUP, ALWAYS) for p in ps)).ray_cast(Vector((0, -1, z)), Vector((0, 1, 0)))[0].y - 0.004
+    c = clay.Clay(0.0022)
+    for a, b in (((-w, -h), (w, -h)), ((w, -h), (w, h)), ((w, h), (-w, h)), ((-w, h), (-w, -h))):
+        c.sweep([(a[0], y, z + a[1], 0.0062, 0.0062), (b[0], y, z + b[1], 0.0062, 0.0062)], melt=0.004, least=0.003, per=1)
+    c.sweep([(-w, y - 0.004, z, 0.0048, 0.0048), (w, y - 0.006, z, 0.0042, 0.0042)], melt=0.002, least=0.003, per=1)
+    add("Body", c.part(color, 0.00003, ao=0.2, smooth=0.0006))
+
+
 def fleece_cuffs(t=0.735):
     """Rolls of fleece at the wrists."""
     axis = (ARM1 - ARM0).normalized()
     side = axis.orthogonal().normalized()
     up = axis.cross(side)
+    if IN_CLAY:
+        return fluff([ARM0.lerp(ARM1, t) + (side * cos(a) + up * sin(a)) * 0.066 for a in (2 * pi * k / 24 for k in range(24))], 0.030, pivot="ArmL")
     both("ArmL", cuff([ARM0.lerp(ARM1, t) + (side * cos(a) + up * sin(a)) * 0.068 for a in (2 * pi * k / 18 for k in range(18))], 0.027, "shirt", bumps=0.16))
 
 
 def fleece_ring(z, rx, ry, r_, y=0.0, n=30, dip=0.0):
+    if IN_CLAY:
+        return fluff([(rx * cos(a), y + ry * sin(a), z - dip * max(0, -sin(a))) for a in (2 * pi * k / 48 for k in range(48))], r_)
     add("Body", cuff([Vector((rx * cos(a), y + ry * sin(a), z - dip * max(0, -sin(a)))) for a in (2 * pi * k / n for k in range(n))], r_, "shirt", n=8, bumps=0.13))
 
 
@@ -1910,7 +2260,7 @@ def smiths_apron():
         on_front(s * 0.074, 0.808, ellipse(0.011, 0.011), (0.022, 0.030), "brass", n=14, sink=0.0)
     over = apron_front("leather", 0.220, 0.300)
     waist("player2", 0.602, 0.644, 0.026)
-    on_front(0, 0.623, ellipse(0.032, 0.025, 0, 6), (0.030, 0.040), "brass", n=24)
+    belt_buckle(0.623)
     add("Skirt", decal(over, (-0.075, 0, 0.480), (0, 1, 0), ellipse(0.078, 0.056, 0, 5), (0.016, 0.025), "leather", n=24, rings=1, ao=0.3, tone=0.14))
     h = Vector((0.150, -0.262, 0.560))  # the hammer, head up in its loop
     add("Skirt", tube([(h.x, h.y - 0.008, h.z - 0.115, 0.012), (h.x, h.y - 0.004, h.z - 0.020, 0.010), (h.x, h.y, h.z + 0.030, 0.010)], 8, "straw2", ao=0.2),
@@ -2328,6 +2678,14 @@ def knitted_hat(species, room):
         add("Head", brim)
     with made_of("wool"):
         c = Vector((0, 0.035, max(v.z for v in hat.verts) + 0.024))
+        if IN_CLAY:
+            wool = clay.Clay(0.004)
+            wool.ball(c, (0.050, 0.050, 0.046))
+            for i in range(26):
+                z = 1 - 2 * (i + 0.5) / 30
+                wool.ball(c + Vector((math.sqrt(1 - z * z) * cos(i * 2.399963), math.sqrt(1 - z * z) * sin(i * 2.399963), z * 0.92)) * 0.045, (0.021,) * 3, 0.007)
+            add("Head", wool.part("shirt", 0.00005, ao=0.9, smooth=0.0009))
+            return
         skin = bvh(add("Head", ball(c, (0.052, 0.052, 0.046), 16, 10, "shirt")))
         for i in range(60):
             z = 1 - 2 * (i + 0.5) / 74
@@ -2467,6 +2825,13 @@ def round_glasses(species, face):
 def crown_hair(species, down, lift=0.0):
     """The top of a head whose hat came off: a whorl of locks down to where the fringe starts."""
     add("Head", head_shell(species, -12, 90 - down, 0.018, "hair", ao=0.5)[0])  # seen below the smaller hats
+    if species in CLAY:
+        for k in range(9):
+            a, e = 40 * k + 12, down - 4 - 9 * (k % 2)
+            with under(TOP):
+                add("Head", strand([(*on_head(species, *q[:3]), *q[3:]) for q in ((a + 34, 88, 0.036 + lift, 0.040, 0.020), (a + 18, 68, 0.044 + lift, 0.078, 0.032),
+                                    (a + 4, (68 + e) / 2, 0.044 + lift, 0.080, 0.034), (a - 8, e, 0.030 + lift * 0.8, 0.004, 0.004))], HEAD, "hair"))
+        return
     for k in range(13):
         a = 360 * k / 13 + 8
         e = down - 9 - 5 * (k % 3)
@@ -2556,7 +2921,7 @@ CAST = [
      [plain, dutch, english_spot, siamese], [(summer_dress, False), (garden_apron, False), (cardigan, False)], ["Daisies", "", "Scarf", "Glasses", "Carrot", "Clover"]),
     (straw_chewer, [(wolf_male_hair, [ON_TOP]), (wolf_mane, ALL_OVER), (wolf_spikes, [ON_TOP, ON_BACK]), (wolf_braid, [ON_TOP, ON_BACK]), (None, [])],
      [plain, plain, black_wolf, red_wolf], [(checked_shirt, False), (sheepskin_jacket, False), (smiths_apron, False)], ["Knit", "", "Cap", "Glasses", "Sheep", "Moon"]),
-    (ruff, [(wolf_female_hair, ALL_OVER), (wolf_cut, ALL_OVER), (wolf_ponytail, ALL_OVER), (wolf_crown_braid, ALL_OVER), (None, [])],
+    (None, [(wolf_female_hair, ALL_OVER), (wolf_cut, ALL_OVER), (wolf_ponytail, ALL_OVER), (wolf_crown_braid, ALL_OVER), (None, [])],
      [plain, plain, black_wolf, red_wolf], [(hooded_cape, True), (sheepskin_jacket, False), (folk_dress, False)], ["", "Straw", "Knit", "Daisies", "Sheep", "Moon"]),
     (lynx_face, [(lynx_male_hair, ALL_OVER), (lynx_crop, [ON_TOP, ON_BACK]), (lynx_dreadlocks, ALL_OVER), (lynx_bun, ALL_OVER), (None, [])],
      [spotted_lynx, plain, snow_lynx, striped_lynx], [(padded_waistcoat, True), (parka, False), (backpacker, True)], ["", "Knit", "Cap", "Glasses", "Feathers", "Binoculars"]),
@@ -2567,7 +2932,7 @@ CAST = [
 SPECIES = {
     "cat": (cat_ears, cat_tail, cat_coat, (360, 0.090, 0.020, 0.007, 0.006)),
     "rabbit": (rabbit_ears, rabbit_tail, rabbit_coat, (300, 0.105, 0.025, 0.009, 0.009)),
-    "wolf": (wolf_ears, wolf_tail, wolf_coat, (300, 0.120, 0.027, 0.012, 0.018)),
+    "wolf": (None, None, None, None),  # of clay
     "lynx": (lynx_ears, lynx_tail, lynx_coat, (300, 0.105, 0.025, 0.010, 0.012)),
 }
 PAWS = {"lynx": 1.18}  # stronger ones
@@ -2579,27 +2944,37 @@ def model(index):
     features, hairs, coats, outfits, accessories = CAST[index]
     ears, tail, coat_, fur = SPECIES[species]
     PARTS.clear()
-    face = head(species, coat_ if species == "cat" else None)
-    paws(species)
+    global IN_CLAY
+    IN_CLAY = in_clay = species in CLAY
+    shapes.FINE = 1.6 if in_clay else 1.0
+    face, lump = clay_head(species) if in_clay else (None, None)
+    face = face or head(species, coat_ if species == "cat" else None)
+    (clay_arms if in_clay else paws)(species)
     neck(species)
-    tail()
-    eyes(face, species, index % 2 == 1)
-    ears(index % 2 == 0)
+    clay_tail(species) if in_clay else tail()
+    clay_eyes(lump, species, index % 2 == 1) if in_clay else eyes(face, species, index % 2 == 1)
+    clay_ears(species) if in_clay else ears(index % 2 == 0)
     if features:
         features(face)
-    coat(face, lambda d: any(place(d) for place in ALL_OVER), *fur, coat_)
-    for place in ALL_OVER:  # fur for the hair that leaves this place free
+    if in_clay:
+        with only("hair", *(k for k, (make, _) in enumerate(hairs) if not make)), under(TOP):
+            clay_crown(species)
+    else:
+        coat(face, lambda d: any(place(d) for place in ALL_OVER), *fur, coat_)
+    for place in ALL_OVER if not in_clay else ():  # fur for the hair that leaves this place free
         with only("hair", *(k for k, (_, covered) in enumerate(hairs) if place not in covered)), under(TOP if place is ON_TOP else 0):
             coat(face, lambda d: not place(d), *fur, coat_)
     for k, make in enumerate(coats):
-        with only("coat", k):
+        with only("coat", k), made_of("all plain" if in_clay else None):
             make(face)
     for k, (make, _) in enumerate(hairs):
         with only("hair", k):
             if make:
                 make()
+    if in_clay:
+        hair_in_clay()
     with only("outfit", *(k for k, (_, bare) in enumerate(outfits) if bare)):
-        bare_feet(species)
+        (clay_feet if in_clay else bare_feet)(species)
         if species == "lynx":
             lynx_leg_spots()
     for k, (make, _) in enumerate(outfits):
@@ -2636,7 +3011,7 @@ def tuck_in(covers):
                 continue
             for v in (v for p in parts for v in p.verts):
                 d = (v - middle).normalized()
-                edge = far(d) - 0.007
+                edge = far(d) - (0.012 if IN_CLAY else 0.007)
                 if edge < 0 or (v - middle).length < edge:
                     continue
                 side = Vector((0, 0, 1)).cross(d).normalized() * step
@@ -2686,7 +3061,8 @@ def hidden(me, tree):
         k = min(12, 1 + int(max((p0 - p1).length, (p1 - p2).length, (p2 - p0).length) / 0.010))  # a spot every centimetre
         spots = [p0 + (p1 - p0) * (a / k) + (p2 - p0) * (e / k) for a in range(k + 1) for e in range(k + 1 - a)]
         for p in spots:
-            if sum(tree.ray_cast(p + n * 0.0003, w)[0] is None for w in ways) > 0.04 * len(ways):
+            free = (w for w in ways if tree.ray_cast(p + n * 0.0003, w)[0] is None)
+            if all(next(free, None) for _ in range(int(0.04 * len(ways)) + 1)):
                 break
         else:
             out.add(f.index)
@@ -2694,7 +3070,7 @@ def hidden(me, tree):
 
 
 def mesh_record(me, skip):
-    """What is left of a mesh: three corners for each triangle, (position * 2048, normal * 31, tone * 63, row, kind, chart, x, y)
+    """What is left of a mesh: three corners for each triangle, (position * 2048, normal * 127, tone * 63, row, kind, chart, x, y)
     in Unity's axes, the last two in metres on the unrolled chart. Coarser than a byte allows, because it can't be seen and
     makes the file a fifth smaller."""
     normals, uvs, tones = me.corner_normals, me.uv_layers[0].data, me.attributes["tone"].data
@@ -2709,7 +3085,7 @@ def mesh_record(me, skip):
             continue  # nothing left of it once rounded, or a sliver that rounding turned over
         for li in (a, c, b):  # Unity's axes are mirrored, so the winding turns around
             v = me.loops[li].vertex_index
-            corners.append((*(round(x * 2048) for x in unity(me.vertices[v].co)), *(round(x * 31) for x in unity(normals[li].vector)),
+            corners.append((*(round(x * 2048) for x in unity(me.vertices[v].co)), *(round(x * 127) for x in unity(normals[li].vector)),
                             round(tones[v].value * 63), row[t.index].value, kind[t.index].value, chart[t.index].value, *uvs[li].uv))
     return corners
 
@@ -2745,7 +3121,6 @@ def shelved(sizes, wide):
 def atlas(meshes, together):
     """Gives each mesh (pivot, corners) its place in the texture of its species, so that no two that can show together
     overlap; the most texels a metre that fit. Returns the records: (vertices, triangles, texels a metre / 4)."""
-    import numpy as np
     rolled = [charts_of(corners) for _, corners in meshes]
 
     def laid_out(dense):
@@ -2876,19 +3251,19 @@ def build(index, cache):
         key = (from_, print_of(parts), print_of(beside), print_of(near), tuple(c for p in parts for c in p.colors))
         if key not in cache:
             bm = painted(parts, beside + near, ROWS, kind_of)
-            assert all(len(e.link_faces) == 2 for e in bm.edges) and bm.calc_volume(signed=True) > 0, f"{pivot} {group}: not closed shells facing outwards"
+            assert all(len(e.link_faces) % 2 == 0 for e in bm.edges) and bm.calc_volume(signed=True) > 0, f"{pivot} {group}: not closed shells facing outwards"
             bmesh.ops.translate(bm, vec=-joints[from_][1], verts=bm.verts)
             bmesh.ops.triangulate(bm, faces=bm.faces)
             me = bpy.data.meshes.new(from_)
             bm.to_mesh(me)
             bm.free()
-            soft = [Vector(d.vector) for d in me.attributes["soft"].data]
+            soft, chart = [Vector(d.vector) for d in me.attributes["soft"].data], me.attributes["chart"].data
             own = [Vector(n.vector) for n in me.corner_normals]
             normals = list(own)
             for f in me.polygons:
                 for l in f.loop_indices:
                     below = soft[me.loops[l].vertex_index]
-                    n = own[l] * 0.2 + below * 0.8 if below.length > 0 else own[l]
+                    n = below if chart[f.index].value & 2 else own[l] * 0.2 + below * 0.8 if below.length > 0 else own[l]
                     normals[l] = n.normalized() if n.dot(f.normal) > 0.02 else Vector(f.normal)  # a lock's hidden underside
             me.normals_split_custom_set(normals)
             # Its own triangles: a tree of its quads would fold them the other way and hide them from themselves.
@@ -2926,6 +3301,9 @@ def rooms(together):
         for c in corners:
             if c[9] & 1 or (c[9], c[:3]) in room:
                 continue
+            if c[9] & 2:  # clay is finished as it is
+                room[c[9], c[:3]] = -1
+                continue
             gaps = [d for j in near for _, _, t, d in trees[j].find_nearest_range(Vector(c[:3]), ROOM) if MESHES[j][1][t * 3][7:9] != c[7:9] and (j != i or MESHES[j][1][t * 3][9] != c[9])]
             if gaps:
                 room[c[9], c[:3]] = max(min(gaps) / 3, 1)
@@ -2944,13 +3322,33 @@ def main():
     from the last time."""
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     store = lambda species: os.path.join(tempfile.gettempdir(), f"qcmp-avatar-{species}.pickle")
+    if args[:1] == ["model"]:
+        made = build(int(args[1]), {})
+        with open(args[2], "wb") as f:
+            pickle.dump((made, MESHES), f)
+        return
     if args[:1] == ["one"]:
-        cache, first = {}, list(SPECIES).index(args[1]) * 2
-        made = [build(first + k, cache) for k in (0, 1)]
+        first = list(SPECIES).index(args[1]) * 2
+        made = []
+        with tempfile.TemporaryDirectory() as folder:  # the two models at the same time; what they share is kept once
+            files = [os.path.join(folder, str(k)) for k in (0, 1)]
+            for one in [subprocess.Popen([bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "1", "-P", os.path.abspath(__file__), "--", "model", str(first + k), files[k]]) for k in (0, 1)]:
+                if one.wait():
+                    sys.exit(1)
+            at = {}
+            for file in files:
+                with open(file, "rb") as f:
+                    m, meshes = pickle.load(f)
+                for mesh in meshes:
+                    if (key := pickle.dumps(mesh)) not in at:
+                        at[key] = len(MESHES)
+                        MESHES.append(mesh)
+                m["pieces"] = [(p[0], at[pickle.dumps(meshes[p[1]])], *p[2:]) for p in m["pieces"]]
+                made.append(m)
         uses = [[(n, p[3], p[4]) for n, m in enumerate(made) for p in m["pieces"] if p[1] == i] for i in range(len(MESHES))]
         together = lambda i, j: any(m == n and (s != t or not s or a & b) for m, s, a in uses[i] for n, t, b in uses[j])
         # Less where it is looked at, or seen from close by.
-        limit = lambda pivot: LIGHTER * (0.25 if "Eyes" in pivot else 0.5 if pivot in FINE or pivot == "Head" else 1)
+        limit = lambda pivot: LIGHTER * (0.12 if args[1] in CLAY else 1) * (0.25 if "Eyes" in pivot else 0.5 if pivot in FINE or pivot == "Head" else 1)
         python = glob.glob(os.path.join(os.path.dirname(bpy.app.binary_path), "*", "python", "bin", "python.exe"))[0]
         made_lighter = subprocess.run([python, os.path.join(HERE, "lighter.py")], input=pickle.dumps([(c, limit(p), r) for (p, c), r in zip(MESHES, rooms(together))]), stdout=subprocess.PIPE, check=True)
         records = atlas([(p, c) for (p, _), c in zip(MESHES, pickle.loads(made_lighter.stdout))], together)

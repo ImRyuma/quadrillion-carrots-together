@@ -238,8 +238,8 @@ internal struct AvatarPose
                 p.Tail = new Vec3(14f, 26f * Sin(t * 2.6f), 0);
                 p.EarL = new Vec3(-12f * bow, 0, 24f * bow);
                 p.EarR = new Vec3(-12f * bow, 0, -24f * bow);
-                p.Reach(false, new Vec3(0.36f, 0.50f, 0.12f)); // beside the legs, which go up into the clothes
-                p.Reach(true, new Vec3(-0.36f, 0.50f, 0.12f));
+                p.Reach(false, new Vec3(0.40f, 0.50f, 0.17f)); // beside the legs, which go up into the clothes
+                p.Reach(true, new Vec3(-0.40f, 0.50f, 0.17f));
                 break;
 
             case Hug: // a step to the left and in: chests a hand apart, heads side by side, the right arm over, the left arm under

@@ -60,7 +60,7 @@ internal sealed class AvatarData
                 int v = 0;
                 if (k < 8)
                 {
-                    var (to, size, first, scale) = k < 3 ? (m.Vertices, 3, k, 2048f) : k < 6 ? (m.Normals, 3, k - 3, 31f) : (m.Uvs, 2, k - 6, 4f * Atlas);
+                    var (to, size, first, scale) = k < 3 ? (m.Vertices, 3, k, 2048f) : k < 6 ? (m.Normals, 3, k - 3, 127f) : (m.Uvs, 2, k - 6, 4f * Atlas);
                     for (int i = first; i < to.Length; i += size)
                     {
                         v += steps[at++];
