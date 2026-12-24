@@ -201,7 +201,7 @@ internal static unsafe partial class Sync
         if (b != 0 && Unity.Alive(b)) return b;
         if (_bossHandle != 0) { Il2Cpp.Free(_bossHandle); _bossHandle = 0; }
         if (Unity.RealTime < _nextBossLook) return 0;
-        _nextBossLook = Unity.RealTime + 2f;
+        _nextBossLook = Unity.RealTime + 5f;
         b = FindAll(_bossClass).FirstOrDefault();
         if (b != 0) _bossHandle = Il2Cpp.Pin(b);
         return b;
@@ -210,7 +210,7 @@ internal static unsafe partial class Sync
     private static BossPhase PhaseOf(nint boss) => (BossPhase)(*(int*)(boss + _bossPhaseOff));
 
     /// <summary>The host runs the boss; we follow.</summary>
-    private static bool BossIsRemote => _net is { IsHost: false, Connected: true };
+    private static bool BossIsRemote => _net is { IsHost: false, Connected: true } && InHostsWorld;
 
     /// <summary>1.5 for each player after the first, one after the other: 1, 1.5, 2.25, 3.375, 5.06...</summary>
     internal static double BossScale(int players)
@@ -788,7 +788,7 @@ internal static unsafe partial class Sync
 
     private static void OnBossStream(byte origin, BinaryReader r)
     {
-        if (origin != 0 || !BossIsRemote || !InHostsWorld || WorldBusy() || Boss() is not (not 0 and var boss)) return;
+        if (origin != 0 || !BossIsRemote || WorldBusy() || Boss() is not (not 0 and var boss)) return;
         var phase = (BossPhase)r.ReadByte();
         _bossPlayers = r.ReadByte();
         int health = r.ReadInt32();
@@ -954,7 +954,7 @@ internal static unsafe partial class Sync
 
     private static bool? HandleBossCommand(string cmd, JsonElement req, Utf8JsonWriter w)
     {
-        if (cmd is not ("boss" or "boss_wake" or "boss_hit" or "boss_health")) return null;
+        if (cmd is not ("boss" or "boss_wake" or "boss_hit" or "boss_health" or "boss_stun")) return null;
         var boss = Boss();
         if (boss == 0) { w.WriteString("error", "no boss in this world"); return false; }
         if (cmd == "boss_wake") // as when the last sell point holding it is bought
@@ -968,12 +968,16 @@ internal static unsafe partial class Sync
             float damage = req.GetProperty("damage").GetSingle();
             w.WriteNumber("dealt", Il2Cpp.UnboxValue<float>(Il2Cpp.Invoke(_bossSimpleHit, boss, (nint)(&damage))));
         }
+        if (cmd == "boss_stun") Il2Cpp.Invoke(_bossStun, boss); // as a raft falling on it
         if (cmd == "boss_health") *(int*)(boss + _bossHealthOff) = req.GetProperty("health").GetInt32();
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
         w.WriteString("phase", PhaseOf(boss).ToString());
         w.WriteNumber("health", *(int*)(boss + _bossHealthOff));
         w.WriteNumber("max_health", *(int*)(boss + _bossMaxHealthOff));
         w.WriteNumber("scale", BossScaleNow());
+        w.WriteStartArray("scales"); // for 1 to 5 players
+        for (int n = 1; n <= 5; n++) w.WriteNumberValue(BossScale(n));
+        w.WriteEndArray();
         w.WriteVec("pos", Pos(boss));
         w.WriteVec("home", *(Vec3*)(boss + _bossHomeOff));
         w.WriteNumber("radius", *(float*)(boss + _bossRadiusOff));

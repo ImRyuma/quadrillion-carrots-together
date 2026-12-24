@@ -101,6 +101,8 @@ def test_boss(keep: bool = False) -> bool:
         home, full = b["home"], b["max_health"]
         if abs(b["scale"] - 1.5) > 0.001:
             fail(f"two players should make its health x1.5, not x{b['scale']}")
+        if [round(s, 4) for s in b["scales"]] != [1, 1.5, 2.25, 3.375, 5.0625]:
+            fail(f"health for 1 to 5 players: {b['scales']}")
         h.call("teleport", pos=[home[0] + 14, home[1] + 2, home[2]])
         c.call("teleport", pos=[home[0] - 14, home[1] + 2, home[2]])
         time.sleep(1.5)
@@ -154,6 +156,22 @@ def test_boss(keep: bool = False) -> bool:
             fail("the client shows another health")
         if not y["loot"]:
             fail("the client's hits knocked out no carrots for the client")
+
+        # Stunned (a raft fell on it): hits count double, for both, and it gets up again.
+        h.call("boss_stun")
+        time.sleep(1.5)
+        x, y = h.call("boss"), c.call("boss")
+        hurt = c.call("boss_hit", damage=150).get("dealt", 0)
+        _log(f"stunned: host {x['phase']}, client {y['phase']}, one hit deals {hurt} instead of {dealt / 20:.1f}")
+        if (x["phase"], y["phase"]) != ("Stunned", "Stunned") or abs(hurt - dealt / 10) > 0.5:
+            fail("the stun isn't the same for both")
+        seen, deadline = set(), time.time() + 25
+        while time.time() < deadline and ("Fighting", "Fighting") not in seen:
+            time.sleep(0.4)
+            seen.add((h.call("boss")["phase"], c.call("boss")["phase"]))
+        _log(f"then: {sorted(seen)}")
+        if ("Fighting", "Fighting") not in seen:
+            fail("it didn't get up for both")
 
         # The host leaves: it stays in the fight with the client.
         h.call("teleport", pos=[home[0] + 250, home[1] + 40, home[2]])
