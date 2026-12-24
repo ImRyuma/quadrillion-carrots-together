@@ -243,7 +243,7 @@ def test_bossjoin(keep: bool = False) -> bool:
         if joined["waves_felt"] > 1 or joined["carrots_out"] > 5:
             fail("the joiner got the blows from before they joined")
 
-        c.call("leave")
+        c.call("mp_leave")
         time.sleep(2)
         seen, places = set(), []
         for _ in range(25):

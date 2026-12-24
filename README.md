@@ -29,6 +29,7 @@ none of them, and removing it puts everything back.
 | **The boss, together** | The island's boss goes for every player, and each player after the first multiplies its health by 1.5 |
 | **Difficulty** | Easy, Normal and Hard, or your own mix of six settings |
 | **Mods** | A loader with its own tab: put zips in a folder, turn them on and off. Pictures, models and sounds can be replaced without programming |
+| **13 languages** | The mod speaks the language chosen in the game's Settings, every one the game has. The translations were made with AI too: corrections are welcome in [src/qcmp/lang](src/qcmp/lang) |
 | **Chat** and names above the players | Each can be turned off |
 
 ![The boss of the island, with another player in front of it](docs/images/boss.jpg)

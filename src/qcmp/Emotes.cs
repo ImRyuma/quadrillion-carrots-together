@@ -50,7 +50,7 @@ internal static unsafe class Emotes
         public string Name(byte player)
         {
             var name = _net != null && _net.Peers.TryGetValue(player, out var p) ? Chat.Clean(p.Name) : "";
-            return name.Length == 0 ? $"Player {player}" : name.Length <= 32 ? name : name[..32];
+            return name.Length == 0 ? Trf($"Player {player}") : name.Length <= 32 ? name : name[..32];
         }
 
         public void Say(string text) { Chat.Notice(text); Flash(text); }
@@ -213,7 +213,7 @@ internal static unsafe class Emotes
     {
         if (Emote.Alone(emote)) Node.Do(emote);
         else if (InFront() is byte other) Node.Do(emote, other);
-        else { _note = "Nobody is in front of you."; _noteUntilMs = Environment.TickCount64 + NoteMs; }
+        else { _note = Tr("Nobody is in front of you."); _noteUntilMs = Environment.TickCount64 + NoteMs; }
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
@@ -261,11 +261,11 @@ internal static unsafe class Emotes
     /// <summary>What it says in the middle of the wheel.</summary>
     public static string WheelText()
     {
-        if (_point < 0) return "<b>Emotes</b>\n<size=75%>Point at one\nand click</size>";
-        var (emote, name) = Wheel[_point];
+        if (_point < 0) return $"<b>{Tr("Emotes")}</b>\n<size=75%>{Tr("Point at one\nand click")}</size>";
+        var (emote, name) = (Wheel[_point].Emote, Tr(Wheel[_point].Name));
         return Emote.Alone(emote) ? $"<b>{name}</b>"
-            : InFront() is not byte id ? $"<b>{name}</b>\n<size=75%>Stand in front of another player</size>"
-            : $"<b>{name}</b>\n<size=75%>{(emote == Emote.Give ? $"up to {EmoteNode.GiftSize} to" : "with")} {Menu.Plain(Node.NameOf(id))}</size>";
+            : InFront() is not byte id ? $"<b>{name}</b>\n<size=75%>{Tr("Stand in front of another player")}</size>"
+            : $"<b>{name}</b>\n<size=75%>{(emote == Emote.Give ? Trf($"up to {EmoteNode.GiftSize} to {Menu.Plain(Node.NameOf(id))}") : Trf($"with {Menu.Plain(Node.NameOf(id))}"))}</size>";
     }
 
     /// <summary>What the box above the middle of the screen says ("" = no box). Player names in it can't hold tags.</summary>
@@ -273,7 +273,10 @@ internal static unsafe class Emotes
     {
         if (_open) return "";
         if (_free && Node.Question is var (from, emote, _))
-            return $"{Menu.Plain(Node.NameOf(from))} wants to {(emote == Emote.Hug ? "hug" : "high five")}: press <b>{Config.KeyName(OpenKey)}</b>";
+        {
+            string name = Menu.Plain(Node.NameOf(from)), key = $"<b>{Config.KeyName(OpenKey)}</b>";
+            return emote == Emote.Hug ? Trf($"{name} wants to hug: press {key}") : Trf($"{name} wants to high five: press {key}");
+        }
         return Environment.TickCount64 < _noteUntilMs ? Menu.Plain(_note) : "";
     }
 
@@ -307,7 +310,7 @@ internal static unsafe class Emotes
         Log.Info($"emotes: the wheel's key is now {Config.KeyName(key)}");
     }
 
-    public static string KeyText() => Listening ? "Press a key" : Environment.TickCount64 < _refusedUntilMs ? "Not that one" : Config.KeyName(OpenKey);
+    public static string KeyText() => Listening ? Tr("Press a key") : Environment.TickCount64 < _refusedUntilMs ? Tr("Not that one") : Config.KeyName(OpenKey);
 
     [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint type);
 

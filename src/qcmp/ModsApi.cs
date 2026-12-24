@@ -160,7 +160,6 @@ internal static unsafe partial class Mods
     /// <summary>Client: what the host's list (WriteHostList) says is different here, for the panel. Never throws.</summary>
     public static string ParseMismatch(BinaryReader r)
     {
-        const string head = "Your mods don't match the host's";
         var host = new List<(string name, string version, string sha)>();
         int left;
         try
@@ -174,7 +173,7 @@ internal static unsafe partial class Mods
         catch (Exception e) when (e is IOException or InvalidDataException)
         {
             Log.Warn($"mods: bad list from the host: {e.Message}");
-            return head + ", and its list can't be read. Ask the host which mods it uses.";
+            return Tr("Your mods don't match the host's, and its list can't be read. Ask the host which mods it uses.");
         }
 
         var diffs = new List<string>();
@@ -185,20 +184,20 @@ internal static unsafe partial class Mods
             var here = _zips.Find(z => z.Problem.Length == 0 && SameName(z) && z.Sha.StartsWith(sha));
             var other = Loaded.Find(SameName) ?? _zips.Find(z => z.Problem.Length == 0 && SameName(z));
             diffs.Add($"{name} {version}: " + (
-                here != null ? _failed.ContainsKey(here.Sha) ? "didn't load here" : On(here) ? "needs a game restart here" : "turned off here"
-                : other == null ? "missing here"
-                : other.Version != version ? $"you have {other.Version}"
-                : "your file is different"));
+                here != null ? _failed.ContainsKey(here.Sha) ? Tr("didn't load here") : On(here) ? Tr("needs a game restart here") : Tr("turned off here")
+                : other == null ? Tr("missing here")
+                : other.Version != version ? Trf($"you have {other.Version}")
+                : Tr("your file is different")));
         }
         // With an incomplete list, what isn't on it may still be on the host.
         if (left == 0)
             foreach (var z in Loaded)
-                if (!host.Any(h => h.name == SentName(z.Name))) diffs.Add($"{SentName(z.Name)} {z.Version}: " + (On(z) ? "not on the host" : "turned off here, but only gone after a game restart"));
+                if (!host.Any(h => h.name == SentName(z.Name))) diffs.Add($"{SentName(z.Name)} {z.Version}: " + (On(z) ? Tr("not on the host") : Tr("turned off here, but only gone after a game restart")));
 
-        var text = new StringBuilder(head).Append('.');
+        var text = new StringBuilder(Tr("Your mods don't match the host's."));
         foreach (var d in diffs) text.Append('\n').Append(d);
-        if (left > 0) text.Append($"\nThe host has {left} more mods that aren't listed here.");
-        return text.Append("\nTurn on the same mods as the host in the Mods tab: you join as soon as they match.").ToString();
+        if (left > 0) text.Append('\n').Append(Trf($"The host has {left} more mods that aren't listed here."));
+        return text.Append('\n').Append(Tr("Turn on the same mods as the host in the Mods tab: you join as soon as they match.")).ToString();
     }
 
     private static byte[] ReadExactly(BinaryReader r, int count)

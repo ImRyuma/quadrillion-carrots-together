@@ -285,7 +285,7 @@ internal sealed unsafe partial class RemoteAvatar
             if (name != _tagName)
             {
                 _tagName = name;
-                var shown = name.Length > 0 ? name : $"Player {_id}";
+                var shown = name.Length > 0 ? name : Trf($"Player {_id}");
                 Il2Cpp.Invoke(Il2Cpp.Virtual(_tagText, _tmpSetText), _tagText,
                     Il2Cpp.NewString($"<color={PlayerColors.Hex(_id)}>{Menu.Plain(shown)}</color>"));
             }

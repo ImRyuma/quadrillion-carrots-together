@@ -219,9 +219,9 @@ internal sealed class EmoteNode(IEmoteGame game)
 
     private void Give(byte to)
     {
-        if (!Known || Gifts.Exists(g => g.Is != Gift.State.In)) { game.Flash("You can't give carrots right now."); return; }
+        if (!Known || Gifts.Exists(g => g.Is != Gift.State.In)) { game.Flash(Tr("You can't give carrots right now.")); return; }
         var fields = game.Take(GiftSize);
-        if (fields.Length == 0) { game.Flash("You have no carrots to give."); return; }
+        if (fields.Length == 0) { game.Flash(Tr("You have no carrots to give.")); return; }
         var id = (ulong)Random.Shared.NextInt64();
         Gifts.Add(new Gift(id, Gift.State.Out, fields));
         game.Commit();
@@ -261,20 +261,20 @@ internal sealed class EmoteNode(IEmoteGame game)
             if (note.Is == Gift.State.In)
             {
                 if (taken < note.Fields.Length) { Gifts.Insert(i, new Gift(id, Gift.State.Owed, note.Fields[taken..])); Balance(); }
-                if (name != null && taken > 0) game.Say($"{name} gives you {Carrots(taken)}.");
+                if (name != null && taken > 0) game.Say(Trf($"{name} gives you {Carrots(taken)}."));
             }
             else
             {
                 if (taken < note.Fields.Length) { Gifts.Insert(i, new Gift(id, Gift.State.Back, note.Fields[taken..])); Balance(); }
                 if (name != null)
-                    game.Say(taken > 0 ? $"You give {name} {Carrots(taken)}." : $"{name} can't take your carrots right now.");
+                    game.Say(taken > 0 ? Trf($"You give {name} {Carrots(taken)}.") : Trf($"{name} can't take your carrots right now."));
             }
             game.Commit();
         }
         ToHost(Msg.Done, w => w.Write(id));
     }
 
-    private static string Carrots(int n) => n == 1 ? "a carrot" : $"{n} carrots";
+    private static string Carrots(int n) => n == 1 ? Tr("a carrot") : Trf($"{n} carrots");
 
     /// <summary>Puts back what is to come back, takes out what is owed, as far as that goes now.</summary>
     private bool Balance()
@@ -355,16 +355,16 @@ internal sealed class EmoteNode(IEmoteGame game)
         if (player == game.MyId && Emote.Alone(emote))
             game.Flash(emote switch
             {
-                Emote.Wave => "You wave.", Emote.Dance => "You dance.", Emote.Clap => "You clap.", Emote.Laugh => "You laugh.",
-                Emote.Sit => "You sit down.", Emote.Sad => "You look sad.", _ => "You give a thumbs up.",
+                Emote.Wave => Tr("You wave."), Emote.Dance => Tr("You dance."), Emote.Clap => Tr("You clap."), Emote.Laugh => Tr("You laugh."),
+                Emote.Sit => Tr("You sit down."), Emote.Sad => Tr("You look sad."), _ => Tr("You give a thumbs up."),
             });
         if (other == Emote.Nobody || (player != game.MyId && other != game.MyId)) return;
         byte with = player == game.MyId ? other : player;
         if (Question?.from == with && Question?.emote == emote) Question = null; // both had asked
         var name = game.Name(with);
-        if (emote == Emote.HighFive) game.Say($"You and {name} high five.");
-        else if (emote == Emote.Hug) game.Say($"You and {name} hug.");
-        else if (emote == Emote.Pat) game.Say(player == game.MyId ? $"You pat {name}'s head." : $"{name} pats your head.");
+        if (emote == Emote.HighFive) game.Say(Trf($"You and {name} high five."));
+        else if (emote == Emote.Hug) game.Say(Trf($"You and {name} hug."));
+        else if (emote == Emote.Pat) game.Say(player == game.MyId ? Trf($"You pat {name}'s head.") : Trf($"{name} pats your head."));
     }
 
     // ---------------------------------------------------------------- the host
@@ -625,7 +625,7 @@ internal sealed class EmoteNode(IEmoteGame game)
                         break;
                     }
                     case Msg.Settled: { var id = r.ReadUInt64(); OnSettled(id, r.ReadByte()); break; }
-                    case Msg.No: game.Flash($"{game.Name(r.ReadByte())} is too far away or busy."); break;
+                    case Msg.No: game.Flash(Trf($"{game.Name(r.ReadByte())} is too far away or busy.")); break;
                 }
         }
         catch (Exception e) when (e is IOException or FormatException) { Log.Warn($"emotes: bad message from player {origin}: {e.Message}"); }

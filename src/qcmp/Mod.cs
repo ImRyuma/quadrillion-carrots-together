@@ -96,8 +96,8 @@ public static unsafe class Mod
                 // The scrambled names may stand for anything else now, also in what writes the saves: touch nothing.
                 Log.Error($"this is another build of the game ({build:x8}) than the one this version of the mod is for ({made:x8}): the mod stays off");
                 NormalSaves();
-                MessageBoxW(0, "Quadrillion Carrots was updated, and this version of the multiplayer mod is for another version of the game.\n\n" +
-                    "The game runs without the mod until you install a newer version of it.", "Quadrillion Carrots Together", 0x50040); // information, in front
+                Lang.UseWindows();
+                MessageBoxW(0, Tr("Quadrillion Carrots was updated, and this version of the multiplayer mod is for another version of the game.\n\nThe game runs without the mod until you install a newer version of it."), "Quadrillion Carrots Together", 0x50040); // information, in front
                 return;
             }
             if (Il2Cpp.IsInitialized) Log.Warn("il2cpp already initialized when we got here (late attach)");
@@ -641,8 +641,11 @@ public static unsafe class Mod
                 return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);
-            case "leave": // the panel's Leave button
-                Session.Leave();
+            case "locale": // {"cmd":"locale","code":"ja"}: the game's language, as its own Settings change it
+                Menu.SetLocale(req.GetProperty("code").GetString()!);
+                return true;
+            case "glyphs": // {"cmd":"glyphs","text":"..."}: which of these letters the game's font hasn't got
+                w.WriteString("missing", Menu.MissingLetters(req.GetProperty("text").GetString()!));
                 return true;
             case "quit":
                 Unity.Quit();

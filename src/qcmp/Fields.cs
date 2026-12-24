@@ -58,7 +58,7 @@ internal static unsafe partial class Sync
             Log.Info($"field {id}: all {total} carrots pulled but {sold} sold for {now - seen.since:0} s: counting the {missing} lost carrot(s) as sold");
             Il2Cpp.Invoke(_fieldAddCollect, f, (nint)(&missing)); // the AddCollect hook tells the others
             FieldsSettled++;
-            Chat.Notice($"{missing} carrot{(missing == 1 ? "" : "s")} of a field got lost on the way: counted as sold, so the field can finish.");
+            Chat.Notice(Trf($"Carrots of a field that got lost on the way: {missing}. They count as sold, so the field can finish."));
         }
         if (unfinished.Count > 0) Log.Info($"unfinished fields (id:pulled/sold/total): {string.Join(' ', unfinished)}");
     }

@@ -19,6 +19,8 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="lang\*.json" LogicalName="lang.%(Filename).json" WithCulture="false" />
+    <Using Include="Qcmp.Lang" Static="true" />
     <EmbeddedResource Include="names.txt" LogicalName="names.txt" />
     <EmbeddedResource Include="avatars.bin" LogicalName="avatars.bin" />
   </ItemGroup>

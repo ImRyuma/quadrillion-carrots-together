@@ -92,6 +92,8 @@ internal static unsafe partial class Menu
         _tabScreenClass = Il2Cpp.Class("TryMyGames.UIManager", "TryMyGames.UI", "TabScreen");
 
         _menuScreenClass = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.UI", "MenuScreen");
+        _fontsClass = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.UI", "LocalizedFonts");
+        _localeCodeOff = Il2Cpp.FieldOffset(_fontsClass, "_localeCode");
         _pauseScreenClass = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.UI", "PauseScreen");
         _pauseOnMenu = Il2Cpp.Method(_pauseScreenClass, "OnMenuButton", 0);
 
@@ -319,6 +321,64 @@ internal static unsafe partial class Menu
 
     private static void Say(nint tmp, string text) => Il2Cpp.Invoke(Il2Cpp.Virtual(tmp, _tmpSetText), tmp, Il2Cpp.NewString(text));
 
+    private static readonly List<(nint handle, string english)> Said = [];
+    private static int _saidRevision, _localeCodeOff;
+    private static nint _fontsClass, _fonts;
+
+    /// <summary>For a text that is written once: written again when the language changes.</summary>
+    private static void SayTr(nint tmp, string english)
+    {
+        Say(tmp, Tr(english));
+        ForgetGone();
+        Said.Add((Il2Cpp.Pin(tmp), english));
+    }
+
+    /// <summary>Follows the game's language.</summary>
+    private static void LanguageTick()
+    {
+        // The game's own object that brings the letters each language needs. It stays for good.
+        if (!Unity.Alive(Il2Cpp.Target(_fonts)) && Unity.FindAny(_fontsClass) is not 0 and var found) Replace(ref _fonts, found);
+        var fonts = Il2Cpp.Target(_fonts);
+        if (Unity.Alive(fonts) && Il2Cpp.ReadString(*(nint*)(fonts + _localeCodeOff)) is { Length: > 0 } code) Lang.Use(code);
+        if (_saidRevision == Lang.Revision) return;
+        _saidRevision = Lang.Revision;
+        Log.Info($"menu: language {Lang.Code}");
+        ForgetGone();
+        foreach (var (handle, english) in Said) Say(Il2Cpp.Target(handle), Tr(english));
+    }
+
+    /// <summary>For the tests.</summary>
+    public static void SetLocale(string code)
+    {
+        var settings = Il2Cpp.Class("Unity.Localization", "UnityEngine.Localization.Settings", "LocalizationSettings");
+        var locales = Il2Cpp.Invoke(Il2Cpp.Method(settings, "get_AvailableLocales", 0), 0);
+        var locale = Il2Cpp.ListItems(Call(locales, "get_Locales")).First(l => Il2Cpp.ReadString(Call(l, "get_Identifier") + 0x10 is var id ? *(nint*)id : 0) == code);
+        Il2Cpp.Invoke(Il2Cpp.Method(settings, "set_SelectedLocale", 1), 0, locale);
+        LanguageTick(); // also in a game, without the menu
+    }
+
+    /// <summary>For the tests: the letters of a text that the game's font and its helpers haven't got.</summary>
+    public static string MissingLetters(string text)
+    {
+        var font = Call(Il2Cpp.Target(_statusTexts[0]), "get_font");
+        var has = Il2Cpp.Method(Il2Cpp.ObjectClass(font), "HasCharacter", 3); // letter, look in the helpers, add it if it can be
+        byte yes = 1;
+        var missing = "";
+        foreach (char letter in text)
+        {
+            char c = letter;
+            if (Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(has, font, (nint)(&c), (nint)(&yes), (nint)(&yes))) == 0) missing += c;
+        }
+        return missing;
+    }
+
+    private static void ForgetGone() => Said.RemoveAll(s =>
+    {
+        if (Unity.Alive(Il2Cpp.Target(s.handle))) return false;
+        Il2Cpp.Free(s.handle);
+        return true;
+    });
+
     private static nint NoClicks(nint button)
     {
         var nothing = Il2Cpp.New(_clickedEvent);
@@ -351,7 +411,7 @@ internal static unsafe partial class Menu
         Il2Cpp.SetRef(Component(go, "ShowScreenButton"), Il2Cpp.FieldOffset(Il2Cpp.ObjectClass(opens), "_screenName"), Il2Cpp.NewString(ScreenId));
         NoClicks(Component(go, "Button"));
         var t = Unity.GameObjectTransform(go);
-        Say(OwnText(Child(t, "Label")), "Multiplayer");
+        SayTr(OwnText(Child(t, "Label")), "Multiplayer");
         int index = Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_getSibling, settings));
         Unity.SetParent(t, Child(menu, "Buttons"), false);
         Il2Cpp.Invoke(_setSibling, t, (nint)(&index));
@@ -389,7 +449,7 @@ internal static unsafe partial class Menu
         }
         for (int tab = 0; tab < GameTabs.Length; tab++)
         {
-            Say(OwnText(Child(t, $"Content/TabButtons/{GameTabs[tab]}/Label")), ((Tab)tab).ToString());
+            SayTr(OwnText(Child(t, $"Content/TabButtons/{GameTabs[tab]}/Label")), ((Tab)tab).ToString());
             var panel = Child(t, "Content/TabPanels/" + GameTabs[tab]);
             var content = Child(panel, lines);
             for (int i = Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_childCount, content)) - 1; i >= 0; i--)

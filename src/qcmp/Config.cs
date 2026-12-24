@@ -44,7 +44,7 @@ internal sealed record Option(string Key, string Label, bool Multiplier, float M
     public bool TryParse(string s, out float v) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && InRange(v);
     /// <summary>As written in qcmp.ini: always with a point, whatever the PC's language.</summary>
     public static string Text(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
-    public string Show(float v) => Multiplier ? "x" + Text(v) : Max == 1 ? v != 0 ? "on" : "off" : Text(v);
+    public string Show(float v) => Multiplier ? "x" + Text(v) : Max == 1 ? v != 0 ? Tr("on") : Tr("off") : Text(v);
 }
 
 /// <summary>Settings from QCMP\qcmp.ini, overridable by QCMP_* environment variables (used by the test harness).</summary>

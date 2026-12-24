@@ -84,8 +84,8 @@ internal static class Session
                 // Never take the game down: it runs as single player and the panel says why.
                 t?.Dispose();
                 LastError = cfg.Role == "host"
-                    ? $"Can't host on UDP port {cfg.Port}: {e.Message}"
-                    : $"Can't find the host '{cfg.HostAddress}': {e.Message}";
+                    ? Trf($"Can't host on UDP port {cfg.Port}: {e.Message}")
+                    : Trf($"Can't find the host '{cfg.HostAddress}': {e.Message}");
                 Log.Error("session: UDP start failed", e);
             }
         }
@@ -158,7 +158,7 @@ internal static class Session
         catch (Exception e)
         {
             t?.Dispose();
-            LastError = $"Can't host on UDP port {_cfg.Port}: {e.Message} Another program may be using it (the port is set in QCMP\\qcmp.ini).";
+            LastError = Trf($"Can't host on UDP port {_cfg.Port}: {e.Message} Another program may be using it (the port is set in QCMP\\qcmp.ini).");
             Log.Error("session: IP host failed", e);
         }
     }
@@ -175,7 +175,7 @@ internal static class Session
         int colon = text.LastIndexOf(':');
         if (colon > 0 && text.IndexOf(':') == colon)
         {
-            if (!int.TryParse(text[(colon + 1)..], out port) || port is <= 0 or > 65535) { LastError = $"'{text}': the port after ':' must be a number up to 65535."; return; }
+            if (!int.TryParse(text[(colon + 1)..], out port) || port is <= 0 or > 65535) { LastError = Trf($"'{text}': the port after ':' must be a number up to 65535."); return; }
             host = text[..colon];
         }
         UdpTransport? t = null;
@@ -197,7 +197,7 @@ internal static class Session
         catch (Exception e)
         {
             t?.Dispose();
-            LastError = $"Can't find '{host}': {e.Message}";
+            LastError = Trf($"Can't find '{host}': {e.Message}");
             Log.Error("session: IP join failed", e);
         }
     }
@@ -213,15 +213,14 @@ internal static class Session
             if (Net.Peers.TryGetValue(0, out var host) && host.Name.Length > 0) HostName = host.Name;
         }
         else if (Net.RejectedBy.Length == 0 && _ipJoinStartMs != 0 && Environment.TickCount64 - _ipJoinStartMs > 10000)
-            LastError = $"No answer from {HostName} yet. Check the address, that they're hosting by IP, and (over the internet) " +
-                        $"that UDP port {(HostName.Contains(':') ? HostName[(HostName.LastIndexOf(':') + 1)..] : _cfg.Port.ToString())} is forwarded to their PC. Still trying...";
-        else if (Net.Lost) LastError = $"Lost the connection to {HostName}. Reconnecting...";
+            LastError = Trf($"No answer from {HostName} yet. Check the address, that they're hosting by IP, and (over the internet) that UDP port {(HostName.Contains(':') ? HostName[(HostName.LastIndexOf(':') + 1)..] : _cfg.Port.ToString())} is forwarded to their PC. Still trying...");
+        else if (Net.Lost) LastError = Trf($"Lost the connection to {HostName}. Reconnecting...");
         if (Net.HostLeft)
         {
             var host = HostName;
             Log.Info($"session: {host} stopped hosting");
             Leave();
-            LastError = $"{host} stopped hosting. You can keep playing their world on your own; your own save comes back at the main menu.";
+            LastError = Trf($"{host} stopped hosting. You can keep playing their world on your own; your own save comes back at the main menu.");
         }
     }
 
@@ -234,7 +233,7 @@ internal static class Session
         LastError = "";
         _call = Steam.CreateLobby(Tweaks.MaxPlayers);
         State = _call != 0 ? Phase.CreatingLobby : Phase.Idle;
-        if (_call == 0) LastError = "Steam refused to create a lobby";
+        if (_call == 0) LastError = Tr("Steam refused to create a lobby");
         Log.Info("session: creating a Steam lobby");
     }
 
@@ -261,6 +260,10 @@ internal static class Session
     {
         if (State == Phase.Hosting && Lobby != 0) Steam.OpenInviteDialog(Lobby);
     }
+
+    public static string OtherVersion(string host, string version) => version.Length > 0
+        ? Trf($"{host} has multiplayer mod version {version} and you have {Mod.Version}: everyone needs the same version. Update with the newest QCMP-Setup.exe.")
+        : Trf($"{host} has an older version of the multiplayer mod and you have {Mod.Version}: everyone needs the same version. Update with the newest QCMP-Setup.exe.");
 
     public static void Leave()
     {
@@ -318,7 +321,7 @@ internal static class Session
         {
             var lobby = Steam.RequestedLobby;
             Steam.RequestedLobby = 0;
-            if (lobby != Lobby) Join(lobby, "a friend");
+            if (lobby != Lobby) Join(lobby, Tr("a friend"));
         }
 
         if (PendingLobby != 0 && State == Phase.Idle && scene == "Menu")
@@ -327,7 +330,7 @@ internal static class Session
             HostName = PendingName;
             CancelPending();
             State = _call != 0 ? Phase.JoiningLobby : Phase.Idle;
-            if (_call == 0) LastError = "Steam refused to join that lobby";
+            if (_call == 0) LastError = Tr("Steam refused to join that lobby");
         }
 
         if (_call != 0 && Steam.TryGetCallResult(_call, out bool failed, out var data))
@@ -342,7 +345,7 @@ internal static class Session
         {
             if (Net.Connected) LastError = "";
             else if (HostSteamId != 0)
-                LastError = Net.Lost ? $"Lost the connection to {HostName}. Reconnecting..." : $"Can't reach {HostName}. Still trying...";
+                LastError = Net.Lost ? Trf($"Lost the connection to {HostName}. Reconnecting...") : Trf($"Can't reach {HostName}. Still trying...");
             // The host stopped hosting or quit: it said goodbye, or it isn't in the lobby any more (Steam would
             // otherwise hand the lobby to one of us, and friends would try to join a player who isn't hosting).
             bool gone = Net.HostLeft;
@@ -357,7 +360,7 @@ internal static class Session
                 var host = HostName;
                 Log.Info($"session: {host} stopped hosting");
                 Leave();
-                LastError = $"{host} stopped hosting. You can keep playing their world on your own; your own save comes back at the main menu.";
+                LastError = Trf($"{host} stopped hosting. You can keep playing their world on your own; your own save comes back at the main menu.");
             }
         }
         if (now - _lastFriendScanMs > 3000 && State == Phase.Idle)
@@ -375,7 +378,7 @@ internal static class Session
         ulong lobby = BitConverter.ToUInt64(data, 8);
         if (failed || result != 1 || lobby == 0)
         {
-            LastError = $"Couldn't create a Steam lobby (result {result})";
+            LastError = Trf($"Couldn't create a Steam lobby (result {result})");
             Log.Warn("session: " + LastError);
             State = Phase.Idle;
             return;
@@ -387,7 +390,7 @@ internal static class Session
         Steam.SetLobbyData(lobby, "host_name", MyName);
         Steam.SetLobbyData(lobby, "host_id", Steam.MySteamId.ToString());
         Steam.SetRichPresence("connect", $"+connect_lobby {lobby}");
-        Steam.SetRichPresence("status", "Hosting a multiplayer game");
+        Steam.SetRichPresence("status", Tr("Hosting a multiplayer game"));
         var t = new SteamTransport { Allow = who => Lobby != 0 && Steam.LobbyMembers(Lobby).Contains(who) };
         Start(new Net(t, true, 0, MyName));
         State = Phase.Hosting;
@@ -404,10 +407,10 @@ internal static class Session
         {
             LastError = response switch
             {
-                2 => "That game doesn't exist any more",
-                4 => "That game is full",
-                5 => "Steam said no (error)",
-                _ => $"Couldn't join that game (response {response})",
+                2 => Tr("That game doesn't exist any more"),
+                4 => Tr("That game is full"),
+                5 => Tr("Steam said no (error)"),
+                _ => Trf($"Couldn't join that game (response {response})"),
             };
             Log.Warn("session: " + LastError);
             State = Phase.Idle;
@@ -417,7 +420,7 @@ internal static class Session
         if (Steam.LobbyData(lobby, "qcmp") != "1")
         {
             Leave();
-            LastError = "That friend isn't hosting a multiplayer game";
+            LastError = Tr("That friend isn't hosting a multiplayer game");
             return;
         }
         var proto = Steam.LobbyData(lobby, "proto");
@@ -425,8 +428,7 @@ internal static class Session
         {
             Leave();
             var v = Steam.LobbyData(lobby, "version");
-            LastError = $"{(v.Length > 0 ? $"The host has multiplayer mod version {v}" : "The host has an older version of the multiplayer mod")} " +
-                        $"and you have {Mod.Version}: everyone needs the same version. Update with the newest QCMP-Setup.exe.";
+            LastError = OtherVersion(Tr("The host"), v);
             Log.Warn("session: " + LastError);
             return;
         }
@@ -435,7 +437,7 @@ internal static class Session
         if (ulong.TryParse(Steam.LobbyData(lobby, "host_id"), out var hostId) && hostId != HostSteamId)
         {
             Leave();
-            LastError = "That game has ended (the host left)";
+            LastError = Tr("That game has ended (the host left)");
             return;
         }
         var name = Steam.LobbyData(lobby, "host_name");
@@ -445,7 +447,7 @@ internal static class Session
         SetSaves(_cfg.SaveDir.Length > 0 ? _cfg.SaveDir : ClientSaveDir);
         Directory.CreateDirectory(SaveRedirect);
         Steam.SetRichPresence("connect", $"+connect_lobby {lobby}");
-        Steam.SetRichPresence("status", $"Playing with {HostName}");
+        Steam.SetRichPresence("status", Trf($"Playing with {HostName}"));
         Start(new Net(new SteamTransport(), false, HostSteamId, MyName));
         State = Phase.Client;
         Log.Info($"session: in lobby {lobby}, host {HostSteamId} ({HostName}); saves -> {SaveRedirect}");

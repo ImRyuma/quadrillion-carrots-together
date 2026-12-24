@@ -19,6 +19,10 @@
     <Description>Quadrillion Carrots Together setup</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\qcmp\Lang.cs" />
+    <EmbeddedResource Include="..\qcmp\lang\*.json" LogicalName="lang.%(Filename).json" WithCulture="false" />
+    <Using Include="Qcmp.Lang" Static="true" />
+    <Using Include="Qcmp" />
     <EmbeddedResource Include="..\..\build\version.dll" LogicalName="version.dll" />
     <EmbeddedResource Include="..\..\build\qcmp\qcmp.dll" LogicalName="qcmp.dll" />
     <EmbeddedResource Include="..\..\dist\qcmp.ini" LogicalName="qcmp.ini" />

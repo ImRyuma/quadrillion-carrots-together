@@ -61,7 +61,12 @@ internal static unsafe partial class Menu
             var (sin, cos) = MathF.SinCos(MathF.Tau * i / _wheelNames.Length);
             const float at = (WheelInner + WheelOuter) / 2 * WheelSize / 2;
             Middle(ComponentRt(name), sin * at, cos * at, 130, 80);
-            Say(name, Emotes.Wheel[i].Name);
+            float least = 15, most = 27;
+            byte fit = 1; // a smaller word rather than one cut in two
+            Call(name, "set_fontSizeMin", (nint)(&least));
+            Call(name, "set_fontSizeMax", (nint)(&most));
+            Call(name, "set_enableAutoSizing", (nint)(&fit));
+            SayTr(name, Emotes.Wheel[i].Name);
             Replace(ref _wheelNames[i], name);
         }
         var middle = Text("Middle", t, 27, false, 514);
@@ -177,7 +182,7 @@ internal static unsafe partial class Menu
         var list = Child(Unity.ComponentTransform(settings), "Content/TabPanels/Controls/Scroll View/Viewport/Content");
         var line = Copy(Unity.ComponentGameObject(Child(list, "Map")), "QCMP_EmoteKey");
         var t = Unity.GameObjectTransform(line);
-        Say(OwnText(Child(t, "Label")), "Emotes");
+        SayTr(OwnText(Child(t, "Label")), "Emotes");
         // Its button is what gets selected, not the line; and it shows our key, not the map's.
         foreach (var c in Components(line, false).ToList())
             if (Il2Cpp.ClassName(Il2Cpp.ObjectClass(c)) is "SelectableAnimator" or "SelectableAudio" or "AutoScrollChild") Il2Cpp.Invoke(_destroyNow, 0, c);

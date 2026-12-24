@@ -434,8 +434,8 @@ internal static unsafe partial class Sync
                 int fid = r.ReadInt32(); byte by = r.ReadByte(); byte what = r.ReadByte();
                 if (by != MyId) return true;
                 _propAskUntil = 0;
-                if (what == 0) { HideFieldPropeller(fid); Chat.Notice("Someone else picked up that propeller first."); }
-                else Chat.Notice("That robot can't take this propeller (it already has one): you keep it.");
+                if (what == 0) { HideFieldPropeller(fid); Chat.Notice(Tr("Someone else picked up that propeller first.")); }
+                else Chat.Notice(Tr("That robot can't take this propeller (it already has one): you keep it."));
                 return true;
             }
         }

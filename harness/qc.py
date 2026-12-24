@@ -227,6 +227,7 @@ def launch(role: str, ctrl: int, tag: str, width: int = 960, height: int = 540, 
         "QCMP_CONTROL_PORT": str(ctrl),
         "QCMP_TAG": tag,
         "QCMP_NAME": tag,
+        "QCMP_LANG": "en",  # the tests look for the English texts, whatever the game's language is
         "QCMP_LOG_DIR": str(run_dir),
         "QCMP_WINDOW": f"{width}x{height}",
         "QCMP_SAVE_DIR": str(run_dir / "saves"),
@@ -415,7 +416,7 @@ SHARED_TESTS = ["presence", "economy", "carrots", "tool", "join", "world", "popu
                 "purchases", "flight", "boxes", "boxjoin", "robots", "robotcarry", "robotcollect", "propeller", "beacon",
                 "elevator", "hatch", "explosion", "blastpickup", "drops", "fieldsettle", "settlebig", "pause",
                 "creatures", "creaturesfar", "expansion", "boss", "chat", "tweaks", "emotes", "bigjoin", "reconnect"]  # reconnect stops the hosting: keep it last
-OWN_LAUNCH_TESTS = ["safety", "ipjoin", "menu", "looks", "toughness", "ownbody", "mods", "content", "worlds", "race", "handover", "alone", "bossjoin"]
+OWN_LAUNCH_TESTS = ["safety", "ipjoin", "menu", "looks", "toughness", "ownbody", "mods", "content", "worlds", "race", "handover", "alone", "bossjoin", "lang"]
 OFFLINE_TESTS = ["install", "setup"]
 GAME_TESTS = SHARED_TESTS + OWN_LAUNCH_TESTS
 

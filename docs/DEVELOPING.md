@@ -22,6 +22,13 @@ and hooks game methods with [MinHook](https://github.com/TsudaKageyu/minhook) (t
    `Net.ProtocolVersion` whenever the network messages change: a host then turns away older mods and tells them
    which version it has.
 
+## Languages
+
+The code has every text in English, inside `Tr("...")` or `Trf($"...")` (src/qcmp/Lang.cs). `src/qcmp/lang/CODE.json` gives
+them in another language; what isn't in it stays English. After changing a text, `python harness/langcheck.py` says
+which translations are missing, left over or have other values. `python harness/qc.py test lang` goes through all
+languages in the game and takes pictures (`runs/lang`). The tests run in English (`QCMP_LANG=en`).
+
 ## Testing
 
 `python harness/qc.py test steam` checks the Multiplayer screen and Steam lobby hosting with one copy (joining

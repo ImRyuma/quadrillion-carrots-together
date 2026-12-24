@@ -8,6 +8,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 
 - New: the December 2026 expansion is shared: falling rafts, balloon bridges, targets, exploding carrots and the island's
   boss. The boss goes for every player in its arena, and each player after the first multiplies its health by 1.5.
+- New: the mod and its setup in the 13 languages of the game. The mod follows the language chosen in the game, the setup
+  that of Windows.
 - New: mandragoras live around every player, not only around the host.
 - New: **Mods** in the Multiplayer panel, a small mod loader. Put .zip mods in `QCMP\mods`, turn them on or off in the
   main menu, without a restart (only turning off one with code needs it). In a game they are locked. They must be made

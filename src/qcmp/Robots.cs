@@ -447,7 +447,7 @@ internal static unsafe partial class Sync
         if (inv != 0 && *(nint*)(inv + held) == robot) *(nint*)(inv + held) = 0;
         *(byte*)(robot + _robotCarriedOff) = 0;
         Unity.SetParent(Unity.ComponentTransform(robot), 0, true);
-        Chat.Notice("Someone else picked up that robot first.");
+        Chat.Notice(Tr("Someone else picked up that robot first."));
     }
 
     private static readonly HashSet<string> _syncLogged = new();

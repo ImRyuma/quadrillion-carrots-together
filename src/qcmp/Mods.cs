@@ -51,7 +51,7 @@ internal static unsafe partial class Mods
     /// <summary>Puts what the loaded mods bring in the game. False: some of the game's own needs a restart to come back.</summary>
     internal static Func<ContentFiles.Pack, bool> UseContent = _ => true;
     private static bool _leftovers;
-    private const string Changed = "the zip has just changed, press Refresh";
+    private static string Changed => Tr("the zip has just changed, press Refresh");
     private static string _crashed = "", _message = "";
     private static int _page;
 
@@ -77,7 +77,7 @@ internal static unsafe partial class Mods
         catch (Exception e)
         {
             Log.Error("mods", e);
-            _message = "Something went wrong with the mods folder: see the log.";
+            _message = Tr("Something went wrong with the mods folder: see the log.");
         }
     }
 
@@ -90,12 +90,12 @@ internal static unsafe partial class Mods
         catch (IOException)
         {
             // Still held open: another copy of the game is loading that mod right now.
-            _message = "Mods weren't loaded: another copy of the game was starting.";
+            _message = Tr("Mods weren't loaded: another copy of the game was starting.");
             Log.Warn("mods: " + _message);
             return false;
         }
         int space = text.IndexOf(' ');
-        _crashed = space > 0 ? text[(space + 1)..] : "A mod";
+        _crashed = space > 0 ? text[(space + 1)..] : Tr("A mod");
         Log.Warn($"mods: the game stopped while loading {_crashed}: turned off");
         if (space > 0) _enabled.Remove(text[..space]);
         if (Save()) File.Delete(Marker);
@@ -117,7 +117,7 @@ internal static unsafe partial class Mods
         foreach (var z in SortedLoaded)
         {
             var taken = all.Merge(_packs[z.Sha]);
-            _notes[z.Sha] = taken.Count == 0 ? "" : $"another mod already replaces {string.Join(", ", taken.Take(3))}{(taken.Count > 3 ? "..." : "")}";
+            _notes[z.Sha] = taken.Count == 0 ? "" : Trf($"another mod already replaces {string.Join(", ", taken.Take(3)) + (taken.Count > 3 ? "..." : "")}");
             if (taken.Count > 0) Log.Warn($"mods: {z.Name}: {_notes[z.Sha]}");
         }
         _leftovers = !UseContent(all);
@@ -151,7 +151,7 @@ internal static unsafe partial class Mods
         }
         catch (Exception e)
         {
-            _failed[z.Sha] = e is ModException ? e.Message : "couldn't be loaded, see the log";
+            _failed[z.Sha] = e is ModException ? e.Message : Tr("couldn't be loaded, see the log");
             Log.Error($"mods: {z.Name} {z.Version} not loaded", e);
             // Its DLL stays in memory, but nothing calls it any more.
             _frames.RemoveAll(f => f.who == z.Name);
@@ -180,14 +180,14 @@ internal static unsafe partial class Mods
         if (h == 0)
             throw new ModException(error switch
             {
-                193 => "its DLL isn't a 64-bit Windows DLL",
-                126 => "its DLL needs another DLL that isn't there",
-                _ => $"Windows can't load its DLL (error {error})",
+                193 => Tr("its DLL isn't a 64-bit Windows DLL"),
+                126 => Tr("its DLL needs another DLL that isn't there"),
+                _ => Trf($"Windows can't load its DLL (error {error})"),
             });
         if (!NativeLibrary.TryGetExport(h, "qcmod_init", out var init))
-            throw new ModException("not a mod for this loader (no qcmod_init)");
+            throw new ModException(Tr("not a mod for this loader (no qcmod_init)"));
         int rc = ((delegate* unmanaged<QcModApi*, int>)init)(NewApi(Path.GetDirectoryName(dll)!));
-        if (rc != 0) throw new ModException($"it reported error {rc}");
+        if (rc != 0) throw new ModException(Trf($"it reported error {rc}"));
     }
 
     /// <summary>Puts the mod's DLL in .cache\SHA-256\ unless it's there already, and opens it once it's checked.</summary>
@@ -219,7 +219,7 @@ internal static unsafe partial class Mods
         var file = Open(path);
         if (SHA256.HashData(file).AsSpan().SequenceEqual(wanted)) return file;
         file.Dispose();
-        throw new ModException("its extracted DLL was changed by something else");
+        throw new ModException(Tr("its extracted DLL was changed by something else"));
     }
 
     /// <summary>Extracted copies of zips that are gone.</summary>
@@ -251,7 +251,7 @@ internal static unsafe partial class Mods
         // Of two zips of the same mod, the one that's on counts.
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var z in zips.Where(z => z.Problem.Length == 0).OrderByDescending(On).ToList())
-            if (!names.Add(z.Name)) z.Problem = "another zip here is the same mod";
+            if (!names.Add(z.Name)) z.Problem = Tr("another zip here is the same mod");
         bool changed = false;
         foreach (var (sha, file) in _enabled.ToList())
         {
@@ -259,7 +259,7 @@ internal static unsafe partial class Mods
             _enabled.Remove(sha);
             changed = true;
             Log.Warn($"mods: {file} is gone or has changed since it was turned on: off");
-            if (zips.Find(z => z.File == file) is { } now) now.Note = "the file has changed, so it's off again";
+            if (zips.Find(z => z.File == file) is { } now) now.Note = Tr("the file has changed, so it's off again");
         }
         _zips = zips;
         if (changed) Save();
@@ -271,7 +271,7 @@ internal static unsafe partial class Mods
         try
         {
             using var s = Open(path);
-            if (s.Length > MaxZip) throw new ModException("larger than 64 MB");
+            if (s.Length > MaxZip) throw new ModException(Tr("larger than 64 MB"));
             z.Sha = Hash(s);
             using var zip = new ZipArchive(s, ZipArchiveMode.Read);
             var (manifest, dll) = Contents(zip);
@@ -287,29 +287,29 @@ internal static unsafe partial class Mods
 
     private static (ZipArchiveEntry manifest, ZipArchiveEntry? dll) Contents(ZipArchive zip)
     {
-        if (zip.Entries.Count > MaxEntries) throw new ModException($"more than {MaxEntries} files in it");
+        if (zip.Entries.Count > MaxEntries) throw new ModException(Trf($"more than {MaxEntries} files in it"));
         ZipArchiveEntry? manifest = null, dll = null;
         long total = 0;
         bool content = false;
         foreach (var e in zip.Entries)
         {
             var name = e.FullName.Replace('\\', '/');
-            if (UnsafeName(name)) throw new ModException("unsafe file name in it");
-            if (e.Length is < 0 or > MaxTotal || (total += e.Length) > MaxTotal) throw new ModException("larger than 256 MB unpacked");
+            if (UnsafeName(name)) throw new ModException(Tr("unsafe file name in it"));
+            if (e.Length is < 0 or > MaxTotal || (total += e.Length) > MaxTotal) throw new ModException(Tr("larger than 256 MB unpacked"));
             if (name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
-                manifest = manifest == null ? e : throw new ModException("several manifest.json");
+                manifest = manifest == null ? e : throw new ModException(Tr("several manifest.json"));
             else if (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
             {
-                if (dll != null) throw new ModException("several DLLs");
+                if (dll != null) throw new ModException(Tr("several DLLs"));
                 if (name.Contains('/') && !name.StartsWith("plugins/", StringComparison.OrdinalIgnoreCase))
-                    throw new ModException("its DLL must be at the top or in plugins");
-                if (e.Length > MaxDll) throw new ModException("its DLL is larger than 64 MB");
+                    throw new ModException(Tr("its DLL must be at the top or in plugins"));
+                if (e.Length > MaxDll) throw new ModException(Tr("its DLL is larger than 64 MB"));
                 dll = e;
             }
             else content |= ContentFiles.Kind(name) != null;
         }
-        if (manifest == null) throw new ModException("no manifest.json");
-        if (dll == null && !content) throw new ModException("no DLL, and nothing in textures, models or sounds");
+        if (manifest == null) throw new ModException(Tr("no manifest.json"));
+        if (dll == null && !content) throw new ModException(Tr("no DLL, and nothing in textures, models or sounds"));
         return (manifest, dll);
     }
 
@@ -331,7 +331,7 @@ internal static unsafe partial class Mods
         int n;
         while ((n = s.Read(buf)) > 0)
         {
-            if (result.Length + n > max) throw new ModException($"{entry.Name} is too large");
+            if (result.Length + n > max) throw new ModException(Trf($"{entry.Name} is too large"));
             result.Write(buf, 0, n);
         }
         return result.ToArray();
@@ -346,15 +346,15 @@ internal static unsafe partial class Mods
             string name = Get("name"), version = Get("version_number");
             // Thunderstore's own rules. They also keep both safe to show in the panel and to send.
             if (name.Length is 0 or > 128 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
-                throw new ModException("bad name in manifest.json (letters, digits and _ only)");
+                throw new ModException(Tr("bad name in manifest.json (letters, digits and _ only)"));
             var parts = version.Split('.');
             if (version.Length > MaxVersion || parts.Length != 3 || !parts.All(p => p.Length > 0 && p.All(char.IsAsciiDigit)))
-                throw new ModException("bad version_number in manifest.json (like 1.0.0)");
+                throw new ModException(Tr("bad version_number in manifest.json (like 1.0.0)"));
             return (name, version);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            throw new ModException("manifest.json can't be read, or has no name or version_number");
+            throw new ModException(Tr("manifest.json can't be read, or has no name or version_number"));
         }
     }
 
@@ -377,7 +377,7 @@ internal static unsafe partial class Mods
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error("mods: can't save", e);
-            _message = "Couldn't save which mods are on: see the log.";
+            _message = Tr("Couldn't save which mods are on: see the log.");
             return false;
         }
     }
@@ -388,8 +388,8 @@ internal static unsafe partial class Mods
     public static string Page(List<(string label, Action action)> items, int maxButtons)
     {
         if (Locked)
-            return "Mods can only be changed in the main menu, before a game.\n" + (Loaded.Count == 0 ? "This game runs without mods."
-                : "In this game:" + string.Concat(Loaded.Select(z => $"\n{z.Name} {z.Version}")));
+            return Tr("Mods can only be changed in the main menu, before a game.") + "\n" + (Loaded.Count == 0 ? Tr("This game runs without mods.")
+                : Tr("In this game:") + string.Concat(Loaded.Select(z => $"\n{z.Name} {z.Version}")));
         int room = maxButtons - 2, pages = 1;
         if (_zips.Count > room)
         {
@@ -398,24 +398,24 @@ internal static unsafe partial class Mods
         }
         if (_page >= pages) _page = 0;
         var status = new StringBuilder(_zips.Count == 0
-            ? "No mods yet: put .zip mods in the mods folder, then press Refresh."
-            : "A mod with code can do anything on your PC: only turn on mods you trust.");
-        if (_crashed.Length > 0) status.Append($"\n{_crashed} crashed the game while loading, so it's off.");
+            ? Tr("No mods yet: put .zip mods in the mods folder, then press Refresh.")
+            : Tr("A mod with code can do anything on your PC: only turn on mods you trust."));
+        if (_crashed.Length > 0) status.Append('\n').Append(Trf($"{_crashed} crashed the game while loading, so it's off."));
         if (_message.Length > 0) status.Append('\n').Append(_message);
-        if (RestartNeeded) status.Append("\nRestart the game to apply.");
+        if (RestartNeeded) status.Append('\n').Append(Tr("Restart the game to apply."));
         foreach (var z in _zips.Skip(_page * room).Take(room))
         {
             bool bad = z.Problem.Length > 0;
             var why = bad ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note.Length > 0 ? z.Note : _notes.GetValueOrDefault(z.Sha, ""));
             var title = bad ? Cut(z.File, 24) : $"{Cut(z.Name, 20)} {z.Version}";
             if (why.Length > 0) status.Append($"\n{title}: {why}.");
-            else if (!z.Code) status.Append($"\n{title} has no code, only pictures, models or sounds.");
+            else if (!z.Code) status.Append('\n').Append(Trf($"{title} has no code, only pictures, models or sounds."));
             // An unusable one has nothing to turn on: its button looks at the folder again.
             items.Add(($"{(bad ? "[!]" : On(z) ? "[ON]" : "[OFF]")} {title}", bad ? Refresh : () => Toggle(z)));
         }
-        if (pages > 1) items.Add(($"More mods ({_page + 1}/{pages})", () => _page++));
-        items.Add(("Open mods folder", OpenFolder));
-        items.Add(("Refresh", Refresh));
+        if (pages > 1) items.Add((Trf($"More mods ({_page + 1}/{pages})"), () => _page++));
+        items.Add((Tr("Open mods folder"), OpenFolder));
+        items.Add((Tr("Refresh"), Refresh));
         return status.ToString();
     }
 
@@ -450,7 +450,7 @@ internal static unsafe partial class Mods
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error("mods: refresh", e);
-            _message = "Can't read the mods folder: see the log.";
+            _message = Tr("Can't read the mods folder: see the log.");
         }
     }
 

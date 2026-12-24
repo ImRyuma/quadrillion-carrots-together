@@ -129,7 +129,7 @@ internal static class Tweaks
         }
         catch (Exception e)
         {
-            SaveError = "Couldn't write QCMP\\qcmp.ini: these settings are lost when the game closes.";
+            SaveError = Tr("Couldn't write QCMP\\qcmp.ini: these settings are lost when the game closes.");
             Log.Error("options: saving qcmp.ini", e);
         }
     }

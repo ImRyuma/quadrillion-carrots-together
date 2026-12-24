@@ -53,21 +53,22 @@ internal static unsafe class Program
             else if (l.StartsWith("/d=")) dir = a[3..].Trim('"');
             else if (l.StartsWith("/log=")) _logPath = a[5..].Trim('"');
         }
+        Lang.UseWindows();
         try
         {
             return Run(uninstall, dir, args);
         }
         catch (UnauthorizedAccessException e)
         {
-            return Fail($"Windows didn't let the setup write to the game folder ({e.Message}).\n\nRight-click QCMP-Setup.exe and choose \"Run as administrator\". If you already did, restart the PC and run the setup before opening the game.");
+            return Fail(Trf($"Windows didn't let the setup write to the game folder ({e.Message}).\n\nRight-click QCMP-Setup.exe and choose \"Run as administrator\". If you already did, restart the PC and run the setup before opening the game."));
         }
         catch (IOException e)
         {
-            return Fail($"A file is in use or can't be written: {e.Message}\n\nClose the game (and Steam's \"Verify files\", if running) and try again.");
+            return Fail(Trf($"A file is in use or can't be written: {e.Message}\n\nClose the game (and Steam's \"Verify files\", if running) and try again."));
         }
         catch (Exception e)
         {
-            return Fail("Something went wrong: " + e);
+            return Fail(Trf($"Something went wrong: {e}"));
         }
         finally
         {
@@ -90,11 +91,10 @@ internal static unsafe class Program
         if (dir == null || !File.Exists(Path.Combine(dir, ExeName)) && !(uninstall && File.Exists(Path.Combine(dir, Manifest))))
         {
             if (_silent) return Fail(dir == null ? "Quadrillion Carrots not found (pass /D=<game folder>)" : $"no {ExeName} in {dir}");
-            Ask("The setup couldn't find Quadrillion Carrots through Steam.\n\nPick the game folder (the one with Quadrillion_Carrots.exe). " +
-                "In Steam: right-click the game > Manage > Browse local files.", MB_OK | MB_ICONINFORMATION);
+            Ask(Tr("The setup couldn't find Quadrillion Carrots through Steam.\n\nPick the game folder (the one with Quadrillion_Carrots.exe). In Steam: right-click the game > Manage > Browse local files."), MB_OK | MB_ICONINFORMATION);
             dir = PickFolder();
             if (dir == null) return Cancelled();
-            if (!File.Exists(Path.Combine(dir, ExeName))) return Fail($"There's no {ExeName} in\n{dir}");
+            if (!File.Exists(Path.Combine(dir, ExeName))) return Fail(Trf($"There's no {ExeName} in\n{dir}"));
         }
         dir = RealCase(Path.GetFullPath(dir));
         Log("game folder: " + dir);
@@ -118,17 +118,17 @@ internal static unsafe class Program
         {
             if (uninstall)
             {
-                if (Ask($"Remove {Title} from\n{dir}?\n\nThe game and your saves are not touched.", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+                if (Ask(Trf($"Remove {Title} from\n{dir}?\n\nThe game and your saves are not touched."), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
                     return Cancelled();
             }
             else if (installed)
             {
-                var r = Ask($"{Title} is already installed in\n{dir}\n\nYes: install version {Version} (your settings are kept)\nNo: uninstall it\nCancel: do nothing",
+                var r = Ask(Trf($"{Title} is already installed in\n{dir}\n\nYes: install version {Version} (your settings are kept)\nNo: uninstall it\nCancel: do nothing"),
                     MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (r == IDCANCEL) return Cancelled();
                 uninstall = r == IDNO;
             }
-            else if (Ask($"Install {Title} {Version} into\n{dir}?\n\nNothing of the game itself is changed; the setup can remove the mod again.",
+            else if (Ask(Trf($"Install {Title} {Version} into\n{dir}?\n\nNothing of the game itself is changed; the setup can remove the mod again."),
                          MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
                 return Cancelled();
         }
@@ -136,7 +136,7 @@ internal static unsafe class Program
         while (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)).Length > 0)
         {
             if (_silent) return Fail("Quadrillion Carrots is running: close it first");
-            if (Ask("Quadrillion Carrots is running. Close the game, then press Retry.", MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY)
+            if (Ask(Tr("Quadrillion Carrots is running. Close the game, then press Retry."), MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY)
                 return Cancelled();
         }
 
@@ -215,8 +215,7 @@ internal static unsafe class Program
         if (!_noRegistry) Register(dir, setupCopy);
         Log("installed " + Version);
         if (!_silent)
-            Ask($"{Title} {Version} is installed.\n\nStart Quadrillion Carrots through Steam: press " +
-                "Multiplayer in the main menu or in the pause menu (Esc).\n\nTo remove it, run this setup again or use Windows' Installed apps.",
+            Ask(Trf($"{Title} {Version} is installed.\n\nStart Quadrillion Carrots through Steam: press Multiplayer in the main menu or in the pause menu (Esc).\n\nTo remove it, run this setup again or use Windows' Installed apps."),
                 MB_OK | MB_ICONINFORMATION);
         return 0;
     }
@@ -265,8 +264,8 @@ internal static unsafe class Program
         if (!_noRegistry) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         Log("uninstalled" + (kept ? "; kept player data in QCMP" : ""));
         if (!_silent)
-            Ask(Title + " is removed." + (kept
-                    ? "\n\nThe QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id, the mods you put in QCMP\\mods); delete it if you don't need it."
+            Ask(Trf($"{Title} is removed.") + (kept
+                    ? "\n\n" + Tr("The QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id, the mods you put in QCMP\\mods); delete it if you don't need it.")
                     : ""), MB_OK | MB_ICONINFORMATION);
         return 0;
     }
@@ -560,7 +559,7 @@ internal static unsafe class Program
     private static unsafe string? PickFolder()
     {
         CoInitializeEx(0, 2); // apartment threaded, for the shell dialog
-        var title = Marshal.StringToHGlobalUni("Pick the Quadrillion Carrots folder (with Quadrillion_Carrots.exe)");
+        var title = Marshal.StringToHGlobalUni(Tr("Pick the Quadrillion Carrots folder (with Quadrillion_Carrots.exe)"));
         var display = Marshal.AllocHGlobal(520 * 2);
         try
         {

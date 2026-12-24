@@ -54,7 +54,7 @@ internal static unsafe class Chat
         var who = Session.Net is { } net && net.Peers.TryGetValue(origin, out var peer) ? peer.Name : origin == 0 ? Session.HostName : "";
         var text = Clean(r.ReadString());
         if (text.Length == 0) return;
-        if (who.Length == 0) who = $"Player {origin}";
+        if (who.Length == 0) who = Trf($"Player {origin}");
         Add(who, text, false, origin);
         Log.Info($"chat: {who}: {text}");
     }
@@ -110,12 +110,12 @@ internal static unsafe class Chat
         {
             // Keep the list as it was: when we're back, only real changes are news.
             if (_wasConnected && !net.IsHost)
-                Notice(net.HostLeft ? "The host left the game." : "Lost the connection to the host. Reconnecting...");
+                Notice(net.HostLeft ? Tr("The host left the game.") : Tr("Lost the connection to the host. Reconnecting..."));
             _wasConnected = false;
             return;
         }
         bool first = !_wasConnected && _known.Count == 0;
-        if (!_wasConnected && !first) Notice("Connected to the host again.");
+        if (!_wasConnected && !first) Notice(Tr("Connected to the host again."));
         _wasConnected = true;
         foreach (var p in net.Peers.Values)
         {
@@ -123,11 +123,11 @@ internal static unsafe class Chat
             if (_known.TryGetValue(p.Id, out var name) && name == p.Name) continue;
             bool isNew = !_known.ContainsKey(p.Id);
             _known[p.Id] = p.Name;
-            if (isNew && !first) Notice($"{p.Name} joined the game.");
+            if (isNew && !first) Notice(Trf($"{p.Name} joined the game."));
         }
         foreach (var id in _known.Keys.Where(id => !net.Peers.ContainsKey(id)).ToList())
         {
-            Notice($"{_known[id]} left the game.");
+            Notice(Trf($"{_known[id]} left the game."));
             _known.Remove(id);
         }
     }
@@ -181,7 +181,7 @@ internal static unsafe class Chat
             _canOpen = free && Tweaks.ChatOn;
             Emotes.SetFree(free && !_open);
             Emotes.PointTick(_hwnd, Mod.InGameplay && !panelOpen); // also when the session has just ended
-            if (_canOpen && !_hinted) { _hinted = true; Notice("Press Enter to chat."); }
+            if (_canOpen && !_hinted) { _hinted = true; Notice(Tr("Press Enter to chat.")); }
             if (_open && !_field && !inWorld) Close(); // left the world, or a menu came up
             if (_open && _field && !panelOpen) Close(); // the panel went away under the address box
             // Input comes back once the Enter/Esc that closed the line is up again: the Input System reads the
@@ -364,7 +364,7 @@ internal static unsafe class Chat
         var text = Pending;
         if (text == null) return;
         Pending = null;
-        if (Clean(text).Length > 0 && !Send(text)) Notice("Nobody's connected: the message wasn't sent.");
+        if (Clean(text).Length > 0 && !Send(text)) Notice(Tr("Nobody's connected: the message wasn't sent."));
     }
 
     private static void Paste()

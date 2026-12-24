@@ -187,7 +187,7 @@ internal static unsafe partial class Sync
         else if (Mod.AutoJoin && inGameplay && !_resync && _net!.Connected && WorldReady() && (_join == JoinState.Loading ? _continueAtFrame != 0 || !_loadsHosts : JoinStatus is "idle" or "requested" or "receiving"))
         {
             Log.Info($"join: in another world than the host's ({JoinStatus}): leaving it");
-            Chat.Notice("This isn't the host's world: going back to load it.");
+            Chat.Notice(Tr("This isn't the host's world: going back to load it."));
             ForgetJoin();
             _resync = true;
         }
@@ -458,7 +458,7 @@ internal static unsafe partial class Sync
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     Log.Error("join: writing the world", e);
-                    Session.LastError = $"The host's world can't be saved on this PC ({e.Message}) Trying again...";
+                    Session.LastError = Trf($"The host's world can't be saved on this PC ({e.Message}) Trying again...");
                     _buffered.Clear();
                     _join = JoinState.Requested; // asks again in 15 s
                     _joinRequestMs = NowMs;
