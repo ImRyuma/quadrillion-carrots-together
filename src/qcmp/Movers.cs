@@ -43,6 +43,7 @@ internal static unsafe partial class Sync
         InitElevators();
         try { InitPropellers(); } catch (Exception e) { Log.Error("propellers init", e); }
         try { InitBeacons(); } catch (Exception e) { Log.Error("beacon init", e); }
+        InitPlayerPlace();
         InitCreatures();
         if (Probe) InitProbe();
     }

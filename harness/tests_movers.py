@@ -455,6 +455,73 @@ def test_fieldsettle(keep: bool = False) -> bool:
     return ok
 
 
+def test_creaturesfar(keep: bool = False) -> bool:
+    """A mandragora far from the host, with only the client close to it: the host still runs it and it reacts to the client."""
+    ok = True
+    hp, cp, h, c = start_pair()
+    try:
+        c.wait_for(lambda s: (p := _peer(s, 0)) is not None and p["in_game"], "client sees host", 30)
+        me = h.call("state")["player"]["pos"]
+        spawns = [s for s in h.call("creature_spawns", timeout_ms=15000)["spawns"] if s["in_field"] and not s["removed"]]
+        far = sorted((s for s in spawns if _dist(s["pos"], me) > 180), key=lambda s: _dist(s["pos"], me))
+        _log(f"{len(spawns)} creatures, {len(far)} far from the host")
+        cid, tp = far[0]["id"], far[0]["pos"]
+        if _creatures(h).get(cid):
+            _log("(it was already up before anyone was close)")
+        _log(f"client goes to {cid[:8]}, {_dist(tp, me):.0f} m from the host")
+        at = [tp[0] + 7, tp[1] + 1.5, tp[2]]
+        c.call("teleport", pos=at)
+        deadline = time.time() + 25
+        a = b = None
+        while time.time() < deadline and not (a and b and b["puppet"]):
+            time.sleep(1)
+            a, b = _creatures(h).get(cid), _creatures(c).get(cid)
+        _log(f"host={a} client={b}")
+        if not (a and b and b["puppet"]):
+            _log("FAIL: the host doesn't run the creature next to the client")
+            return False
+        time.sleep(12)  # far longer than the game takes to let go of a sleeping creature nobody is close to
+        if cid not in _creatures(h):
+            _log("FAIL: the host let go of it with the client next to it")
+            return False
+        c.call("creature", id=cid, action="hit", damage=1, lethal=False)
+        worst, moved = 0.0, 0.0
+        for step in range(8):
+            time.sleep(1)
+            a, b = _creatures(h).get(cid), _creatures(c).get(cid)
+            if not a or not b:
+                break
+            worst, moved = max(worst, _dist(a["pos"], b["pos"])), max(moved, _dist(a["pos"], tp))
+            _log(f"  t={step + 1}s host {a['state']} {a['pos']} client {b['pos']} d={_dist(a['pos'], b['pos']):.2f}")
+        if not a or a["sleeping"] or moved < 1:
+            _log("FAIL: it didn't wake and run")
+            ok = False
+        if worst > 2.5:
+            _log("FAIL: the client's creature drifts from the host's")
+            ok = False
+        for _ in range(10):
+            if _creatures(h).get(cid, {}).get("dead"):
+                break
+            c.call("creature", id=cid, action="hit", damage=1000)
+            time.sleep(0.5)
+        time.sleep(1.5)
+        c.call("creature", id=cid, action="catch")
+        time.sleep(4)
+        got = [x.call("inventory")["inventory"].get("mandragoras") for x in (h, c)]
+        _log(f"caught: host and client have {got}")
+        if got != [0, 1] or cid in _creatures(h) or cid in _creatures(c):
+            _log("FAIL: the client's catch isn't one catch for everyone")
+            ok = False
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return ok
+
+
 def test_drops(keep: bool = False) -> bool:
     """Carrots a player knocks out without picking them up land for everyone; picking one up removes it everywhere."""
     ok = True

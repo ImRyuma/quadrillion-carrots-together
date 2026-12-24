@@ -9,7 +9,8 @@ namespace Qcmp;
 /// a client turns a creature's own AI off once the host streams it and follows. Hits on a creature the host drives go
 /// to the host. Catching one (it's dead and someone picks it up) removes it for everyone; only the catcher gets it.
 /// The game places new creatures at random, so a connected client places none of its own: it creates the host's
-/// creatures, under the host's ids, as the host streams them. The host only runs creatures near the host player.
+/// creatures, under the host's ids, as the host streams them. The host runs the creatures near every player, and each
+/// one reacts to the player closest to it.
 /// </summary>
 internal static unsafe partial class Sync
 {
@@ -40,6 +41,10 @@ internal static unsafe partial class Sync
         _closestSpawnArea = Il2Cpp.Method(_worldServiceClass, "GetClosestSpawnArea", 1);
         _spawnMandragorasOrig = Hooks.Install(Il2Cpp.Method(_worldServiceClass, "SpawnMandragoras", 0),
             (nint)(delegate* unmanaged<nint, nint, void>)&SpawnMandragorasHook, "WorldService.SpawnMandragoras");
+        _activateMandragora = Il2Cpp.Method(_worldServiceClass, "ActivateMandragora", 1);
+        _fieldContains = Il2Cpp.Method(_fieldClass, "ContainsPosition", 1);
+        _populationOrig = Hooks.Install(Il2Cpp.Method(_worldServiceClass, "UpdateMandragoraPopulation", 3),
+            (nint)(delegate* unmanaged<nint, Vec3*, nint, int*, nint, void>)&PopulationHook, "WorldService.UpdateMandragoraPopulation");
         _mandraDamage2 = Il2Cpp.Method(_mandragoraClass, "ReceiveDamage", "System.Single", "System.Boolean");
         _mandraUpdateOrig = Hooks.Install(Il2Cpp.Method(_mandragoraClass, "Update", 0),
             (nint)(delegate* unmanaged<nint, nint, void>)&MandraUpdateHook, "Mandragora.Update");
@@ -52,7 +57,10 @@ internal static unsafe partial class Sync
         // What Mandragora.Interact runs once the pickup is done: +1 mandragora, then the creature is destroyed.
         var done = Il2Cpp.Nested(_mandragoraClass, "<>c__DisplayClass69_0");
         _mandraCatchThisOff = Il2Cpp.FieldOffset(done, "<>4__this");
-        _mandraSaveRemovedOff = Il2Cpp.FieldOffset(Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots", "MandragoraSave"), "Removed");
+        var save = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots", "MandragoraSave");
+        _mandraSaveRemovedOff = Il2Cpp.FieldOffset(save, "Removed");
+        _mandraSavePosOff = Il2Cpp.FieldOffset(save, "Position");
+        _mandraSaveActivityOff = Il2Cpp.FieldOffset(save, "Activity");
         _mandraCatchOrig = Hooks.Install(Il2Cpp.Method(done, "<Interact>b__0", 0),
             (nint)(delegate* unmanaged<nint, nint, void>)&MandraCatchHook, "Mandragora caught");
     }
@@ -119,13 +127,83 @@ internal static unsafe partial class Sync
         ((delegate* unmanaged<nint, nint, void>)_spawnMandragorasOrig)(self, method);
     }
 
+    /// <summary>The game only knows one player, and lets go of the sleeping creatures far from them: on the host, not of
+    /// those another player is close to.</summary>
+    [UnmanagedCallersOnly]
+    private static void PopulationHook(nint self, Vec3* player, nint field, int* budget, nint method)
+    {
+        List<nint>? awake = null;
+        try
+        {
+            if (_net is { IsHost: true } && OtherPlayers() is { Count: > 0 } others)
+                foreach (var (_, spawn) in DictEntries(*(nint*)(self + _wsMandragoraSpawnsOff)))
+                {
+                    var m = *(nint*)(spawn + SpawnActorOff(spawn));
+                    if (m == 0 || *(byte*)(m + _mandraSleepingOff) == 0 || !Unity.Alive(m)) continue;
+                    var pos = Pos(m);
+                    if (!others.Any(o => o.pos.DistanceTo(pos) < CreatureReleaseDistance)) continue;
+                    *(byte*)(m + _mandraSleepingOff) = 0;
+                    (awake ??= []).Add(m);
+                }
+        }
+        catch (Exception e) { LogOnceSync("UpdateMandragoraPopulation hook", e); }
+        ((delegate* unmanaged<nint, Vec3*, nint, int*, nint, void>)_populationOrig)(self, player, field, budget, method);
+        if (awake != null) foreach (var m in awake) *(byte*)(m + _mandraSleepingOff) = 1;
+    }
+
+    /// <summary>Host: brings up the creatures close to the other players, by the game's own rule for its player
+    /// (those awake, and those asleep in the field the player is in). A few at a time.</summary>
+    private static void WakeForOthers(nint world)
+    {
+        var others = OtherPlayers();
+        if (others.Count == 0) return;
+        int budget = 3;
+        foreach (var (_, spawn) in DictEntries(*(nint*)(world + _wsMandragoraSpawnsOff)))
+        {
+            int actor = SpawnActorOff(spawn);
+            if (*(nint*)(spawn + actor) is not 0 and var m && Unity.Alive(m)) continue;
+            var save = *(nint*)(spawn + _spawnStateOff);
+            if (save == 0 || *(byte*)(save + _mandraSaveRemovedOff) != 0) continue;
+            var pos = *(Vec3*)(save + _mandraSavePosOff);
+            bool awake = *(int*)(save + _mandraSaveActivityOff) is >= 1 and <= 3;
+            foreach (var (_, at) in others)
+            {
+                if (at.DistanceTo(pos) > CreatureWakeDistance || !(awake || InField(*(nint*)(spawn + _spawnFieldOff), at))) continue;
+                Il2Cpp.Invoke(_activateMandragora, world, spawn);
+                CreaturesWokenForOthers++;
+                if (--budget == 0) return;
+                break;
+            }
+        }
+    }
+
+    private static bool InField(nint field, Vec3 at) =>
+        field != 0 && Unity.Alive(field) && Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_fieldContains, field, (nint)(&at))) != 0;
+
+    /// <summary>Host: for the creature's (or the boss's) next step, the game's player is the closest one of us.</summary>
+    private static bool AimAtNearest(nint component)
+    {
+        if (_net is not { IsHost: true } || OtherPlayers() is not { Count: > 0 } others || Mod.LivePlayer() is not (not 0 and var me)) return false;
+        var pos = Pos(component);
+        float best = PlayerPosition(me).DistanceTo(pos);
+        Vec3? closest = null;
+        foreach (var (_, at) in others)
+            if (at.DistanceTo(pos) is var d && d < best) (best, closest) = (d, at);
+        PlayerSeemsAt = closest;
+        return closest != null;
+    }
+
     private static bool IsMandraPuppet(nint m) => MandraPuppets.TryGetValue(m, out var p) && p.Puppeted;
 
     [UnmanagedCallersOnly]
     private static void MandraUpdateHook(nint self, nint method)
     {
         if (IsMandraPuppet(self)) return;
+        bool aimed = false;
+        try { aimed = AimAtNearest(self); }
+        catch (Exception e) { LogOnceSync("Mandragora.Update hook", e); }
         ((delegate* unmanaged<nint, nint, void>)_mandraUpdateOrig)(self, method);
+        if (aimed) PlayerSeemsAt = null;
     }
 
     [UnmanagedCallersOnly]
@@ -159,7 +237,19 @@ internal static unsafe partial class Sync
         return ((delegate* unmanaged<nint, float, byte, nint, float>)_mandraDamageOrig)(self, damage, lethal, method);
     }
 
-    private static int _spawnActorOff = -1;
+    private const float CreatureWakeDistance = 90f, CreatureReleaseDistance = 100f; // the game's own
+    private static nint _activateMandragora, _fieldContains, _populationOrig;
+    private static int _spawnActorOff = -1, _spawnStateOff, _spawnFieldOff, _mandraSavePosOff, _mandraSaveActivityOff;
+    public static long CreaturesWokenForOthers;
+
+    private static int SpawnActorOff(nint spawn)
+    {
+        if (_spawnActorOff > 0) return _spawnActorOff;
+        var klass = Il2Cpp.ObjectClass(spawn);
+        _spawnStateOff = Il2Cpp.FieldOffset(klass, "State");
+        _spawnFieldOff = Il2Cpp.FieldOffset(klass, "Field");
+        return _spawnActorOff = Il2Cpp.FieldOffset(klass, "Actor");
+    }
 
     /// <summary>
     /// The spawned creatures, by save id. WorldService._mandragoras stays empty in this build, so this walks
@@ -176,9 +266,7 @@ internal static unsafe partial class Sync
         if (world == 0) return res;
         foreach (var (key, value) in DictEntries(*(nint*)(world + _wsMandragoraSpawnsOff)))
         {
-            if (_spawnActorOff < 0) _spawnActorOff = Il2Cpp.FieldOffset(Il2Cpp.ObjectClass(value), "Actor");
-            if (_spawnActorOff <= 0) break;
-            var actor = *(nint*)(value + _spawnActorOff);
+            var actor = *(nint*)(value + SpawnActorOff(value));
             if (actor == 0 || !Unity.Alive(actor)) continue;
             res.Add((key, actor));
         }
@@ -257,28 +345,12 @@ internal static unsafe partial class Sync
         {
             if (now < _nextCreatureStream) return;
             _nextCreatureStream = now + 0.1f;
-            var ms = new MemoryStream();
-            int n = 0;
-            using (var w = new BinaryWriter(ms))
+            if (now >= _nextWakeForOthers)
             {
-                foreach (var (id, m) in live)
-                {
-                    if (n == 16) break;
-                    var t = Unity.ComponentTransform(m);
-                    var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
-                    w.Write(Il2Cpp.ReadString(id) ?? "");
-                    w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W);
-                    var anim = *(nint*)(m + _mandraAnimatorOff);
-                    var (h, nt) = anim != 0 && Unity.Alive(anim) ? AnimState(anim, 0) : (0, 0f);
-                    w.Write(h); w.Write(nt);
-                    w.Write((byte)((*(byte*)(m + _mandraSleepingOff) != 0 ? 1 : 0) | (*(byte*)(m + _mandraDeadOff) != 0 ? 2 : 0)));
-                    n++;
-                }
+                _nextWakeForOthers = now + 0.5f;
+                if (Il2Cpp.Invoke(_gameGetWorld, 0) is not 0 and var world) WakeForOthers(world);
             }
-            if (n == 0) return;
-            var payload = new MemoryStream();
-            using (var w = new BinaryWriter(payload)) { w.Write(StreamCreatures); w.Write((ushort)n); w.Write(ms.ToArray()); }
-            _net.SendStream(payload.ToArray());
+            StreamCreaturesTo(live);
             return;
         }
         foreach (var (m, p) in MandraPuppets) // removing the current one while walking is allowed
@@ -292,6 +364,47 @@ internal static unsafe partial class Sync
             Unity.SetPosition(t, cur.DistanceTo(p.Target) > 8f ? p.Target : Vec3.Lerp(cur, p.Target, k));
             Unity.SetRotation(t, Nlerp(Unity.GetRotation(t), p.TargetRot, k));
         }
+    }
+
+    private static float _nextWakeForOthers;
+
+    /// <summary>Host: to each player, the 16 creatures closest to them (what fits in one packet).</summary>
+    private static void StreamCreaturesTo(List<(nint id, nint m)> live)
+    {
+        if (live.Count == 0) return;
+        var packed = new Dictionary<nint, byte[]>();
+        var places = live.ConvertAll(c => (c.id, c.m, pos: Pos(c.m)));
+        foreach (var (peer, at) in OtherPlayers())
+        {
+            var near = places.Where(c => c.pos.DistanceTo(at) < CreatureReleaseDistance + 10f).OrderBy(c => c.pos.DistanceTo(at)).Take(16).ToList();
+            if (near.Count == 0) continue;
+            var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms))
+            {
+                w.Write(StreamCreatures);
+                w.Write((ushort)near.Count);
+                foreach (var c in near)
+                {
+                    if (!packed.TryGetValue(c.m, out var bytes)) packed[c.m] = bytes = PackCreature(c.id, c.m, c.pos);
+                    w.Write(bytes);
+                }
+            }
+            _net!.SendStreamTo(peer, ms.ToArray());
+        }
+    }
+
+    private static byte[] PackCreature(nint id, nint m, Vec3 pos)
+    {
+        var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        var q = Unity.GetRotation(Unity.ComponentTransform(m));
+        w.Write(Il2Cpp.ReadString(id) ?? "");
+        w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W);
+        var anim = *(nint*)(m + _mandraAnimatorOff);
+        var (h, nt) = anim != 0 && Unity.Alive(anim) ? AnimState(anim, 0) : (0, 0f);
+        w.Write(h); w.Write(nt);
+        w.Write((byte)((*(byte*)(m + _mandraSleepingOff) != 0 ? 1 : 0) | (*(byte*)(m + _mandraDeadOff) != 0 ? 2 : 0)));
+        return ms.ToArray();
     }
 
     private static void OnCreatureStream(byte origin, BinaryReader r)
@@ -405,6 +518,7 @@ internal static unsafe partial class Sync
         w.WriteNumber("creature_poses_applied", CreaturePosesApplied);
         w.WriteNumber("creatures_spawned_from_host", CreaturesSpawnedFromHost);
         w.WriteNumber("creature_spawns_skipped", CreatureSpawnsSkipped);
+        w.WriteNumber("creatures_woken_for_others", CreaturesWokenForOthers);
         w.WriteNumber("creature_hits_forwarded", CreatureHitsForwarded);
         w.WriteNumber("catches_announced", CatchesAnnounced);
         w.WriteNumber("catches_refused", CatchesRefused);
@@ -417,6 +531,28 @@ internal static unsafe partial class Sync
     {
         switch (cmd)
         {
+            case "creature_spawns": // every creature of the world, also those nobody is close to
+            {
+                var world = Il2Cpp.Invoke(_gameGetWorld, 0);
+                w.WriteStartArray("spawns");
+                foreach (var (key, spawn) in DictEntries(*(nint*)(world + _wsMandragoraSpawnsOff)))
+                {
+                    int actor = SpawnActorOff(spawn);
+                    var save = *(nint*)(spawn + _spawnStateOff);
+                    var field = *(nint*)(spawn + _spawnFieldOff);
+                    if (save == 0) continue;
+                    var pos = *(Vec3*)(save + _mandraSavePosOff);
+                    w.WriteStartObject();
+                    w.WriteString("id", Il2Cpp.ReadString(key));
+                    w.WriteVec("pos", pos);
+                    w.WriteBoolean("live", *(nint*)(spawn + actor) is not 0 and var m && Unity.Alive(m));
+                    w.WriteBoolean("removed", *(byte*)(save + _mandraSaveRemovedOff) != 0);
+                    w.WriteBoolean("in_field", InField(field, pos));
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                return true;
+            }
             case "creature":
             {
                 // {"cmd":"creature","id":"...","action":"hit|catch","damage":50}: a hit kills at once, whatever its damage,
