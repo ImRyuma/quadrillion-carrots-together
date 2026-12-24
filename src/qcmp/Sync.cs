@@ -162,7 +162,9 @@ internal static unsafe partial class Sync
     {
         ((delegate* unmanaged<nint, int, nint, void>)_addPulledOrig)(self, amount, method);
         // Not replicated: every real pull goes through SaveDugUpCarrot, which is replicated as CarrotDug
-        // and re-runs AddPulled on the other side.
+        // and re-runs AddPulled on the other side. The boss's carrots never were in the ground.
+        try { if (_digging == 0) BossFieldCount(self, amount); }
+        catch (Exception e) { Log.Error("Field.AddPulled hook", e); }
     }
 
     // ---------------------------------------------------------------- incoming

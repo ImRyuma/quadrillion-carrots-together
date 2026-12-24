@@ -18,7 +18,7 @@ namespace Qcmp;
 internal static unsafe partial class Sync
 {
     private const Ev EvBossHit = (Ev)54, EvBossWave = (Ev)55, EvBossEffect = (Ev)56, EvBossCarrotOut = (Ev)57, EvBossCarrotEnded = (Ev)58,
-        EvBossLoot = (Ev)59, EvFieldUnpulled = (Ev)34;
+        EvBossLoot = (Ev)59, EvBossField = (Ev)34;
     private const byte StreamBoss = 7;
     private const float BossTargetSeconds = 8f, HealthPerPlayer = 1.5f;
 
@@ -31,7 +31,7 @@ internal static unsafe partial class Sync
         _bossImpact, _bossImpactOrig, _bossSummonFx, _bossSummonFxOrig, _bossThrowFx, _bossThrowFxOrig, _bossVoice, _bossVoiceOrig, _bossIdleVoice,
         _bossWave, _bossWaveOrig, _bossRing, _bossRingOrig, _bossMusic, _bossRoarStep, _bossBeginPhase, _bossBeginRoar, _bossStun, _bossDefeat,
         _bossChains, _bossHide, _bossPoofSound, _bossPushOut, _bossBlocker, _bossCanBeHit, _bossSimpleHit, _playVfx, _robotBlastOrig, _hudBossOrig,
-        _throwCarrotOrig, _throwCarrot, _summonCarrotOrig, _summonCarrot, _chaseOrig, _spillFrom, _spillFromOrig, _spillAt, _spillAtOrig, _fieldRemovePulled,
+        _throwCarrotOrig, _throwCarrot, _summonCarrotOrig, _summonCarrot, _chaseOrig, _spillFrom, _spillFromOrig, _spillAt, _spillAtOrig, _fieldRemovePulled, _fieldBegun,
         _removePulledOrig, _setFloatOrig, _setFloatDampOrig, _setFloat, _instantiateAt, _particlesPlay, _particlesStop;
     private static int _bossPhaseOff, _bossHealthOff, _bossMaxHealthOff, _bossDefenseOff, _bossMaxHitOff, _bossHomeOff, _bossRadiusOff, _bossFieldOff,
         _bossAnimatorOff, _bossAgentOff, _bossAudioOff, _bossStompOff, _bossJumpOff, _bossThrowOff, _bossHealingOff, _bossSummonOff, _bossStepOff,
@@ -172,6 +172,7 @@ internal static unsafe partial class Sync
             (nint)(delegate* unmanaged<nint, Vec3*, Vec3*, int, float, float, float, nint, nint, void>)&SpillAtHook, "carrots spilled at a place");
         _fieldRemovePulled = Il2Cpp.Method(_fieldClass, "RemovePulled", 1);
         _removePulledOrig = Hooks.Install(_fieldRemovePulled, (nint)(delegate* unmanaged<nint, int, nint, void>)&RemovePulledHook, "Field.RemovePulled");
+        _fieldBegun = Il2Cpp.Method(_fieldClass, "xg", 0); // RecordDamage: its carrots have started to come out
         _robotBlastOrig = Hooks.Install(Il2Cpp.Method(_robotClass, "ebg", 1), (nint)(delegate* unmanaged<nint, Vec3*, nint, void>)&RobotBlastHook, "Robot knocked away");
         _hudBossOrig = Hooks.Install(Il2Cpp.Method(Il2Cpp.Class(asm, "QuadrillionCarrots.UI", "HUDScreen"), "dej", 0),
             (nint)(delegate* unmanaged<nint, nint, void>)&HudBossHook, "HUDScreen boss health");
@@ -373,6 +374,15 @@ internal static unsafe partial class Sync
         return (float)(orig(self, (float)(size / scale), point, dir, 1, 0, 1f, method) * scale);
     }
 
+    /// <summary>Host: carrots knocked out of the boss (or eaten by it, below zero) count for its field in every game.
+    /// Carrots pulled from the ground there go another way (CarrotDug).</summary>
+    private static void BossFieldCount(nint field, int amount)
+    {
+        if (_net is not { IsHost: true } || _applyingRemote || Boss() is not (not 0 and var boss) || *(nint*)(boss + _bossFieldOff) != field) return;
+        int id = *(int*)(field + _fieldIdOff);
+        SendWorld(EvBossField, w => { w.Write(id); w.Write(amount); });
+    }
+
     private static void SendBossHits(float now)
     {
         if (_hitSum <= 0 || now < _nextBossHit) return;
@@ -450,10 +460,7 @@ internal static unsafe partial class Sync
         ((delegate* unmanaged<nint, int, nint, void>)_removePulledOrig)(self, amount, method);
         try
         {
-            // Carrots the boss ate: back in it, to be knocked out again.
-            if (_net is not { IsHost: true } || Boss() is not (not 0 and var boss) || *(nint*)(boss + _bossFieldOff) != self) return;
-            int id = *(int*)(self + _fieldIdOff);
-            SendWorld(EvFieldUnpulled, w => { w.Write(id); w.Write(amount); });
+            BossFieldCount(self, -amount);
         }
         catch (Exception e) { Log.Error("Field.RemovePulled hook", e); }
     }
@@ -869,7 +876,7 @@ internal static unsafe partial class Sync
             return true;
         }
         if (kind == EvBossCarrotEnded) { BossCarrotEnded(r.ReadInt32(), (CarrotEnd)r.ReadByte()); return true; }
-        if (kind is not (EvBossWave or EvBossEffect or EvBossCarrotOut or EvBossLoot or EvFieldUnpulled)) return false;
+        if (kind is not (EvBossWave or EvBossEffect or EvBossCarrotOut or EvBossLoot or EvBossField)) return false;
         if (origin != 0) return true; // the host's to say
         var boss = Boss();
         switch (kind)
@@ -930,10 +937,13 @@ internal static unsafe partial class Sync
                 BossLootReceived += count;
                 break;
             }
-            case EvFieldUnpulled:
+            case EvBossField:
             {
                 int id = r.ReadInt32(), amount = r.ReadInt32();
-                if (FindField(id) is not 0 and var field) Il2Cpp.Invoke(_fieldRemovePulled, field, (nint)(&amount));
+                if (FindField(id) is not (not 0 and var field)) break;
+                int count = Math.Abs(amount);
+                if (amount > 0) Il2Cpp.Invoke(_fieldBegun, field);
+                Il2Cpp.Invoke(amount > 0 ? _fieldAddPulled : _fieldRemovePulled, field, (nint)(&count));
                 break;
             }
         }

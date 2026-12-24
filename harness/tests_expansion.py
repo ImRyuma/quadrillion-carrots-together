@@ -5,6 +5,7 @@ Run through qc.py: python harness/qc.py test expansion|boss
 import time
 
 import qc
+import winshot
 from tests import _dist, _log, _peer, start_pair
 
 
@@ -115,6 +116,8 @@ def test_boss(keep: bool = False) -> bool:
                 d = _dist(x["pos"], y["pos"])
                 worst = max(worst, d)
                 far += d > 4
+        for i, tag in enumerate(("host", "client")):
+            winshot.capture_png(winshot.main_window((hp, cp)[i].pid), str(qc.RUNS / tag / "boss.png"))
         _log(f"phases seen (host, client): {sorted(phases)}")
         _log(f"it went for players {sorted(targets)}; client's boss at most {worst:.1f} m off, {far} times beyond 4 m")
         x, y = h.call("boss"), c.call("boss")

@@ -50,12 +50,16 @@ internal static unsafe partial class Sync
 
     private static string ManagerName(nint manager) => Il2Cpp.ReadString(Il2Cpp.Invoke(_objectGetName, manager)) ?? "";
 
+    private static int _digging; // within SaveDugUpCarrot
+
     [UnmanagedCallersOnly]
     private static void SaveDugUpHook(nint self, int pid, int fieldId, nint method)
     {
         bool before = false;
         try { before = pid < 0 || IsCollected(self, pid); } catch (Exception e) { Log.Error("SaveDugUp pre", e); }
-        ((delegate* unmanaged<nint, int, int, nint, void>)_saveDugUpOrig)(self, pid, fieldId, method);
+        _digging++;
+        try { ((delegate* unmanaged<nint, int, int, nint, void>)_saveDugUpOrig)(self, pid, fieldId, method); }
+        finally { _digging--; }
         if (Probe) try { P($"SaveDugUpCarrot pid={pid} field={fieldId} new={!before}"); } catch { }
         try
         {
