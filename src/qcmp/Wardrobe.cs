@@ -5,17 +5,21 @@ namespace Qcmp;
 /// <summary>This player's own look: what the Character tab changes, qcmp.ini keeps and Net tells the others.</summary>
 internal static class Wardrobe
 {
-    /// <summary>One thing to choose, with its choices for the look so far (coats differ by animal).</summary>
+    /// <summary>One thing to choose, with its choices for the look so far (most differ by animal).</summary>
     internal sealed record Part(string Label, Func<Look, string[]> Choices, Func<Look, byte> Get, Func<Look, byte, Look> With);
 
     public static readonly Part[] Parts =
     [
         new("Character", _ => Look.Models, l => l.Model, (l, v) => l with { Model = v }),
-        new("Coat", l => Look.Furs(l.Model), l => l.Fur, (l, v) => l with { Fur = v }),
-        new("Clothes", _ => Look.Outfits, l => l.Outfit, (l, v) => l with { Outfit = v }),
+        new("Coat", l => Look.Coats(l.Model), l => l.Coat, (l, v) => l with { Coat = v }),
+        new("Coat colour", l => Look.CoatColours(l.Model), l => l.CoatColour, (l, v) => l with { CoatColour = v }),
+        new("Eyes", _ => Look.EyeColours, l => l.Eyes, (l, v) => l with { Eyes = v }),
+        new("Hair", l => Look.Hairs(l.Model), l => l.Hair, (l, v) => l with { Hair = v }),
+        new("Hair colour", _ => Look.HairColours, l => l.HairColour, (l, v) => l with { HairColour = v }),
+        new("Clothes", l => Look.Outfits(l.Model), l => l.Outfit, (l, v) => l with { Outfit = v }),
+        new("Clothes colour", _ => Look.OutfitColours, l => l.OutfitColour, (l, v) => l with { OutfitColour = v }),
         new("Trimmings", _ => Look.Accents, l => l.Accent, (l, v) => l with { Accent = v }),
-        new("Eyes", _ => Look.EyeColors, l => l.Eyes, (l, v) => l with { Eyes = v }),
-        new("Accessory", _ => Look.Accessories, l => l.Accessory, (l, v) => l with { Accessory = v }),
+        new("Accessory", l => Look.Accessories(l.Model), l => l.Accessory, (l, v) => l with { Accessory = v }),
     ];
 
     public static Look Own { get; private set; }

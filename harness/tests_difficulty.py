@@ -115,7 +115,7 @@ def test_difficulty(keep: bool = False) -> bool:
         c.call("teleport", pos=[base[0], base[1] + 0.3, base[2] + 2.2])
         c.call("look", yaw=180, pitch=0)
         time.sleep(1.5)
-        for i, look in enumerate(("0 0 0 0 0 0", "3 4 10 3 5 5", "4 6 4 7 4 4")):
+        for i, look in enumerate(("0 0 0 0 0 0 0 0 0 0", "3 4 8 3 4 1 10 3 5 5", "6 2 4 2 6 2 4 7 4 4")):
             c.call("wear", look=look)
             ok &= _check(bool(_wait(lambda: (_peer(h.call("state"), 1) or {}).get("avatar_look") == look, 3, 0.05)), f"look {look}: worn in the host's game")
             time.sleep(0.4)

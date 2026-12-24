@@ -74,7 +74,7 @@ def test_ownbody(keep: bool = False) -> bool:
             h.call("look", pitch=45)
             time.sleep(0.4)
             shot(f"tool-{tool}-down")
-        h.call("wear", look="7 1 0 0 0 0")
+        h.call("wear", look="7 0 0 1 0 0 0 0 0 0")
         time.sleep(0.5)
         ok &= _check(body()["look"].startswith("7 1"), "it changes with the look chosen")
         shot("lynx")

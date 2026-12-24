@@ -93,7 +93,7 @@ The same works from settings alone, without the panel:
 ## Your character
 
 Everyone is an animal in farm clothes. The **Character** tab of the Multiplayer screen changes yours: which animal, its
-coat, the colours of its clothes and eyes, and an accessory, or **Surprise me** for anything at all. A figure beside it
+coat, hair, clothes and accessory, and all their colours, or **Surprise me** for anything at all. A figure beside it
 shows the result, and the other players see it at once, also in the middle of a game. `look` in `qcmp.ini` keeps it.
 
 ## Options

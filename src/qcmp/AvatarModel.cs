@@ -2,7 +2,7 @@ namespace Qcmp;
 
 /// <summary>
 /// One farm animal as Unity objects. The meshes are made the first time an avatar needs them and shared by all from then
-/// on; each avatar has a small texture and a material of its own, which a change of colours only repaints. Main thread only.
+/// on; each avatar has a texture and a material of its own, which a change of look only repaints. Main thread only.
 /// </summary>
 internal sealed unsafe class AvatarModel(int layer)
 {
@@ -10,17 +10,20 @@ internal sealed unsafe class AvatarModel(int layer)
 
     private static AvatarData? _data;
     private static nint[] _meshes = []; // gchandles, 0 = not made yet
+    private static nint _pixels; // gchandle of the byte[] every texture is painted in, on its way to the graphics card
     private static nint _meshClass, _meshFilterClass, _meshRendererClass, _vector2, _vector3,
         _ctor, _setVertices, _setNormals, _setUv, _setTriangles, _setSharedMesh, _setLayer, _loadPixels, _apply;
 
     private nint _texture, _material; // gchandles
-    private readonly HashSet<string> _made = new(); // the wearables that have their mesh
     private AvatarData.Animal _animal = null!;
+    private nint[] _pieces = []; // gchandles of game objects, 0 = never shown yet; they live as long as the body
 
     public readonly Dictionary<string, nint> Joints = new();
     public float Height => _animal.Height;
     /// <summary>How high above the neck a hand on the head lies.</summary>
     public float Crown { get; private set; }
+    /// <summary>The room it takes as it is dressed now.</summary>
+    public AvatarShape Shape { get; private set; } = null!;
 
     /// <summary>Makes the joints under root, with their meshes. Throws if anything is missing: then call Destroy.</summary>
     public void Build(Look look, Unity.Color player, nint root)
@@ -28,46 +31,55 @@ internal sealed unsafe class AvatarModel(int layer)
         if (_data == null) Init();
         _animal = _data!.Animals[look.Model];
         Joints.Clear();
-        _made.Clear();
-        foreach (var (name, parent, at, _) in _animal.Joints)
+        Forget();
+        _pieces = new nint[_animal.Pieces.Length];
+        foreach (var (name, parent, at) in _animal.Joints)
         {
             var t = Joints[name] = Unity.GameObjectTransform(Unity.NewGameObject(name));
             Unity.SetParent(t, parent == "" ? root : Joints[parent], false);
             Unity.SetLocalPosition(t, at);
         }
         Paint(look, player);
-        foreach (var (name, _, _, _) in _animal.Joints)
-            if (!Look.Wearable.Contains(name)) AddMeshes(name);
         Dress(look);
     }
 
+    /// <summary>What it wears is painted too, so this goes with every Dress.</summary>
     public void Paint(Look look, Unity.Color player)
     {
-        var pixels = look.Paint(_data!, player);
         if (_material == 0) MakeMaterial();
+        if (_pixels == 0) _pixels = Il2Cpp.Pin(Unity.NewArray<byte>(Il2Cpp.Class("mscorlib", "System", "Byte"), AvatarPaint.Bytes(_data!.Atlas), []));
+        var pixels = Il2Cpp.Target(_pixels);
+        AvatarPaint.Paint(_data!, look, player, (byte*)(pixels + 0x20)); // where an array's elements start
         byte no = 0;
         var texture = Il2Cpp.Target(_texture);
-        Il2Cpp.Invoke(_loadPixels, texture, Unity.NewArray(Il2Cpp.Class("mscorlib", "System", "Byte"), pixels.Length, pixels));
+        Il2Cpp.Invoke(_loadPixels, texture, pixels);
         Il2Cpp.Invoke(_apply, texture, (nint)(&no), (nint)(&no));
     }
 
-    /// <summary>Shows what the look wears on its head.</summary>
+    /// <summary>Shows the look's hair, coat, clothes and accessory, and makes those that weren't needed so far.</summary>
     public void Dress(Look look)
     {
-        var worn = look.Worn(_animal.OwnHat);
         Crown = 0;
-        foreach (var (name, _, _, crown) in _animal.Joints)
+        Shape = new AvatarShape(_data!, look);
+        for (int i = 0; i < _pieces.Length; i++)
         {
-            bool wearable = Look.Wearable.Contains(name), on = !wearable || worn.Contains(name);
-            if (on) Crown = Math.Max(Crown, crown);
-            if (!wearable) continue;
-            if (on && _made.Add(name)) AddMeshes(name);
-            Unity.SetActive(Unity.ComponentGameObject(Joints[name]), on);
+            ref readonly var piece = ref _animal.Pieces[i];
+            bool on = look.Shows(piece, _animal.Covers);
+            if (on) Crown = Math.Max(Crown, piece.Crown);
+            if (_pieces[i] != 0) Unity.SetActive(Il2Cpp.Target(_pieces[i]), on);
+            else if (on) _pieces[i] = Il2Cpp.Pin(Add(piece));
         }
+    }
+
+    private void Forget()
+    {
+        foreach (var handle in _pieces) Il2Cpp.Free(handle);
+        _pieces = [];
     }
 
     public void Destroy()
     {
+        Forget();
         if (Joints.TryGetValue("Body", out var body) && Unity.Alive(body)) Unity.Destroy(Unity.ComponentGameObject(body));
         foreach (var handle in new[] { _material, _texture })
         {
@@ -78,21 +90,18 @@ internal sealed unsafe class AvatarModel(int layer)
         _material = _texture = 0;
     }
 
-    private void AddMeshes(string name)
+    private nint Add(in AvatarData.Piece piece)
     {
-        foreach (var (joint, mesh, mirrored) in _animal.Parts)
-        {
-            if (_animal.Joints[joint].Name != name) continue;
-            if (Dead(ref _meshes[mesh])) _meshes[mesh] = Mesh(_data!.Meshes[mesh]);
-            var go = Unity.NewGameObject("Mesh");
-            int l = layer;
-            if (l != 0) Il2Cpp.Invoke(_setLayer, go, (nint)(&l));
-            Unity.SetParent(Unity.GameObjectTransform(go), Joints[name], false);
-            if (mirrored) Unity.SetLocalScale(Unity.GameObjectTransform(go), new Vec3(-1, 1, 1));
-            Il2Cpp.Invoke(_setSharedMesh, Unity.AddComponent(go, _meshFilterClass), Il2Cpp.Target(_meshes[mesh]));
-            Unity.AddComponent(go, _meshRendererClass);
-            Unity.SetMaterial(go, Il2Cpp.Target(_material));
-        }
+        if (Dead(ref _meshes[piece.Mesh])) _meshes[piece.Mesh] = Mesh(_data!.Meshes[piece.Mesh]);
+        var go = Unity.NewGameObject("Mesh");
+        int l = layer;
+        if (l != 0) Il2Cpp.Invoke(_setLayer, go, (nint)(&l));
+        Unity.SetParent(Unity.GameObjectTransform(go), Joints[_animal.Joints[piece.Joint].Name], false);
+        if (piece.Mirrored) Unity.SetLocalScale(Unity.GameObjectTransform(go), new Vec3(-1, 1, 1));
+        Il2Cpp.Invoke(_setSharedMesh, Unity.AddComponent(go, _meshFilterClass), Il2Cpp.Target(_meshes[piece.Mesh]));
+        Unity.AddComponent(go, _meshRendererClass);
+        Unity.SetMaterial(go, Il2Cpp.Target(_material));
+        return go;
     }
 
     private static void Init()
@@ -133,10 +142,10 @@ internal sealed unsafe class AvatarModel(int layer)
     {
         var klass = Il2Cpp.Class(Core, "UnityEngine", "Texture2D");
         var texture = Il2Cpp.New(klass);
-        int width = _data!.TextureWidth, height = _data.TextureHeight, rgba32 = 4;
-        byte no = 0;
+        int size = _data!.Atlas, rgba32 = 4;
+        byte mipmaps = 1;
         Il2Cpp.Invoke(Il2Cpp.Method(klass, ".ctor", "System.Int32", "System.Int32", "UnityEngine.TextureFormat", "System.Boolean"),
-            texture, (nint)(&width), (nint)(&height), (nint)(&rgba32), (nint)(&no)); // no mipmaps: they would mix the colour rows
+            texture, (nint)(&size), (nint)(&size), (nint)(&rgba32), (nint)(&mipmaps));
         _texture = Keep(texture);
         klass = Il2Cpp.Class(Core, "UnityEngine", "Material");
         var material = Unity.MakeMaterial(new Unity.Color(1f, 1f, 1f));

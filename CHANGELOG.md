@@ -21,8 +21,9 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   the key; "Emotes and interactions" in the options turns it all off.
 - Fixed: hosting a world that had been saved since the game started could forget the other players' stored inventories,
   and hosting two worlds in a row could mix them up.
-- New: other players are animals in farm clothes (cat, rabbit or wolf, each as a male and a female) that walk, jump and
-  play the emotes. The **Character** tab changes how you look, with a preview; the others see it at once.
+- New: other players are animals in farm clothes (cat, rabbit, wolf or lynx, each as a male and a female) that walk,
+  jump and play the emotes. The **Character** tab changes yours: its coat, hair, clothes and accessory, with a preview;
+  the others see it at once.
 - New: you see your own animal in first person, alone or with friends: its paws hold the tools, its body is there when
   you look down. Cutscenes stay as they were. "See your own body" in the options turns it off.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.

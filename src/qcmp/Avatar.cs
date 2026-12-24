@@ -87,8 +87,8 @@ internal sealed unsafe partial class RemoteAvatar
                 Apply(_pose, _emote != 0 || _blend < 1);
                 return;
             }
-            if (look with { Accessory = was.Accessory } != was) _model!.Paint(look, PlayerColors.For(_id));
-            if (look.Accessory != was.Accessory) _model!.Dress(look);
+            _model!.Paint(look, PlayerColors.For(_id));
+            _model.Dress(look);
         }
         catch (Exception e) { Log.Error("avatar look", e); }
     }
@@ -415,6 +415,7 @@ internal sealed unsafe partial class RemoteAvatar
     private byte _emote;        // 0 = none
     private float _emoteTime;
     private AvatarPose _pose = new() { Skirt = 1 }; // as last shown
+    private (Vec3 L, Vec3 R) _turned; // the arms, to keep clear of the clothes
     private AvatarPose _from;   // what an emote starting or ending blends away from
     private float _blend = 1;   // 0 = still _from, 1 = done
     private const float BlendSeconds = 0.2f;
@@ -492,6 +493,7 @@ internal sealed unsafe partial class RemoteAvatar
             Tool = s.Tool, Holding = Tool is not (-1 or 255 or 0) && ToolParts > 0, Figure = _figure,
         });
         bool emoting = Emoting(ref pose, f, dt);
+        if (!_figure && _model != null) pose.KeepClear(_model.Shape, ref _turned, dt);
         _pose = pose;
         Apply(pose, emoting);
 
