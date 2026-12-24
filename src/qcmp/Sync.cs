@@ -11,7 +11,8 @@ namespace Qcmp;
 /// </summary>
 internal static unsafe partial class Sync
 {
-    // Event ids 60-79 belong to Flight.cs, Boxes.cs and Robots.cs (things that move on their own).
+    // Event ids 60-79 belong to Flight.cs, Boxes.cs and Robots.cs (things that move on their own), 34 and 50-59 to
+    // Expansion.cs and Boss.cs.
     private enum Ev : byte { CoinsDelta = 1, FieldCollect = 2, FieldPulled = 3, CarrotDug = 4,
         WorldRequest = 10, WorldSnapshot = 11, WorldChunk = 12, WorldDone = 13,
         GateUnlocked = 20, ChestOpened = 21, FieldKeyClaimed = 22, LooseKeyTaken = 23, ToolUnlocked = 24, UpgradeUnlocked = 25,
@@ -97,6 +98,7 @@ internal static unsafe partial class Sync
         ForgetManagers();
         ForgetPropellers();
         ForgetLifts();
+        ForgetBoss();
         try { HostWorldChanged(); } catch (Exception e) { Log.Error("RegenerateWorld hook", e); }
         _ownGiftsKnown = false;
         try { ((delegate* unmanaged<nint, nint, nint, nint, void>)_regenerateOrig)(managers, fields, save, method); }
@@ -213,7 +215,7 @@ internal static unsafe partial class Sync
                     break;
                 }
                 default:
-                    if (!ApplyWorldEvent(kind, r) && !ApplyCreatureEvent(origin, kind, r) && !ApplyMoverEvent(kind, r)) { Log.Warn($"unknown event {kind} from {origin}"); return; }
+                    if (!ApplyWorldEvent(kind, r) && !ApplyCreatureEvent(origin, kind, r) && !ApplyBossEvent(origin, kind, r) && !ApplyMoverEvent(kind, r)) { Log.Warn($"unknown event {kind} from {origin}"); return; }
                     break;
             }
             EventsApplied++;

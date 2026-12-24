@@ -874,6 +874,7 @@ def _wait_until(pred, timeout: float, interval: float = 0.3):
 
 
 from tests_movers import *  # noqa: E402,F401,F403  robots, drones, creatures, boxes, flying carrots
+from tests_expansion import *  # noqa: E402,F401,F403  the December 2026 expansion, the boss
 from tests_interactables import *  # noqa: E402,F401,F403  doors, coin piles, sell points, teleports, great gates, safes
 
 

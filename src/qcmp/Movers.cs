@@ -45,6 +45,8 @@ internal static unsafe partial class Sync
         try { InitBeacons(); } catch (Exception e) { Log.Error("beacon init", e); }
         InitPlayerPlace();
         InitCreatures();
+        InitExpansion();
+        InitBoss();
         if (Probe) InitProbe();
     }
 
@@ -110,7 +112,7 @@ internal static unsafe partial class Sync
         BoxTick(dt);
         bool busy = WorldBusy(); // asked once for all of them: none of these ticks loads a world
         if (!busy && _net is { IsHost: true } net) ReleaseHeldBy(id => !net.Peers.ContainsKey(id));
-        if (!busy) { RobotTick(dt); CreatureTick(dt); }
+        if (!busy) { RobotTick(dt); CreatureTick(dt); BossTick(dt); }
         WalletTick();
         if (!busy) { FieldTick(); ElevatorTick(); PropellerTick(); }
     }
@@ -126,10 +128,12 @@ internal static unsafe partial class Sync
             case StreamWallet: OnWalletStream(origin, r); break;
             case StreamElevators: OnElevatorStream(origin, r); break;
             case StreamCarrots: OnCarrotStream(origin, r); break;
+            case StreamBoss: OnBossStream(origin, r); break;
         }
     }
 
-    private static bool ApplyMoverEvent(Ev kind, BinaryReader r) => ApplyFlightEvent(kind, r) || ApplyBoxEvent(kind, r) || ApplyRobotEvent(kind, r) || ApplyElevatorEvent(kind, r) || ApplyPropellerEvent(kind, r) || ApplyBeaconEvent(kind, r);
+    private static bool ApplyMoverEvent(Ev kind, BinaryReader r) => ApplyFlightEvent(kind, r) || ApplyBoxEvent(kind, r) || ApplyRobotEvent(kind, r) || ApplyElevatorEvent(kind, r) || ApplyPropellerEvent(kind, r) || ApplyBeaconEvent(kind, r)
+        || ApplyExpansionEvent(kind, r);
 
     private static bool? HandleMoverCommand(string cmd, JsonElement req, Utf8JsonWriter w)
     {
@@ -138,6 +142,8 @@ internal static unsafe partial class Sync
         if (HandleElevatorCommand(cmd, req, w) is bool lift) return lift;
         if (HandlePropellerCommand(cmd, req, w) is bool prop) return prop;
         if (HandleBeaconCommand(cmd, req, w) is bool beacon) return beacon;
+        if (HandleExpansionCommand(cmd, req, w) is bool thing) return thing;
+        if (HandleBossCommand(cmd, req, w) is bool boss) return boss;
         switch (cmd)
         {
             case "entities":
