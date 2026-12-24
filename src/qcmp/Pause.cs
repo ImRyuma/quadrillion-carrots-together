@@ -49,6 +49,15 @@ internal static unsafe partial class Sync
         return false;
     }
 
+    /// <summary>Host: someone joins while the pause menu is open here. It stays open, but time goes on for them.</summary>
+    private static void KeepTimeRunning()
+    {
+        var world = Il2Cpp.Invoke(_gameGetWorld, 0);
+        if (!Flag(Il2Cpp.Method(_worldServiceClass, "get_IsPaused", 0), world)) return;
+        Il2Cpp.Invoke(Il2Cpp.Method(_worldServiceClass, "ResumeWorld", 0), world);
+        Log.Info("pause: a player joins, the world runs on");
+    }
+
     [UnmanagedCallersOnly]
     private static void WorldPauseHook(nint self, nint method)
     {

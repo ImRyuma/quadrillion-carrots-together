@@ -1,5 +1,6 @@
 # Game build 27552034 (2026-12-20): the names the mod uses -> what this build calls them.
-# c <class> <name now> | m <class> <method> <name now> <parameter types now>
+# b <time stamp of GameAssembly.dll> | c <class> <name now> | m <class> <method> <name now> <parameter types now>
+b 6b280839
 c QuadrillionCarrots.AmbientVfxRuntime QuadrillionCarrots.c
 c QuadrillionCarrots.WaterFloating QuadrillionCarrots.bc
 c QuadrillionCarrots.ICarrotManager QuadrillionCarrots.s

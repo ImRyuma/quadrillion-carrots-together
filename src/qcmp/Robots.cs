@@ -396,22 +396,12 @@ internal static unsafe partial class Sync
     /// into the interaction, so we watch the robot's carried flag).</summary>
     private static void CarryTick(Dictionary<uint, Puppet> table, float now)
     {
-        var net = _net!;
+        if (_net!.IsHost) return;
         foreach (var (key, p) in table)
         {
             var r = Il2Cpp.Target(p.Handle);
             if (!Unity.Alive(r)) continue;
             bool carried = *(byte*)(r + _robotCarriedOff) != 0;
-            // A carrier that left: the host takes its robot back where it was last seen.
-            if (p.CarriedBy != Nobody && p.CarriedBy != MyId && !net.Peers.ContainsKey(p.CarriedBy) && net.IsHost)
-            {
-                Log.Info($"robot {RobotId(r)}: player {p.CarriedBy} left while carrying it");
-                p.CarriedBy = Nobody;
-                p.Puppeted = false;
-                SetAgent(r, true);
-                continue;
-            }
-            if (net.IsHost) continue;
             if (carried && p.CarriedBy == Nobody)
             {
                 p.CarriedBy = MyId;
@@ -430,7 +420,7 @@ internal static unsafe partial class Sync
                 var id = RobotId(r);
                 var t = Unity.ComponentTransform(r);
                 var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
-                Send(EvRobotRelease, w => { w.Write(id); w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W); });
+                SendRobotRelease(r);
                 RobotReleasesSent++;
                 p.CarriedBy = Nobody;
                 p.ReleaseAt = 0;
@@ -439,6 +429,25 @@ internal static unsafe partial class Sync
                 Log.Info($"robot {id}: put down here, back to the host");
             }
         }
+    }
+
+    private static void SendRobotRelease(nint robot)
+    {
+        var id = RobotId(robot);
+        var t = Unity.ComponentTransform(robot);
+        var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
+        Send(EvRobotRelease, w => { w.Write(id); w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W); });
+    }
+
+    /// <summary>Another player had this robot first: out of our hands.</summary>
+    private static void LoseRobot(nint robot)
+    {
+        var inv = Inventory();
+        int held = Il2Cpp.FieldOffset(_inventoryClass, "<CarriedRobot>k__BackingField");
+        if (inv != 0 && *(nint*)(inv + held) == robot) *(nint*)(inv + held) = 0;
+        *(byte*)(robot + _robotCarriedOff) = 0;
+        Unity.SetParent(Unity.ComponentTransform(robot), 0, true);
+        Chat.Notice("Someone else picked up that robot first.");
     }
 
     private static readonly HashSet<string> _syncLogged = new();
@@ -458,7 +467,18 @@ internal static unsafe partial class Sync
             var bot = Il2Cpp.Target(p.Handle);
             if (kind == EvRobotCarry)
             {
-                p.CarriedBy = r.ReadByte();
+                byte by = r.ReadByte();
+                bool ours = *(byte*)(bot + _robotCarriedOff) != 0;
+                // Lifted by two at once: the lower player id keeps it, in every game. A client that lifts one the host
+                // holds hears it from the host.
+                if (ours && MyId < by)
+                {
+                    if (_net!.IsHost) SendFromHost(EvRobotCarry, w => { w.Write(rid); w.Write(MyId); });
+                    return true;
+                }
+                if (ours) LoseRobot(bot);
+                else if (p.CarriedBy < by) return true;
+                p.CarriedBy = by == 0 ? Nobody : by; // the host's own are driven like all the others it runs
                 p.HasTarget = false;
                 if (!p.Puppeted) BecomePuppet(bot, p); // the host stops running it while someone carries it
                 Log.Info($"robot {rid}: carried by player {p.CarriedBy}");
@@ -502,6 +522,8 @@ internal static unsafe partial class Sync
         w.WriteNumber("robot_releases_sent", RobotReleasesSent);
         w.WriteNumber("puppet_carries_allowed", PuppetCarriesAllowed);
         w.WriteNumber("puppet_carries_refused", PuppetCarriesRefused);
+        w.WriteNumber("carrot_sales", CarrotSales);
+        w.WriteNumber("carrot_sales_blocked", CarrotSalesBlocked);
         w.WriteNumber("explosions_sent", ExplosionsSent);
         w.WriteNumber("explosions_shown", ExplosionsShown);
         WritePropellers(w);

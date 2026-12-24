@@ -39,7 +39,6 @@ internal static unsafe partial class Sync
     private static int _wsElevatorsOff, _wsHatchesOff, _elTargetsOff, _elRigidbodyOff, _elTargetIndexOff, _elMovingOff, _hatchIsOpenOff,
         _leverElevatorOff, _leverTargetOff, _buttonElevatorOff, _buttonTargetOff, _nextLeverElevatorOff;
     private static float _nextElevatorStream;
-    private static nint _liftWorld;
     public static int ElevatorCallsSent, ElevatorCallsApplied, ElevatorSnaps, HatchesSent;
     public static long ElevatorStatesApplied;
 
@@ -72,13 +71,15 @@ internal static unsafe partial class Sync
         _behaviourGetEnabled = Il2Cpp.Method(Il2Cpp.Class("UnityEngine.CoreModule", "UnityEngine", "Behaviour"), "get_enabled", 0);
     }
 
+    /// <summary>Another world.</summary>
+    private static void ForgetLifts() { Lifts.Clear(); _hatchesOpen.Clear(); _hatchesSeeded = false; }
+
     /// <summary>The world's elevators by a hash of their save key (id: that key, the game's string object).</summary>
     private static List<(uint key, nint id, nint el)> Elevators()
     {
         var res = new List<(uint, nint, nint)>();
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
         if (world == 0) return res;
-        if (world != _liftWorld) { _liftWorld = world; Lifts.Clear(); _hatchesOpen.Clear(); _hatchesSeeded = false; }
         foreach (var (k, v) in DictEntries(*(nint*)(world + _wsElevatorsOff)))
         {
             if (Unity.Alive(v)) res.Add((Fnv32(Il2Cpp.Chars(k)), k, v));

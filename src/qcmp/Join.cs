@@ -61,6 +61,25 @@ internal static unsafe partial class Sync
 
     private static long NowMs => Environment.TickCount64;
 
+    /// <summary>False while a client that gets its world from the host isn't in it (yet): nothing that happens in
+    /// another world may reach the host's, nor the other way round.</summary>
+    private static bool InHostsWorld => _net == null || _net.IsHost || !Mod.AutoJoin || JoinStatus == "joined";
+
+    /// <summary>Host: the players who have this world.</summary>
+    private static readonly HashSet<byte> _haveWorld = new();
+
+    /// <summary>Host: another world is being loaded here. Those who were in the old one connect again and get the new one.</summary>
+    private static void HostWorldChanged()
+    {
+        if (_net is not { IsHost: true } net) return;
+        foreach (var id in _awaitingCapture) _joinRequests.Add(id);
+        _haveWorld.UnionWith(_awaitingFile);
+        _awaitingCapture.Clear();
+        _awaitingFile.Clear();
+        foreach (var id in _haveWorld) net.Drop(id);
+        _haveWorld.Clear();
+    }
+
     private static bool WorldReady()
     {
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
@@ -112,13 +131,18 @@ internal static unsafe partial class Sync
         if (_join != JoinState.Idle)
         {
             Log.Info($"join: reconnected during a join ({JoinStatus}): starting it over");
-            _join = JoinState.Idle;
-            _incoming = null;
-            _buffered.Clear();
-            _continueAtFrame = 0;
-            JoinStatus = "idle";
+            ForgetJoin();
         }
         else Log.Info($"join: reconnected to {(newSession ? "a restarted" : "the")} host: reloading its world");
+    }
+
+    private static void ForgetJoin()
+    {
+        _join = JoinState.Idle;
+        _incoming = null;
+        _buffered.Clear();
+        _continueAtFrame = 0;
+        JoinStatus = "idle";
     }
 
     private static void LoadMenu()
@@ -145,6 +169,14 @@ internal static unsafe partial class Sync
             JoinStatus = "idle";
         }
         if (scene == "Menu") _resync = false;
+        // A world of their own, started while the host's was still on its way: back out of it.
+        else if (Mod.AutoJoin && inGameplay && !_resync && _net!.Connected && WorldReady() && (_join == JoinState.Loading ? _continueAtFrame != 0 : JoinStatus is "idle" or "requested" or "receiving"))
+        {
+            Log.Info($"join: in another world than the host's ({JoinStatus}): leaving it");
+            Chat.Notice("This isn't the host's world: going back to load it.");
+            ForgetJoin();
+            _resync = true;
+        }
         if (_resync && inGameplay && _join == JoinState.Idle && _net!.Connected && WorldReady())
         {
             _resync = false;
@@ -177,12 +209,15 @@ internal static unsafe partial class Sync
         {
             if (_continueAtFrame != 0 && Unity.FrameCount >= _continueAtFrame)
             {
-                _continueAtFrame = 0;
                 var menu = Unity.FindAny(_menuScreenClass);
-                if (menu == 0) { Log.Warn("join: no menu to press Continue on"); }
-                else { Il2Cpp.Invoke(_menuContinue, menu); Log.Info("join: pressed Continue"); }
-                JoinStatus = "loading";
-                _continuePressedMs = NowMs;
+                if (menu == 0) _continueAtFrame = Unity.FrameCount + 30; // a world of their own is loading: left again above
+                else
+                {
+                    _continueAtFrame = 0;
+                    Il2Cpp.Invoke(_menuContinue, menu);
+                    Log.Info("join: pressed Continue");
+                    _continuePressedMs = NowMs;
+                }
             }
             // The menu can ignore Continue when it has only just come back: still there after 8 s, press it again.
             if (_continueAtFrame == 0 && scene == "Menu" && NowMs - _continuePressedMs > 8000)
@@ -197,7 +232,9 @@ internal static unsafe partial class Sync
                 _join = JoinState.Idle;
                 JoinStatus = "joined";
                 Mod.StepAside();
-                foreach (var (o, p) in _buffered) ApplyEvent(o, p);
+                foreach (var (o, p) in _buffered)
+                    try { ApplyEvent(o, p); }
+                    catch (Exception e) { LogOnceSync($"join: replaying event {p[0]}", e); }
                 _buffered.Clear();
                 ApplyAssignedInventory();
             }
@@ -207,6 +244,7 @@ internal static unsafe partial class Sync
 
     private static void HostJoinTick(bool inGameplay)
     {
+        PlayersTick();
         if (_joinRequests.Count > 0 && inGameplay && WorldReady() && _awaitingCapture.Count == 0 && _awaitingFile.Count == 0)
         {
             _awaitingCapture.AddRange(_joinRequests);
@@ -215,6 +253,7 @@ internal static unsafe partial class Sync
             _fileBefore = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
             Log.Info($"join: saving the world for player(s) {string.Join(",", _awaitingCapture)}");
             _fileDeadlineMs = NowMs + 10000; // the capture normally happens inside SaveAsync itself
+            KeepTimeRunning();
             nint token = 0; // default CancellationToken
             Il2Cpp.Invoke(_worldSaveAsync, Il2Cpp.Invoke(_gameGetWorld, 0), (nint)(&token));
         }
@@ -254,6 +293,7 @@ internal static unsafe partial class Sync
             foreach (var id in _awaitingCapture) _net.SendEventTo(id, Packet(Ev.WorldSnapshot, _ => { }));
             var boxTable = BoxTablePacket(); // labels the boxes in this save; replayed by the joiner after loading
             foreach (var id in _awaitingCapture) _net.SendEventTo(id, boxTable);
+            foreach (var packet in CarriedPackets()) foreach (var id in _awaitingCapture) _net.SendEventTo(id, packet);
             _awaitingFile.AddRange(_awaitingCapture);
             _awaitingCapture.Clear();
             _fileLastSize = -1;
@@ -288,6 +328,7 @@ internal static unsafe partial class Sync
             }
             _net!.SendEventTo(id, Packet(Ev.WorldDone, w => { w.Write(data.Length); w.Write(Fnv(data)); }));
             SendInventoryAssignment(id);
+            _haveWorld.Add(id);
             WorldsSent++;
             Log.Info($"join: sending the world to player {id}: {raw.Length} bytes, {data.Length} compressed " +
                      $"({(data.Length + ChunkSize - 1) / ChunkSize} packets, paced)");
@@ -333,7 +374,15 @@ internal static unsafe partial class Sync
                 if (_net!.IsHost)
                 {
                     _joinRequests.Add(origin);
-                    if (r.BaseStream.Position < r.BaseStream.Length) _joinPlayerIds[origin] = r.ReadString();
+                    _haveWorld.Remove(origin); // it left the one it had
+                    if (WorldReady()) ReleaseHeldBy(id => id == origin);
+                    if (r.BaseStream.Position < r.BaseStream.Length)
+                    {
+                        // A copied QCMP folder has the same id: while both are here, the second one gets an inventory of its own.
+                        var pid = Chat.Trim(r.ReadString(), 64);
+                        bool taken = _net.Peers.Keys.Any(p => p != origin && _joinPlayerIds.GetValueOrDefault(p) == pid);
+                        _joinPlayerIds[origin] = taken ? $"{pid}-{origin}" : pid;
+                    }
                     Log.Info($"join: player {origin} wants the world");
                 }
                 return true;
@@ -391,11 +440,20 @@ internal static unsafe partial class Sync
                     return true;
                 }
                 Log.Info($"join: world received, {data.Length} bytes ({world.Length} unpacked)");
-                LoadReceivedWorld(world);
+                try { LoadReceivedWorld(world); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Log.Error("join: writing the world", e);
+                    Session.LastError = $"The host's world can't be saved on this PC ({e.Message}) Trying again...";
+                    _buffered.Clear();
+                    _join = JoinState.Requested; // asks again in 15 s
+                    _joinRequestMs = NowMs;
+                }
                 return true;
             }
         }
         // An ordinary world event.
+        if (_join == JoinState.Idle && !InHostsWorld) return true;
         if (_join == JoinState.Requested) return true;            // already in the host's snapshot
         if (_join is JoinState.Receiving or JoinState.Loading)    // newer than the snapshot: replay after loading
         {

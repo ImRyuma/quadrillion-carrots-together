@@ -95,6 +95,9 @@ internal static unsafe partial class Sync
         _loadingDepth++;
         ForgetLooseCarrots(); // carrot ids repeat from world to world: nothing pending may carry over
         ForgetManagers();
+        ForgetPropellers();
+        ForgetLifts();
+        try { HostWorldChanged(); } catch (Exception e) { Log.Error("RegenerateWorld hook", e); }
         _ownGiftsKnown = false;
         try { ((delegate* unmanaged<nint, nint, nint, nint, void>)_regenerateOrig)(managers, fields, save, method); }
         finally { _loadingDepth--; }
@@ -114,7 +117,7 @@ internal static unsafe partial class Sync
 
     private static void Send(Ev kind, Action<BinaryWriter> body)
     {
-        if (_net == null || _applyingRemote || _loadingDepth > 0) return;
+        if (_net == null || _applyingRemote || _loadingDepth > 0 || !InHostsWorld) return;
         var ms = new MemoryStream(16);
         using (var w = new BinaryWriter(ms))
         {
@@ -411,7 +414,7 @@ internal static unsafe partial class Sync
                     pickup = FindAll(_toolClass).FirstOrDefault(t => Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_toolGetType, t)) == type);
                     if (pickup == 0) { w.WriteString("error", $"no tool of type {type}"); return false; }
                 }
-                Dig(req.GetProperty("pos").ReadVec(), req.GetProperty("radius").GetSingle(), pickup);
+                Dig(req.GetProperty("pos").ReadVec(), req.GetProperty("radius").GetSingle(), pickup, req.TryGetProperty("impulse", out var push) ? push.GetSingle() : 2f);
                 w.WriteNumber("harvests_sent", HarvestsSent);
                 return true;
             }

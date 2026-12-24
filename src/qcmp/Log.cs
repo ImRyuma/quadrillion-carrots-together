@@ -37,7 +37,8 @@ internal static class Log
     {
         lock (Gate)
         {
-            _writer?.WriteLine($"{DateTime.Now:HH:mm:ss.fff} [{level}] [t{Environment.CurrentManagedThreadId}] {msg}");
+            try { _writer?.WriteLine($"{DateTime.Now:HH:mm:ss.fff} [{level}] [t{Environment.CurrentManagedThreadId}] {msg}"); }
+            catch (IOException) { } // a full disk doesn't stop the game
         }
     }
 }

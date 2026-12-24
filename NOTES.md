@@ -54,7 +54,8 @@ is game-derived and stays out of the repository.
 - Making it again after an update (tools in `harness/names`, no game window needed): `classlist` loads GameAssembly.dll
   alone and lists every class of Assembly-CSharp; `olddump` lists the last unscrambled version from
   `dump/il/Assembly-CSharp.dll` in the same format; `align.py` lines the two up by order and signature; `used.py`
-  reports what changed for the members the mod uses; `gen.py` writes names.txt. `initcheck` then runs all the mod's
+  reports what changed for the members the mod uses; `gen.py` writes names.txt, with the build it is for (the mod stays
+  off in any other). `initcheck` then runs all the mod's
   Init code against the real runtime with fake hooks.
 - Order can't always tell: `Field.AddPulled` is `wl`, not `wm` (`RemovePulled`, which gained a parameter). Check such
   cases with `disasm` and list them in FIX in gen.py.

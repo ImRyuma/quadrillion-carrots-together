@@ -359,7 +359,7 @@ internal static unsafe partial class Sync
                 // The game records open safes only in Safe.Open; keep the save in step so it survives a reload.
                 var save = CurrentWorldSave();
                 var set = save == 0 ? 0 : *(nint*)(save + _worldSaveOpenSafesOff);
-                if (set == 0 && save != 0) set = *(nint*)(save + _worldSaveOpenSafesOff) = NewStringSetLike(save);
+                if (set == 0 && save != 0) Il2Cpp.SetRef(save, _worldSaveOpenSafesOff, set = NewStringSetLike(save));
                 if (set != 0) Il2Cpp.Invoke(Il2Cpp.Method(Il2Cpp.ObjectClass(set), "Add", 1), set, Il2Cpp.NewString(id));
                 else Log.Warn($"safe '{id}': no OpenSafes set in the world save");
                 break;

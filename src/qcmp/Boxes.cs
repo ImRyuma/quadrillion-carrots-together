@@ -58,6 +58,8 @@ internal static unsafe partial class Sync
     private static NetBox Register(nint box, int id, byte owner)
     {
         if (BoxByPtr.Remove(box, out var old)) { NetBoxes.Remove(old.Id); Il2Cpp.Free(old.Handle); }
+        // One of ours from an earlier session with this player id: the next new one needs a number of its own.
+        if ((byte)(id >> 24) == MyId) _boxCounter = Math.Max(_boxCounter, id & 0xFFFFFF);
         if (NetBoxes.Remove(id, out var clash)) { BoxByPtr.Remove(Il2Cpp.Target(clash.Handle)); Il2Cpp.Free(clash.Handle); }
         var nb = new NetBox { Id = id, Owner = owner, Handle = Il2Cpp.Pin(box) };
         NetBoxes[id] = nb;
@@ -283,6 +285,18 @@ internal static unsafe partial class Sync
                 var fields = ReadInts(r);
                 if (!NetBoxes.TryGetValue(id, out var nb)) { Log.Warn($"box {id:X}: owner change of unknown box"); return true; }
                 var box = Il2Cpp.Target(nb.Handle);
+                if (owner != MyId && nb.Owner == MyId && Unity.Alive(box) && *(byte*)(box + _boxCarriedOff) != 0)
+                {
+                    // In two pairs of hands: the lower player id keeps it, in every game.
+                    if (MyId < owner)
+                    {
+                        bool was = _applyingRemote;
+                        _applyingRemote = false;
+                        try { ClaimBox(nb, box); } finally { _applyingRemote = was; }
+                        return true;
+                    }
+                    Il2Cpp.Invoke(Il2Cpp.Method(_inventoryClass, "TryDropCarriedBox", 0), Inventory());
+                }
                 nb.Owner = owner;
                 if (owner != MyId && Unity.Alive(box))
                 {

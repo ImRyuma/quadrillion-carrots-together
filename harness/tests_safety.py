@@ -512,6 +512,26 @@ def test_setup(keep: bool = False) -> bool:
                      f"uninstall puts the folder back (diff: {sorted(map(str, (set(after) - player) ^ set(before)))})")
         ok &= _check(player == {Path("QCMP/client-save/Game/World.bin")}, f"only player data is left in QCMP: {sorted(map(str, player))}")
 
+        # Another mod takes version.dll over after the install: it stays when ours goes, and an update keeps it aside.
+        proxy = tmp / "version.dll"
+        ok &= _check(_setup(*base, log=log) == 0, "installed again")
+        proxy.write_bytes(b"a third mod's version.dll")
+        ok &= _check(_setup(*base, log=log) == 0 and proxy.read_bytes() == (qc.BUILD / "version.dll").read_bytes(), "an update takes version.dll back")
+        kept = {p.read_bytes() for p in tmp.glob("version.dll.qcmp-backup*")}
+        ok &= _check(kept == {b"someone else's version.dll", b"a third mod's version.dll"}, f"and overwrites no backup ({len(kept)})")
+        proxy.write_bytes(b"a fourth one")
+        (tmp / "QCMP" / "mods" / ".cache" / "ab").mkdir(parents=True)
+        (tmp / "QCMP" / "mods" / ".cache" / "ab" / "mod.dll").write_bytes(b"dll")
+        (tmp / "QCMP" / "mods" / "enabled.txt").write_text("")
+        (tmp / "QCMP" / "mods" / "mine.zip").write_bytes(b"zip")
+        # Steam removed the game, and left what isn't its own.
+        qc_exe = tmp / "Quadrillion_Carrots.exe"
+        qc_exe.unlink()
+        ok &= _check(_setup("/uninstall", *base, log=log) == 0, "uninstalls when the game is gone")
+        ok &= _check(proxy.read_bytes() == b"a fourth one", "another mod's version.dll is left alone")
+        left = sorted(str(p.relative_to(tmp / "QCMP")).replace("\\", "/") for p in (tmp / "QCMP").rglob("*") if p.is_file())
+        ok &= _check(left == ["client-save/Game/World.bin", "mods/mine.zip"], f"the player's zips stay, the loader's own files go: {left}")
+
         r = _setup("/S", "/find", log=log)
         found = [ln for ln in log.read_text().splitlines() if "game: " in ln]
         ok &= _check(r == 0 and found and found[-1].lower().endswith(str(qc.GAME_DIR).lower()), f"finds the game through Steam: {found[-1:] }")

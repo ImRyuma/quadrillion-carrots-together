@@ -63,6 +63,16 @@ internal sealed unsafe partial class RemoteAvatar
     }
 
     public Look Look { get; private set; }
+    public long DressedMs { get; private set; }
+    private bool _hidden;
+
+    /// <summary>Out of sight for a moment, but kept as it is.</summary>
+    public void SetHidden(bool hidden)
+    {
+        if (hidden == _hidden) return;
+        _hidden = hidden;
+        Unity.SetActive(Il2Cpp.Target(_rootHandle), !hidden);
+    }
 
     /// <summary>
     /// Dresses a live avatar otherwise, at once; its pose, emote, held tool and name stay. The look may come from another
@@ -74,6 +84,7 @@ internal sealed unsafe partial class RemoteAvatar
         var was = Look;
         if (look == was) return;
         Look = look;
+        DressedMs = Environment.TickCount64;
         if (_figure || !Alive) return;
         try
         {
@@ -131,6 +142,7 @@ internal sealed unsafe partial class RemoteAvatar
             catch (Exception e)
             {
                 _modelsBroken = _layer == 0; // a preview that fails in the main menu says nothing about the game
+                if (_model.Joints.TryGetValue("Body", out var half) && Unity.Alive(half)) Unity.Destroy(Unity.ComponentGameObject(half));
                 _model.Destroy();
                 _model = null;
                 Log.Error("avatar model (using the plain figure)", e);

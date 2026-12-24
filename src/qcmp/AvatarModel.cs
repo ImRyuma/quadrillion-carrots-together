@@ -107,10 +107,10 @@ internal sealed unsafe class AvatarModel(int layer)
         _pieces = [];
     }
 
+    /// <summary>What the game objects don't take with them.</summary>
     public void Destroy()
     {
         Forget();
-        if (Joints.TryGetValue("Body", out var body) && Unity.Alive(body)) Unity.Destroy(Unity.ComponentGameObject(body));
         foreach (var handle in new[] { _material, _texture })
         {
             if (handle == 0) continue;

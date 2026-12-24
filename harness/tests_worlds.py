@@ -1,0 +1,187 @@
+"""Worlds that change under a session, and what a player who goes away leaves behind (the review of December 2026).
+Control port only: no real keys or mouse."""
+from __future__ import annotations
+
+import shutil
+import time
+
+import qc
+import winshot
+from tests import (HOST_CTRL, CLIENT_CTRL, SHARED_ENV, _begin_client, _carrots, _carrots_converge, _check, _converge, _dist,
+                   _in_gameplay, _log, _new_game, _start_client, _start_host, _to_menu, _wait, _world, start_pair)
+from tests_movers import _boxes, _robots
+
+
+def _joined(s) -> bool:
+    return _in_gameplay(s) and (s.get("net") or {}).get("join", {}).get("status") == "joined"
+
+
+def _dug(ctl) -> int:
+    return sum(m["collected"] for m in ctl.call("carrots")["managers"])
+
+
+def test_worlds(keep: bool = False) -> bool:
+    """A friend who starts a world of its own while waiting for the host's, and a host who starts another world while a
+    friend plays: nothing from the wrong world reaches the host's save, and both end up in the host's world."""
+    ok = True
+    qc.kill_all()
+    time.sleep(1)
+    for tag in ("host", "client"):
+        shutil.rmtree(qc.RUNS / tag, ignore_errors=True)
+    try:
+        qc.launch("host", HOST_CTRL, "host", extra_env=SHARED_ENV)
+        time.sleep(2)
+        cp = qc.launch("client", CLIENT_CTRL, "client", extra_env=SHARED_ENV)
+        h, c = qc.Ctl(HOST_CTRL).connect(120), qc.Ctl(CLIENT_CTRL).connect(120)
+        winshot.move_window(winshot.main_window(cp.pid), 980, 40)
+        for name, ctl in (("host", h), ("client", c)):
+            ctl.wait_for(lambda s: s.get("scene") == "Menu", f"{name} main menu", timeout=120)
+        c.wait_for(lambda s: (s.get("net") or {}).get("connected"), "client connected", timeout=30)
+
+        # 1. The host is still at its menu; the friend gets bored and starts a game.
+        time.sleep(2)
+        c.call("new_game")
+        c.wait_for(_in_gameplay, "client in a world of its own", timeout=120)
+        c.call("earn", amount=1000)
+        c.wait_for(lambda s: s.get("scene") == "Menu", "client taken back to the menu", timeout=60)
+        _new_game(h, "host")
+        c.wait_for(_joined, "client in the host's world", timeout=180)
+        ok &= _check(_world(h)["coins"] < 1000, f"the coins of the friend's own world stayed there (host: {_world(h)['coins']})")
+        ok &= _converge(h, c, lambda w: w.get("coins"), "coins after joining")
+        ok &= _carrots_converge(h, c, "after joining")
+
+        # 2. Something is dug, then the host starts a new world while the friend is in the old one.
+        at = h.call("state")["player"]["pos"]
+        c.call("dig", pos=[at[0], at[1], at[2] + 6.0], radius=2.5)
+        time.sleep(3)
+        ok &= _check(_dug(h) > 0, f"dug in the first world: {_dug(h)}")
+        _to_menu(h, "host")
+        ok &= _check(_joined(c.call("state")), "the friend plays on while the host is at its menu")
+        _new_game(h, "host")
+        c.wait_for(lambda s: s.get("scene") == "Menu", "client leaves the old world", timeout=60)
+        c.wait_for(_joined, "client in the new world", timeout=180)
+        time.sleep(25)  # two carrot checks: they used to dig up here what was dug in the old world
+        ok &= _check(_dug(h) == 0, f"the new world is untouched: {_dug(h)} carrots dug")
+        ok &= _carrots_converge(h, c, "in the new world")
+        c.call("earn", amount=7)
+        ok &= _converge(h, c, lambda w: w.get("coins"), "coins in the new world")
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e!r}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return bool(ok)
+
+
+def test_handover(keep: bool = False) -> bool:
+    """Boxes and robots in the hands of a player who goes away, and a robot lifted by two at once."""
+    ok = True
+    try:
+        hp, h = _start_host(fresh=True)
+        cp, c = _start_client()
+        me = h.call("state")["player"]["pos"]
+        h.call("add_key", amount=30)
+        for g in sorted(h.call("list", kind="gate")["items"], key=lambda g: _dist(g["pos"], me))[:6]:
+            h.call("interact", kind="gate", id=g["id"])
+            time.sleep(0.2)
+        h.call("earn", amount=500_000)
+        free = sorted((r for r in _robots(h)[0].values() if not r["purchased"] and r.get("type") != 2), key=lambda r: _dist(r["pos"], me))
+        rid = free[0]["id"]
+        time.sleep(1)
+        h.call("robot_call", id=rid, method="Interact")
+        ok &= _check(bool(_wait(lambda: _robots(c)[1]["robots_puppeted"] > 0, 15)), "the client follows the host's robot")
+
+        def beside(ctl):
+            p = _robots(ctl)[0][rid]["pos"]
+            ctl.call("teleport", pos=[p[0] + 1.5, p[1] + 0.5, p[2]])
+
+        # 1. Both lift it within the same moment: the host keeps it.
+        beside(h), beside(c)
+        time.sleep(1.5)
+        a, b = h.call("robot_carry", id=rid), c.call("robot_carry", id=rid)
+        _log(f"both lift it: host {a}, client {b}")
+        time.sleep(2)
+        hr, cr = _robots(h)[0][rid], _robots(c)[0][rid]
+        ok &= _check(hr["carried"] and not cr["carried"], f"only the host has it (host {hr['carried']}, client {cr['carried']})")
+        h.call("teleport", pos=[hr["pos"][0] + 6, hr["pos"][1] + 0.5, hr["pos"][2]])
+        ok &= _check(bool(_wait(lambda: _dist(_robots(h)[0][rid]["pos"], _robots(c)[0][rid]["pos"]) < 1.5, 6)), "the client sees it in the host's hands")
+        spot = hr["pos"]
+        h.call("teleport", pos=[spot[0] + 2, spot[1] + 0.5, spot[2]])
+        time.sleep(1.5)
+        _log(f"host puts it down: {h.call('robot_carry', place=spot)}")
+        time.sleep(3)
+
+        # 2. The client carries the robot and holds a box, then goes back to its menu: both are the host's again.
+        beside(c)
+        time.sleep(1.5)
+        ok &= _check(c.call("robot_carry", id=rid).get("carried") is True, "the client lifts the robot")
+        ok &= _check(bool(_wait(lambda: _robots(h)[1]["robots_puppeted"] == 1, 5)), "the host stops running it")
+        at = c.call("state")["player"]["pos"]
+        bid = c.call("spawn_box", pos=[at[0] + 2, at[1] + 1.5, at[2] + 2], amount=9)["id"]
+        ok &= _check(bool(_wait(lambda: bid in _boxes(h), 5)), f"the client's box {bid:#x} is there for the host")
+        c.call("tune", auto_join=False)
+        _to_menu(c, "client")
+        c.call("mp_leave")
+        ok &= _check(bool(_wait(lambda: _robots(h)[1]["robots_puppeted"] == 0, 10)), "the host runs the robot again")
+        ok &= _check(bool(_wait(lambda: _boxes(h)[bid]["owner"] == 0, 5)), "the box is the host's now")
+        ok &= _check(h.call("box", id=bid, action="sell").get("sold") is True, "and the host can sell it")
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e!r}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return bool(ok)
+
+
+def test_alone(keep: bool = False) -> bool:
+    """The host stops hosting: in the friend's copy, robots work again and nothing is left to a host that is gone.
+    And carrots that a blast throws at a sell point are paid once, not once per player."""
+    ok = True
+    try:
+        hp, h = _start_host(fresh=True)
+        cp, c = _start_client()
+        me = h.call("state")["player"]["pos"]
+        spots = [(s, h.call("carrots", near=s["pos"], radius=5.0, timeout_ms=15000)) for s in h.call("list2", kind="sellpoint")["items"] if s["unlocked"]]
+        spots = [(s, sum(m["in_ground_near"] for m in r["managers"])) for s, r in spots]
+        _log(f"open sell points and the carrots around them: {[(s['id'][:8], n) for s, n in spots]}")
+        s = max(spots, key=lambda x: x[1])[0] if spots else None
+        if s:
+            for ctl in (h, c):
+                ctl.call("teleport", pos=[s["pos"][0] + 8, s["pos"][1] + 2, s["pos"][2] + 8])
+            time.sleep(2)
+            for dx, dz in ((3, 0), (-3, 0), (0, 3), (0, -3)):
+                h.call("dig", pos=[s["pos"][0] + dx, s["pos"][1] - 0.3, s["pos"][2] + dz], radius=2.0, impulse=6)
+                time.sleep(1)
+            time.sleep(8)
+            a, b = _robots(h)[1], _robots(c)[1]
+            _log(f"thrown at the sell point: sold by the host {a['carrot_sales']}, by the client {b['carrot_sales']}, refused there {b['carrot_sales_blocked']}")
+            ok &= _check(a["carrot_sales"] > 0 and b["carrot_sales_blocked"] > 0, "carrots landed on it on both sides")
+            ok &= _check(b["carrot_sales"] == 0, "the client's copies of the host's carrots aren't sold again")
+            ok &= _converge(h, c, lambda w: w.get("coins"), "coins")
+
+        h.call("earn", amount=500_000)
+        free = sorted((r for r in _robots(h)[0].values() if not r["purchased"]), key=lambda r: _dist(r["pos"], me))
+        rid = free[0]["id"]
+        time.sleep(1)
+        h.call("robot_call", id=rid, method="Interact")
+        ok &= _check(bool(_wait(lambda: _robots(c)[1]["robots_puppeted"] > 0, 15)), "the client follows the host's robot")
+        bid = h.call("spawn_box", pos=[me[0] + 2, me[1] + 1.5, me[2] + 2], amount=9)["id"]
+        ok &= _check(bool(_wait(lambda: bid in _boxes(c), 5)), "the host's box is there for the client")
+        c.call("mp_leave")
+        time.sleep(1)
+        e = _robots(c)[1]
+        ok &= _check(e["robots_puppeted"] == 0 and not e["net_boxes"], "after leaving nothing waits for the host any more")
+        before = _robots(c)[0][rid]["pos"]
+        ok &= _check(bool(_wait(lambda: _dist(_robots(c)[0][rid]["pos"], before) > 0.5, 40)), "the robot works on in the friend's copy")
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e!r}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return bool(ok)

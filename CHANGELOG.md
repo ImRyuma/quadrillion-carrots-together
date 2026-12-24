@@ -33,6 +33,13 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
 - Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.
 - Fixed: going back to the main menu after a friend's game could crash if you had a save of your own.
+- Fixed: a host who loaded another world while friends played mixed the two worlds, and a friend who had started a game
+  of their own while waiting could mix it into the host's. Now everyone ends up in the host's world.
+- Fixed: robots, boxes and propellers in the hands of someone who left stayed stuck, and a carrot that a blast threw at
+  a sell point was paid once per player.
+- Changed: after a game update that this version doesn't know, the mod says so and stays off instead of guessing.
+- Fixed: the setup no longer replaces or deletes a `version.dll` that belongs to another mod, and can uninstall when the
+  game itself is already gone.
 - Safer: a hostile host or player can no longer overwrite .json files, pass for someone else, break the wallet with an
   invalid amount, or make the game use up its memory in the ways we found.
 

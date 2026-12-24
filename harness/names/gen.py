@@ -12,8 +12,12 @@ for pre in ('QuadrillionCarrots.AI.RobotStates.','QuadrillionCarrots.AI.Mandrago
 # hand-checked where order alone can't tell: (class, old method, old args) -> new method
 FIX={('QuadrillionCarrots.Field','AddPulled',1):'wl',('QuadrillionCarrots.Field','RemovePulled',0):'wm',
      ('QuadrillionCarrots.SaveService','TryReadWorldAsync',0):'bod'}
+# the game's own GameAssembly.dll: the PE header's time stamp
+dll=open(os.path.join(os.environ.get('QC_GAME_DIR',r'C:\Program Files (x86)\Steam\steamapps\common\Quadrillion Carrots'),'GameAssembly.dll'),'rb').read(4096)
+stamp='%08x'%int.from_bytes(dll[(pe:=int.from_bytes(dll[0x3C:0x40],'little'))+8:pe+12],'little')
 used={o for o,_,_ in seen}|{'QuadrillionCarrots.StatInt','QuadrillionCarrots.StatIntMax','QuadrillionCarrots.WorldSaveId','QuadrillionCarrots.Beacon'}
-out=['# Game build 27417433 (2026-12-15): the names the mod uses -> what this build calls them.','# c <class> <name now> | m <class> <method> <name now> <parameter types now>']
+out=['# Game build 27417433 (2026-12-15): the names the mod uses -> what this build calls them.','# b <time stamp of GameAssembly.dll> | c <class> <name now> | m <class> <method> <name now> <parameter types now>',
+     'b '+stamp]
 for k,v in tm.items():
     if k!=v and '/' not in k: out.append(f'c {k} {v}')
 for o in sorted(used):

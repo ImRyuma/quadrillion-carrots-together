@@ -160,7 +160,7 @@ internal static unsafe class Emotes
     /// <summary>A key message of the game window. True when it's ours (the game doesn't see it).</summary>
     public static bool Key(uint msg, int key)
     {
-        if (_listening)
+        if (Listening)
         {
             if (msg == WM_KEYDOWN)
             {
@@ -219,7 +219,9 @@ internal static unsafe class Emotes
     [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point p);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd, ref Point p);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd, out Rect r);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
 
     /// <summary>Every frame: the mouse pointer is free while the wheel is open, and says which slice is meant.
@@ -234,24 +236,26 @@ internal static unsafe class Emotes
             byte visible = _open ? (byte)1 : (byte)0;
             var cursor = Il2Cpp.Class("UnityEngine.CoreModule", "UnityEngine", "Cursor");
             if (playing) { Il2Cpp.Invoke(Il2Cpp.Method(cursor, "set_lockState", 1), 0, (nint)(&locked)); Il2Cpp.Invoke(Il2Cpp.Method(cursor, "set_visible", 1), 0, (nint)(&visible)); }
-            if (_open && GetForegroundWindow() == window && Centre(window) is var (x, y)) SetCursorPos(x, y);
+            if (_open && GetForegroundWindow() == window && Centre(window) is var (x, y, _)) SetCursorPos(x, y);
         }
         if (!_open) return;
         if (_testPoint >= 0) _point = _testPoint;
-        else if (GetForegroundWindow() == window && GetCursorPos(out var p) && Centre(window) is var (x, y))
+        else if (GetForegroundWindow() == window && GetCursorPos(out var p) && Centre(window) is var (x, y, height))
         {
             float dx = p.X - x, dy = y - p.Y;
-            _point = MathF.Sqrt(dx * dx + dy * dy) < 0.07f * Unity.ScreenHeight ? -1
+            _point = MathF.Sqrt(dx * dx + dy * dy) < 0.07f * height ? -1
                 : ((int)MathF.Round(MathF.Atan2(dx, dy) / MathF.Tau * Wheel.Length) + Wheel.Length) % Wheel.Length;
         }
         else _point = -1;
     }
 
-    private static (int X, int Y) Centre(nint window)
+    /// <summary>In Windows' pixels: the game can draw at another resolution than its window's.</summary>
+    private static (int X, int Y, int Height) Centre(nint window)
     {
-        var p = new Point { X = (int)Unity.ScreenWidth / 2, Y = (int)Unity.ScreenHeight / 2 };
+        GetClientRect(window, out var r);
+        var p = new Point { X = r.Right / 2, Y = r.Bottom / 2 };
         ClientToScreen(window, ref p);
-        return (p.X, p.Y);
+        return (p.X, p.Y, r.Bottom);
     }
 
     /// <summary>What it says in the middle of the wheel.</summary>
@@ -279,8 +283,8 @@ internal static unsafe class Emotes
     private static volatile int _taken;
     private static long _listenUntilMs, _refusedUntilMs;
 
-    /// <summary>The next key pressed becomes the wheel's.</summary>
-    public static bool Listening => _listening;
+    /// <summary>The next key pressed becomes the wheel's; not for long, as the game gets no input meanwhile.</summary>
+    public static bool Listening => _listening && Environment.TickCount64 < _listenUntilMs;
 
     public static void Listen()
     {
@@ -290,10 +294,9 @@ internal static unsafe class Emotes
 
     public static void StopListening() => _listening = false;
 
-    /// <summary>Takes the key that was pressed, if it can be one: a letter, a digit or F1 to F12 that the game doesn't use.</summary>
+    /// <summary>Takes the key that was pressed, if it can be one: one that Config.KeyOf knows and the game doesn't use.</summary>
     public static void TakeKey()
     {
-        if (_listening && Environment.TickCount64 > _listenUntilMs) _listening = false;
         int key = _taken;
         if (key == 0) return;
         _taken = 0;
@@ -304,7 +307,7 @@ internal static unsafe class Emotes
         Log.Info($"emotes: the wheel's key is now {Config.KeyName(key)}");
     }
 
-    public static string KeyText() => _listening ? "Press a key" : Environment.TickCount64 < _refusedUntilMs ? "Not that one" : Config.KeyName(OpenKey);
+    public static string KeyText() => Listening ? "Press a key" : Environment.TickCount64 < _refusedUntilMs ? "Not that one" : Config.KeyName(OpenKey);
 
     [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint type);
 

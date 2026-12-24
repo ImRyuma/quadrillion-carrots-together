@@ -64,6 +64,8 @@ public static unsafe class Mod
         }
     }
 
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int MessageBoxW(nint window, string text, string title, uint type);
+
     private static nint _runtimeInvokeOrig;
     private static int _mainInitState; // 0 = waiting, 1 = done
 
@@ -79,6 +81,15 @@ public static unsafe class Mod
             var sw = System.Diagnostics.Stopwatch.StartNew();
             while (!Il2Cpp.TryBind()) Thread.Sleep(1);
             Log.Info($"GameAssembly.dll loaded after {sw.ElapsedMilliseconds} ms");
+            uint build = Il2Cpp.BuildStamp;
+            if (Names.Load() is var made && made != build)
+            {
+                // The scrambled names may stand for anything else now, also in what writes the saves: touch nothing.
+                Log.Error($"this is another build of the game ({build:x8}) than the one this version of the mod is for ({made:x8}): the mod stays off");
+                MessageBoxW(0, "Quadrillion Carrots was updated, and this version of the multiplayer mod is for another version of the game.\n\n" +
+                    "The game runs without the mod until you install a newer version of it.", "Multiplayer mod", 0x50040); // information, in front
+                return;
+            }
             if (Il2Cpp.IsInitialized) Log.Warn("il2cpp already initialized when we got here (late attach)");
             Hooks.InstallAt(Il2Cpp.RuntimeInvokeExport,
                 (nint)(delegate* unmanaged<nint, nint, void**, nint*, nint>)&RuntimeInvokeHook, "il2cpp_runtime_invoke",
@@ -107,7 +118,6 @@ public static unsafe class Mod
         {
             Log.Info("first il2cpp_runtime_invoke: initializing on main thread");
             Il2Cpp.LoadImages();
-            Names.Load();
             Log.Info($"{Il2Cpp.ImageNames.Count()} assemblies loaded");
 
             Compat.Run();
@@ -413,8 +423,6 @@ public static unsafe class Mod
                 Avatars.Remove(peer.Id);
                 av = null;
             }
-            if (show && PlayerPosition(local).DistanceTo(peer.Last.Pos) < 0.6f)
-                show = false; // standing inside each other: the body would fill the screen
             if (!show)
             {
                 if (av != null) { av.Destroy(); Avatars.Remove(peer.Id); }
@@ -426,7 +434,10 @@ public static unsafe class Mod
                 Avatars[peer.Id] = av;
                 if (Emotes.Node.Looping.TryGetValue(peer.Id, out var emote)) av.PlayEmote(emote); // still sitting or dancing
             }
-            av.SetLook(peer.Look!.Value);
+            bool inside = PlayerPosition(local).DistanceTo(peer.Last.Pos) < 0.6f; // the body would fill the screen
+            av.SetHidden(inside);
+            if (inside) continue;
+            if (Environment.TickCount64 - av.DressedMs > 250) av.SetLook(peer.Look!.Value); // repainting takes a moment: not at any rate a peer likes
             av.Update(peer.Last, dt, local);
             av.UpdateTag(peer.Name, camera);
         }

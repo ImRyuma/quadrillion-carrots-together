@@ -13,15 +13,18 @@ internal static class Names
     private static readonly Dictionary<string, string> Classes = new(), ClassesBack = new();
     private static readonly Dictionary<(string klass, string method), List<(string name, string[] types)>> Methods = new();
 
-    public static void Load()
+    /// <summary>Returns the build of the game that the names are for (Il2Cpp.BuildStamp).</summary>
+    public static uint Load()
     {
+        uint build = 0;
         using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("names.txt")
                       ?? throw new InvalidOperationException("names.txt is missing from the mod");
         using var r = new StreamReader(s);
         while (r.ReadLine() is { } line)
         {
             var p = line.Split(' ');
-            if (p[0] == "c") { Classes[p[1]] = p[2]; ClassesBack[p[2]] = p[1]; }
+            if (p[0] == "b") build = Convert.ToUInt32(p[1], 16);
+            else if (p[0] == "c") { Classes[p[1]] = p[2]; ClassesBack[p[2]] = p[1]; }
             else if (p[0] == "m")
             {
                 if (!Methods.TryGetValue((p[1], p[2]), out var list)) Methods[(p[1], p[2])] = list = new();
@@ -29,6 +32,7 @@ internal static class Names
             }
         }
         Log.Info($"names: {Classes.Count} classes, {Methods.Count} methods");
+        return build;
     }
 
     /// <summary>What this build calls a class ("Namespace.Name"), or null if the table doesn't rename it.</summary>

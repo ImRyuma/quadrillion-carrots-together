@@ -117,7 +117,7 @@ internal static unsafe partial class Sync
         _runIdOff = Il2Cpp.FieldOffset(_worldSaveClass, "RunId");
     }
 
-    private static bool NotRelayed(byte[] payload) => payload.Length > 0 && (payload[0] == EvInvReport || payload[0] == (byte)EvElevatorCall
+    private static bool NotRelayed(byte[] payload) => payload.Length > 0 && (payload[0] == EvInvReport || payload[0] == (byte)Ev.WorldRequest || payload[0] == (byte)EvElevatorCall
         || payload[0] == (byte)EvPropTakeAsk || payload[0] == (byte)EvPropInstallAsk
         // Only the host sends these, so one from a client is never passed on to the others.
         || payload[0] == EvInvAssign || payload[0] is (byte)Ev.WorldSnapshot or (byte)Ev.WorldChunk or (byte)Ev.WorldDone or (byte)EvWorldPad
@@ -206,14 +206,30 @@ internal static unsafe partial class Sync
                 Log.Info($"players: loaded {_players.Count} inventories from {PlayersPath}");
             }
         }
-        catch (Exception e) { Log.Error("players: reading " + PlayersPath, e); }
+        catch (Exception e)
+        {
+            Log.Error("players: reading " + PlayersPath, e);
+            try { File.Copy(PlayersPath, PlayersPath + ".bad", overwrite: true); } catch (IOException) { } // the next save writes over it
+        }
         foreach (var (k, v) in pending)
             if (!_players.TryGetValue(k, out var old) || v.Rev >= old.Rev) _players[k] = v;
         if (pending.Count > 0) SavePlayers();
     }
 
+    private static bool _playersChanged;
+    private static long _nextPlayersSaveMs;
+
+    /// <summary>Host: the players' reports go to disk together, once a second at most.</summary>
+    private static void PlayersTick()
+    {
+        if (!_playersChanged || NowMs < _nextPlayersSaveMs) return;
+        _nextPlayersSaveMs = NowMs + 1000;
+        SavePlayers();
+    }
+
     private static void SavePlayers()
     {
+        _playersChanged = false;
         if (_runId.Length == 0 || _playersRunId != _runId) return; // written once the run is known (first save capture)
         try
         {
@@ -266,12 +282,13 @@ internal static unsafe partial class Sync
     private static void OnInvReport(byte origin, BinaryReader r)
     {
         if (!_net!.IsHost) return;
-        var pid = r.ReadString();
+        r.ReadString(); // its id again: what counts is the one it joined with, or it could write over someone else's
+        if (!_joinPlayerIds.TryGetValue(origin, out var pid)) return;
         var inv = PlayerInv.Read(r);
         if (_players.TryGetValue(pid, out var old) && old.Rev > inv.Rev) return;
         _players[pid] = inv;
         InvReportsStored++;
-        SavePlayers();
+        _playersChanged = true;
     }
 
     // ---------------------------------------------------------------- client
@@ -335,7 +352,7 @@ internal static unsafe partial class Sync
 
     private static void OnInvAssign(BinaryReader r)
     {
-        if (_net is not { IsHost: false }) return;
+        if (_net is not { IsHost: false } || _join != JoinState.Loading) return; // else it's for a world we didn't take
         var runId = r.ReadString();
         // It becomes a file name here, and it comes from another PC.
         if (runId.Length > 64 || !runId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
@@ -372,6 +389,8 @@ internal static unsafe partial class Sync
     /// <summary>Client: report inventory changes to the host and keep the local copy up to date.</summary>
     private static void ClientInventoryTick(bool inGameplay)
     {
+        // Cut off, this world will be replaced by the host's: what happens to the inventory meanwhile doesn't count either.
+        if (!_net!.Connected || !InHostsWorld || _resync) return;
         if (!_invApplied || !inGameplay || NowMs < _nextInvCheckMs) return;
         _nextInvCheckMs = NowMs + 250;
         if (WorldBusy()) return;

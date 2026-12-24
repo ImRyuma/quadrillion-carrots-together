@@ -32,6 +32,7 @@ internal sealed class Peer
     public byte Id;
     public string Name = "";
     public string Version = "";       // host side: its mod version (from Hello)
+    public uint Connection;           // host side: which of its connections this is (from Hello)
     public ulong? EndPoint;          // host side: transport address of this client
     public PlayerState Last;
     public bool HasState;
@@ -46,7 +47,7 @@ internal sealed class Peer
 /// </summary>
 internal sealed class Net : IDisposable
 {
-    public const byte ProtocolVersion = 11; // 11: looks; 10: the host's gameplay options; 9: wallet total sent as a double (game build 27552034); 8: game update of December 2026, explosion sound flag; 7: events packed several to a datagram; 6: robot beacon; 3: chat, inventory events moved to 30/31; 4: compressed world; 5: box table with places, how each dug carrot left the ground
+    public const byte ProtocolVersion = 12; // 12: Hello says which connection it is for; 11: looks; 10: the host's gameplay options; 9: wallet total sent as a double (game build 27552034); 8: game update of December 2026, explosion sound flag; 7: events packed several to a datagram; 6: robot beacon; 3: chat, inventory events moved to 30/31; 4: compressed world; 5: box table with places, how each dug carrot left the ground
     public const int MaxClients = 16;
     /// <summary>Host: how many of them may play at once (max_players, without the host).</summary>
     public static int ClientLimit = MaxClients;
@@ -57,7 +58,10 @@ internal sealed class Net : IDisposable
     private readonly string _name;
     private readonly ulong _hostEp;
     private uint _seq;
-    private long _lastHelloMs;
+    private long _lastHelloMs, _lastBadMs;
+    /// <summary>Client: another number for each connection it asks for, so the host can tell a new one from a Hello that
+    /// was sent twice. Both sides start their reliable link afresh for the same connections.</summary>
+    private uint _connection = NewSessionId();
     private readonly Dictionary<ulong, long> _resetSentMs = new();
 
     public ITransport Transport => _transport;
@@ -195,7 +199,12 @@ internal sealed class Net : IDisposable
             if (data.Length == 0) continue;
             PacketsIn++;
             try { Handle(from, data); }
-            catch (Exception e) { Log.Warn($"bad packet from {_transport.Describe(from)}: {e.Message}"); }
+            catch (Exception e)
+            {
+                if (NowMs - _lastBadMs < 1000) continue; // anyone who reaches the port can send these
+                _lastBadMs = NowMs;
+                Log.Warn($"bad packet from {_transport.Describe(from)}: {e.Message}");
+            }
         }
 
         if (IsHost)
@@ -217,10 +226,11 @@ internal sealed class Net : IDisposable
             foreach (var pkt in _hostLink.Flush(NowMs)) Send(_hostEp, pkt);
         }
 
-        if (!IsHost && MyId == 0 && ModMismatch.Length == 0 && NowMs - _lastHelloMs > 1000)
+        // Turned away for other mods: ask now and then, as the host can change its own too.
+        if (!IsHost && MyId == 0 && NowMs - _lastHelloMs > (ModMismatch.Length == 0 ? 1000 : 5000))
         {
             _lastHelloMs = NowMs;
-            Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); w.Write(_helloMods = Mods.SetHash()); }));
+            Send(_hostEp, Build(MsgType.Hello, w => { w.Write(ProtocolVersion); w.Write(_name); w.Write(Mod.Version); w.Write(_helloMods = Mods.SetHash()); w.Write(_connection); }));
         }
 
         if (Connected && (NowMs - _lookSentMs >= 1000 || Wardrobe.Own != _lookSent))
@@ -260,6 +270,16 @@ internal sealed class Net : IDisposable
         Lost = true;
         Peers.Clear();
         _lastHelloMs = 0;
+        _connection = NewSessionId();
+    }
+
+    /// <summary>Host: ends a player's connection so that it makes a new one, which loads this host's world again.</summary>
+    public void Drop(byte id)
+    {
+        if (!IsHost || !Peers.Remove(id, out var p) || p.EndPoint is not { } ep) return;
+        Log.Info($"net: player {id} ({p.Name}) has to connect again");
+        Send(ep, Build(MsgType.Reset, _ => { }));
+        Broadcast(Build(MsgType.Bye, w => w.Write(id)), except: null);
     }
 
     /// <summary>Host: a packet from someone who isn't (or no longer is) a player here: tell them to say Hello.</summary>
@@ -286,8 +306,12 @@ internal sealed class Net : IDisposable
         return null;
     }
 
+    /// <summary>A name from another player: one short line.</summary>
+    private static string CleanName(string name) => Chat.Trim(Chat.Clean(name), 32);
+
     private void Handle(ulong ep, byte[] data)
     {
+        if (!IsHost && ep != _hostEp) return; // a client only talks with its host
         using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
         var type = (MsgType)r.ReadByte();
         switch (type)
@@ -295,7 +319,7 @@ internal sealed class Net : IDisposable
             case MsgType.Hello when IsHost:
             {
                 var ver = r.ReadByte();
-                var name = r.ReadString();
+                var name = CleanName(r.ReadString());
                 var modVersion = r.BaseStream.Position < r.BaseStream.Length ? r.ReadString() : "older than 1.0";
                 if (ver != ProtocolVersion)
                 {
@@ -314,19 +338,19 @@ internal sealed class Net : IDisposable
                     Send(ep, Build(MsgType.Reject, w => { w.Write(ProtocolVersion); w.Write(Mod.Version); Mods.WriteHostList(w); }));
                     return;
                 }
+                uint connection = r.ReadUInt32();
                 var peer = PeerAt(ep);
                 if (peer == null)
                 {
                     if (FreeId() is not byte id) { Log.Warn($"net: game full, ignoring {name} at {_transport.Describe(ep)}"); return; }
-                    peer = new Peer { Id = id, Name = name, EndPoint = ep, Version = modVersion };
+                    peer = new Peer { Id = id, Name = name, EndPoint = ep, Version = modVersion, Connection = connection };
                     Peers[peer.Id] = peer;
                     Log.Info($"net: player {peer.Id} ({name}, QCMP {modVersion}) joined from {_transport.Describe(ep)}");
                 }
-                else if (peer.Link.Unacked > 0 || peer.HasState)
+                else if (peer.Connection != connection)
                 {
-                    // A Hello from a known peer means it lost its session: restart the reliable stream.
                     Log.Info($"net: player {peer.Id} ({peer.Name}) reconnected");
-                    peer.Link = new ReliableLink();
+                    (peer.Connection, peer.Link) = (connection, new ReliableLink());
                 }
                 peer.LastHeardMs = NowMs;
                 Send(ep, Build(MsgType.Welcome, w => { w.Write(peer.Id); w.Write(SessionId); w.Write(Mod.Version); }));
@@ -338,7 +362,6 @@ internal sealed class Net : IDisposable
             }
             case MsgType.Welcome when !IsHost:
             {
-                if (ep != _hostEp) return;
                 if (MyId == 0 && !_helloMods.AsSpan().SequenceEqual(Mods.SetHash())) return; // for the mods we had a moment ago
                 var id = r.ReadByte();
                 uint session = r.BaseStream.Position + 4 <= r.BaseStream.Length ? r.ReadUInt32() : 0;
@@ -368,14 +391,15 @@ internal sealed class Net : IDisposable
             }
             case MsgType.Reject when !IsHost:
             {
-                if (ep != _hostEp || MyId != 0) return;
+                if (MyId != 0) return;
                 r.ReadByte();
                 var hostVersion = r.ReadString();
                 if (r.BaseStream.Position < r.BaseStream.Length) // the same version, but other mods: this is the host's list
                 {
                     RejectedBy = hostVersion;
-                    ModMismatch = Mods.ParseMismatch(r);
-                    Log.Warn("net: turned away: " + ModMismatch.Replace("\n", " / "));
+                    var why = Mods.ParseMismatch(r);
+                    if (why != ModMismatch) Log.Warn("net: turned away: " + why.Replace("\n", " / "));
+                    ModMismatch = why;
                     break;
                 }
                 if (RejectedBy != hostVersion) Log.Warn($"net: the host has QCMP {hostVersion}, we have {Mod.Version}: it won't let us in");
@@ -383,12 +407,12 @@ internal sealed class Net : IDisposable
                 break;
             }
             case MsgType.Reset when !IsHost:
-                if (ep == _hostEp && MyId != 0) LoseHost("the host doesn't know us any more, reconnecting");
+                if (MyId != 0) LoseHost("the host doesn't know us any more, reconnecting");
                 break;
             case MsgType.Name when !IsHost:
             {
                 var id = r.ReadByte();
-                var name = r.ReadString();
+                var name = CleanName(r.ReadString());
                 if (id != MyId) GetOrAdd(id).Name = name;
                 break;
             }
@@ -421,11 +445,13 @@ internal sealed class Net : IDisposable
                     peer.Look = look;
                     Broadcast(LookPacket(id, look), except: peer);
                 }
-                else if (ep == _hostEp && Peers.TryGetValue(id, out var peer)) peer.Look = look;
+                else if (Peers.TryGetValue(id, out var peer)) peer.Look = look;
                 break;
             }
             case MsgType.Event:
             {
+                // Before our Welcome the link is still the old one, and what it took in would be missing from the new one.
+                if (!Connected) return;
                 ReliableLink link;
                 Peer? from = null;
                 if (IsHost)
@@ -475,6 +501,7 @@ internal sealed class Net : IDisposable
             }
             case MsgType.Ack:
             {
+                if (!Connected) return;
                 var upTo = r.ReadUInt32();
                 if (IsHost) PeerAt(ep)?.Link.OnAck(upTo, NowMs);
                 else _hostLink.OnAck(upTo, NowMs);
@@ -492,7 +519,7 @@ internal sealed class Net : IDisposable
                     Log.Info($"net: player {who.Id} ({who.Name}) left");
                     Broadcast(Build(MsgType.Bye, w => w.Write(who.Id)), except: null);
                 }
-                else if (ep == _hostEp)
+                else
                 {
                     if (id == 0) { LoseHost("the host stopped hosting"); HostLeft = true; }
                     else if (Peers.Remove(id)) Log.Info($"net: player {id} left");

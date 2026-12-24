@@ -32,7 +32,11 @@ internal sealed class Control
             try
             {
                 var client = _listener.AcceptTcpClient();
-                new Thread(() => Serve(client)) { IsBackground = true, Name = "qcmp-control-conn" }.Start();
+                new Thread(() =>
+                {
+                    try { Serve(client); }
+                    catch (Exception e) { Log.Warn("control connection: " + e.Message); } // it went away: an exception here would end the game
+                }) { IsBackground = true, Name = "qcmp-control-conn" }.Start();
             }
             catch (Exception e) { Log.Error("control accept", e); Thread.Sleep(500); }
         }

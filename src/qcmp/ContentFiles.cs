@@ -62,6 +62,7 @@ internal static class ContentFiles
             var path = e.FullName.Replace('\\', '/');
             if (Kind(path) is not var (folder, name))
             {
+                if (path.StartsWith("models/", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".mtl", StringComparison.OrdinalIgnoreCase)) continue; // comes with every OBJ
                 if (e.Name.Length > 0 && path.Split('/') is [var f, _] && f.ToLowerInvariant() is "textures" or "models" or "sounds")
                     throw new BadFile($"{path}: only .png and .jpg textures, .obj models and .wav sounds can be used");
                 continue;

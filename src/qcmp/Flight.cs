@@ -49,6 +49,8 @@ internal static unsafe partial class Sync
         // state code, so not hookable); each one ends in Robot.CollectCarrot(fieldId), which tells us that one did.
         _robotCollectOrig = Hooks.Install(Il2Cpp.Method(_robotClass, "CollectCarrot", 1),
             (nint)(delegate* unmanaged<nint, int, nint, void>)&RobotCollectHook, "Robot.CollectCarrot");
+        _trySellCarrotOrig = Hooks.Install(Il2Cpp.Method(_cmbClass, "TrySellDynamicCarrot", 2),
+            (nint)(delegate* unmanaged<nint, nint, nint, nint, byte>)&TrySellCarrotHook, "CarrotManagerBurst.TrySellDynamicCarrot");
         _explosionVfx = Il2Cpp.Method(_worldServiceClass, "PlayExplosionVfx", "UnityEngine.Vector3", "UnityEngine.Vector3", "System.Single", "System.Boolean");
         _explosionVfxOrig = Hooks.Install(_explosionVfx,
             (nint)(delegate* unmanaged<nint, Vec3*, Vec3*, float, byte, nint, void>)&ExplosionVfxHook, "WorldService.PlayExplosionVfx");
@@ -77,6 +79,25 @@ internal static unsafe partial class Sync
     private static bool _blasting;
     private static readonly List<(string name, int pid, int field)> _blastDug = new();
     public static long BlastPickupsSent;
+
+    /// <summary>Carrots another player dug up. Where a blast throws them at a sell point they hit it in every game: only
+    /// the one that dug them sells them.</summary>
+    private static readonly HashSet<(nint manager, int pid)> FlungElsewhere = new();
+    private static nint _trySellCarrotOrig;
+    public static long CarrotSales, CarrotSalesBlocked;
+
+    [UnmanagedCallersOnly]
+    private static byte TrySellCarrotHook(nint self, nint sellPoint, nint carrot, nint method) // sellPoint: an EntityId, by value
+    {
+        try
+        {
+            if (_net != null && carrot != 0 && FlungElsewhere.Contains((self, *(int*)(carrot + _dynPidOff)))) { CarrotSalesBlocked++; return 0; }
+        }
+        catch (Exception e) { LogOnceSync("TrySellDynamicCarrot hook", e); }
+        byte sold = ((delegate* unmanaged<nint, nint, nint, nint, byte>)_trySellCarrotOrig)(self, sellPoint, carrot, method);
+        if (sold != 0) CarrotSales++;
+        return sold;
+    }
 
     private static nint _robotCollectOrig, _robotPickupCenter;
     public static long RobotPickupsSent, RobotCollects;
@@ -149,6 +170,7 @@ internal static unsafe partial class Sync
         foreach (var r in LooseAround.Keys.Where(k => !seen.Contains(k)).ToList()) LooseAround.Remove(r);
         RobotCollected.IntersectWith(seen);
         if (RemovedForOthers.Count > 4096) RemovedForOthers.Clear();
+        if (FlungElsewhere.Count > 100_000) FlungElsewhere.Clear(); // the first ones landed long ago
     }
 
     [UnmanagedCallersOnly]
@@ -251,6 +273,7 @@ internal static unsafe partial class Sync
         LooseAround.Clear();
         RobotCollected.Clear();
         RemovedForOthers.Clear();
+        FlungElsewhere.Clear();
     }
 
     /// <summary>Removes a lying carrot (dug up: flagged collected) by persistent id from whichever chunk holds it.

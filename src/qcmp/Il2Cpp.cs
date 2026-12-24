@@ -38,6 +38,9 @@ internal static unsafe class Il2Cpp
     private static readonly Dictionary<string, nint> Images = new(), Procs = new();
     private static readonly Dictionary<(nint klass, string name, int argc), nint> Methods = new();
 
+    /// <summary>When the game's code was built, from its header: another one for every build.</summary>
+    public static uint BuildStamp => *(uint*)(Module + *(int*)(Module + 0x3C) + 8);
+
     public static bool TryBind()
     {
         Module = GetModuleHandleW("GameAssembly.dll");

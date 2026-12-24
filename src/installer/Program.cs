@@ -81,7 +81,13 @@ internal static unsafe class Program
         if (args.Any(a => a.Equals("/find", StringComparison.OrdinalIgnoreCase)))
             return FindGame() is string found ? Done("game: " + found) : Fail("game not found"); // tests: the Steam lookup only
         dir ??= uninstall ? InstalledDir() ?? FindGame() : FindGame();
-        if (dir == null || !File.Exists(Path.Combine(dir, ExeName)))
+        if (uninstall && dir != null && !Directory.Exists(dir))
+        {
+            if (!_noRegistry) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+            return Done("the game folder is gone, and the mod with it");
+        }
+        // Without the game, what it leaves behind (Steam only removes its own files) can still be cleaned up.
+        if (dir == null || !File.Exists(Path.Combine(dir, ExeName)) && !(uninstall && File.Exists(Path.Combine(dir, Manifest))))
         {
             if (_silent) return Fail(dir == null ? "Quadrillion Carrots not found (pass /D=<game folder>)" : $"no {ExeName} in {dir}");
             Ask("The setup couldn't find Quadrillion Carrots through Steam.\n\nPick the game folder (the one with Quadrillion_Carrots.exe). " +
@@ -151,16 +157,19 @@ internal static unsafe class Program
         void Place(string rel, byte[] data)
         {
             var path = Path.Combine(dir, rel);
-            bool ours = m.Created.Contains(rel) || m.Backups.ContainsKey(rel);
+            // version.dll is a name other mods use as well: only what's in the file says whose it is now.
+            bool ours = rel == "version.dll" ? LooksLikeOurProxy(path) : m.Created.Contains(rel) || m.Backups.ContainsKey(rel);
             if (File.Exists(path) && !ours)
             {
                 if (File.ReadAllBytes(path).AsSpan().SequenceEqual(data)) { m.Created.Add(rel); return; }
                 var bak = rel + ".qcmp-backup";
-                File.Copy(path, Path.Combine(dir, bak), overwrite: true);
+                for (int i = 2; File.Exists(Path.Combine(dir, bak)); i++) bak = $"{rel}.qcmp-backup{i}";
+                File.Copy(path, Path.Combine(dir, bak));
                 m.Backups[rel] = bak;
+                SaveManifest(dir, m); // before anything is overwritten
                 Log($"kept the existing {rel} as {bak}");
             }
-            else if (!ours) m.Created.Add(rel);
+            else if (!m.Backups.ContainsKey(rel)) m.Created.Add(rel);
             WriteAtomic(path, data);
             Log("installed " + rel);
         }
@@ -217,18 +226,22 @@ internal static unsafe class Program
     private static int Uninstall(string dir)
     {
         var m = LoadManifest(dir);
+        var proxy = Path.Combine(dir, "version.dll");
+        bool othersProxy = File.Exists(proxy) && !LooksLikeOurProxy(proxy);
+        if (othersProxy) Log("version.dll is another mod's now: left alone");
         foreach (var (rel, bak) in m.Backups)
         {
+            if (rel == "version.dll" && othersProxy) continue;
             var src = Path.Combine(dir, bak);
             if (!File.Exists(src)) continue;
             File.Move(src, Path.Combine(dir, rel), overwrite: true);
             Log($"put back the original {rel}");
         }
-        foreach (var rel in m.Created.Where(r => !m.Backups.ContainsKey(r) && !r.EndsWith("QCMP-Setup.exe", StringComparison.OrdinalIgnoreCase)))
+        foreach (var rel in m.Created.Where(r => !m.Backups.ContainsKey(r) && r != "version.dll" && !r.EndsWith("QCMP-Setup.exe", StringComparison.OrdinalIgnoreCase)))
             Delete(Path.Combine(dir, rel));
         // Without a manifest (copied by hand), remove the mod's own files.
         Delete(Path.Combine(dir, @"QCMP\qcmp.dll"));
-        if (!m.Backups.ContainsKey("version.dll") && LooksLikeOurProxy(Path.Combine(dir, "version.dll"))) Delete(Path.Combine(dir, "version.dll"));
+        if (!m.Backups.ContainsKey("version.dll") && !othersProxy) Delete(proxy);
         var qdir = Path.Combine(dir, "QCMP");
         foreach (var f in new[] { "qcmp.ini", "qcmp.ini.old", "README.txt", "boot.log", "install-manifest.json", "deploy-manifest.json" })
             Delete(Path.Combine(qdir, f));
@@ -242,6 +255,10 @@ internal static unsafe class Program
             Log("QCMP-Setup.exe still running: removing it once it exits");
         }
         if (Directory.Exists(Path.Combine(qdir, "logs"))) { Directory.Delete(Path.Combine(qdir, "logs"), recursive: true); Log("removed QCMP\\logs"); }
+        var mods = Path.Combine(qdir, "mods");
+        if (Directory.Exists(Path.Combine(mods, ".cache"))) Directory.Delete(Path.Combine(mods, ".cache"), recursive: true);
+        foreach (var f in new[] { "enabled.txt", "enabled.txt.tmp", ".loading" }) Delete(Path.Combine(mods, f));
+        if (Directory.Exists(mods) && !Directory.EnumerateFileSystemEntries(mods).Any()) Directory.Delete(mods);
         bool kept = Directory.Exists(qdir) && Directory.EnumerateFileSystemEntries(qdir).Any(e => !setupLater || !e.Equals(setupCopy, StringComparison.OrdinalIgnoreCase));
         if (setupLater) DeleteLater(setupCopy, kept ? null : qdir);
         else if (Directory.Exists(qdir) && !kept) Directory.Delete(qdir);
@@ -249,7 +266,7 @@ internal static unsafe class Program
         Log("uninstalled" + (kept ? "; kept player data in QCMP" : ""));
         if (!_silent)
             Ask("The multiplayer mod is removed." + (kept
-                    ? "\n\nThe QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id); delete it if you don't need it."
+                    ? "\n\nThe QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id, the mods you put in QCMP\\mods); delete it if you don't need it."
                     : ""), MB_OK | MB_ICONINFORMATION);
         return 0;
     }

@@ -50,7 +50,8 @@ internal static unsafe class Chat
     /// <summary>A chat event from another player (the host has already passed it on to the others).</summary>
     public static void Receive(byte origin, BinaryReader r)
     {
-        var who = Trim(Clean(r.ReadString()), 32);
+        r.ReadString(); // the name it gives itself: what counts is who sent it
+        var who = Session.Net is { } net && net.Peers.TryGetValue(origin, out var peer) ? peer.Name : origin == 0 ? Session.HostName : "";
         var text = Clean(r.ReadString());
         if (text.Length == 0) return;
         if (who.Length == 0) who = $"Player {origin}";
@@ -84,7 +85,7 @@ internal static unsafe class Chat
         return sb.ToString().Trim();
     }
 
-    private static string Trim(string s, int max) => s.Length <= max ? s : s[..max];
+    public static string Trim(string s, int max) => s.Length <= max ? s : s[..max];
 
     // ---------------------------------------------------------------- who joined and left
 
@@ -179,7 +180,7 @@ internal static unsafe class Chat
             bool free = inWorld && net!.Connected && (CursorLocked() || Emotes.WheelOpen);
             _canOpen = free && Tweaks.ChatOn;
             Emotes.SetFree(free && !_open);
-            Emotes.PointTick(_hwnd, inWorld);
+            Emotes.PointTick(_hwnd, Mod.InGameplay && !panelOpen); // also when the session has just ended
             if (_canOpen && !_hinted) { _hinted = true; Notice("Press Enter to chat."); }
             if (_open && !_field && !inWorld) Close(); // left the world, or a menu came up
             if (_open && _field && !panelOpen) Close(); // the panel went away under the address box

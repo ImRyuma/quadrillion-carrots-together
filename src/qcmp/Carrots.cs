@@ -59,6 +59,7 @@ internal static unsafe partial class Sync
         if (Probe) try { P($"SaveDugUpCarrot pid={pid} field={fieldId} new={!before}"); } catch { }
         try
         {
+            if (pid >= 0 && _net != null) { if (_applyingRemote) FlungElsewhere.Add((self, pid)); else FlungElsewhere.Remove((self, pid)); }
             // Already dug up: this game takes it off the ground (picks it up, rakes it, sells it...).
             if (before && pid >= 0 && _net != null && !_applyingRemote && _loadingDepth == 0)
                 FollowCarrot(ManagerName(self), pid, _blasting ? Follow.Blast : Follow.Moved);
@@ -285,9 +286,9 @@ internal static unsafe partial class Sync
     }
 
     /// <summary>Test helper: the game's own dig-up (as an explosion would), so the normal hooks fire.</summary>
-    private static void Dig(Vec3 pos, float radius, nint tool = 0)
+    private static void Dig(Vec3 pos, float radius, nint tool = 0, float impulse = 2f)
     {
-        float impulse = 2f, up = 2f, torque = 1f, damage = 1000f;
+        float up = 2f, torque = 1f, damage = 1000f;
         foreach (var m in Managers())
             Il2Cpp.Invoke(_digUpInRadius, m, (nint)(&pos), (nint)(&radius), (nint)(&impulse), (nint)(&up), (nint)(&torque), tool, (nint)(&damage));
     }

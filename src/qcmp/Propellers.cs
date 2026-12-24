@@ -30,7 +30,7 @@ internal static unsafe partial class Sync
     private static readonly Dictionary<int, byte> _propAway = new();
     /// <summary>Host: who carries which field's propeller (the host too).</summary>
     private static readonly Dictionary<int, byte> _propCarrier = new();
-    private static nint _propWorld, _myPropHandle;
+    private static nint _myPropHandle;
     private static int _myPropField = -1;
     private static bool _propSeeded, _propGranted, _propUsedHere;
     private static float _propAskUntil, _placeAt;
@@ -219,19 +219,36 @@ internal static unsafe partial class Sync
 
     // ---------------------------------------------------------------- tick
 
+    /// <summary>Another world.</summary>
+    private static void ForgetPropellers()
+    {
+        _propSeeded = false;
+        _propAway.Clear();
+        _propCarrier.Clear();
+        Il2Cpp.Free(_myPropHandle); _myPropHandle = 0; _myPropField = -1;
+        Il2Cpp.Free(_placePending); _placePending = 0;
+    }
+
+    /// <summary>What these players carried lies again where they took it.</summary>
+    private static void ReleasePropellers(Func<byte, bool> gone)
+    {
+        foreach (var (fid, by) in _propAway)
+        {
+            if (!gone(by)) continue;
+            _propAway.Remove(fid);
+            _propCarrier.Remove(fid);
+            var p = FieldPropeller(fid);
+            if (p == 0) continue;
+            var pos = Unity.GetPosition(Unity.ComponentTransform(p));
+            ShowFieldPropeller(fid, pos);
+            Send(EvPropPlaced, w => { w.Write(fid); w.Write(MyId); w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); });
+            Log.Info($"propeller of field {fid}: its carrier left");
+        }
+    }
+
     private static void PropellerTick()
     {
         if (!_propInit || _net == null) return;
-        var world = Il2Cpp.Invoke(_gameGetWorld, 0);
-        if (world == 0) return;
-        if (world != _propWorld)
-        {
-            _propWorld = world;
-            _propSeeded = false;
-            _propAway.Clear();
-            _propCarrier.Clear();
-            Il2Cpp.Free(_myPropHandle); _myPropHandle = 0; _myPropField = -1;
-        }
         if (_placePending != 0 && Unity.RealTime >= _placeAt)
         {
             var p = Il2Cpp.Target(_placePending);
@@ -302,7 +319,8 @@ internal static unsafe partial class Sync
                 int fid = r.ReadInt32(); byte by = r.ReadByte();
                 if (!net.IsHost) return true;
                 var p = FieldPropeller(fid);
-                bool free = p != 0 && !_propCarrier.ContainsKey(fid) && !_propAway.ContainsKey(fid)
+                // by itself: it just put it down, and its word of that is still on the way.
+                bool free = p != 0 && _propCarrier.GetValueOrDefault(fid, by) == by && _propAway.GetValueOrDefault(fid, by) == by
                     && Il2Cpp.Target(_myPropHandle) != p && *(byte*)(p + _propInstalledOff) == 0;
                 if (!free)
                 {

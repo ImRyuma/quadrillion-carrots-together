@@ -103,7 +103,7 @@ internal sealed class Config
         if (values.TryGetValue("emote_key", out v) && v.Length > 0)
         {
             if (KeyOf(v) is var key && key != 0) c.EmoteKey = key;
-            else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"emote_key = '{v}' in qcmp.ini isn't a letter, a digit or F1 to F12: using {KeyName(c.EmoteKey)}";
+            else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"emote_key = '{v}' in qcmp.ini isn't a letter, a digit or F1 to F12 (but F10): using {KeyName(c.EmoteKey)}";
         }
         if (values.TryGetValue("look", out v)) c.Look = v;
         if (values.TryGetValue("join", out v)) c.AutoJoin = v is not ("0" or "off" or "false");
@@ -127,10 +127,10 @@ internal sealed class Config
 
     public static string KeyName(int key) => key is >= 0x70 and <= 0x7B ? $"F{key - 0x6F}" : ((char)key).ToString();
 
-    /// <summary>The virtual-key code of a letter, a digit or F1 to F12; 0 for anything else.</summary>
+    /// <summary>The virtual-key code of a letter, a digit or F1 to F12; 0 for anything else, and for F10, which Windows keeps for menus.</summary>
     public static int KeyOf(string name) =>
         name.Length == 1 && char.IsAsciiLetterOrDigit(name[0]) ? char.ToUpperInvariant(name[0])
-        : name.Length is 2 or 3 && name[0] is 'F' or 'f' && int.TryParse(name[1..], out int n) && n is >= 1 and <= 12 ? 0x6F + n : 0;
+        : name.Length is 2 or 3 && name[0] is 'F' or 'f' && int.TryParse(name[1..], out int n) && n is >= 1 and <= 12 and not 10 ? 0x6F + n : 0;
 
     /// <summary>The key of a "key = value   # comment" line and where its value is, or null for any other line.
     /// A comment only starts after whitespace, so paths with # survive.</summary>

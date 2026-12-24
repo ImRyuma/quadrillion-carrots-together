@@ -318,7 +318,7 @@ internal static unsafe partial class Sync
     }
 
     private static bool CanCheck() => _net is { IsHost: false, Connected: true } && _join == JoinState.Idle && !_resync
-        && JoinStatus != "rejoining" && _loadingDepth == 0 && !WorldBusy();
+        && InHostsWorld && _loadingDepth == 0 && !WorldBusy();
 
     /// <summary>Client: the host's hashes. Where ours differ, send ours part by part and get the host's carrots back.</summary>
     private static void OnCarrotStream(byte origin, BinaryReader r)

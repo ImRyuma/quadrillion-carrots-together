@@ -19,7 +19,7 @@ internal static unsafe class Content
     private static ContentFiles.Pack _files = new();
     private static readonly HashSet<nint> _ours = new(), _seen = new();    // our own assets; the game's that were looked at; pinned
     private static readonly Dictionary<nint, nint> _instead = new();       // the game's model or sound -> ours; all pinned
-    private static readonly Dictionary<(nint, object), nint> _made = new(); // the same, for every file so far: mods go off and on
+    private static readonly Dictionary<(nint, object), nint> _made = new(); // the same, for every file in use
     private static readonly Dictionary<nint, Picture> _pictures = new();   // the game's changed pictures -> what they were
     private static readonly Dictionary<nint, nint[]> _shapes = new();      // the game's changed models -> their arrays, pinned
     private static int _stuck;                                             // changes that only a restart undoes
@@ -72,7 +72,7 @@ internal static unsafe class Content
         _done.Clear();
         _failed.Clear();
         if (_findAll == 0) return true; // nothing was changed yet
-        try { Undo(); }
+        try { Undo(); Drop(); }
         catch (Exception e)
         {
             _broken = true;
@@ -197,6 +197,17 @@ internal static unsafe class Content
         foreach (var (klass, slots) in _holders)
             foreach (var o in All(klass)) uses += Swap(o, slots, swaps);
         return uses;
+    }
+
+    /// <summary>What was made from files that are no longer in use.</summary>
+    private static void Drop()
+    {
+        var used = _files.Models.Values.Concat<object>(_files.Sounds.Values).ToHashSet(ReferenceEqualityComparer.Instance);
+        foreach (var (key, asset) in _made.Where(m => !used.Contains(m.Key.Item2)).ToList())
+        {
+            Destroy(asset); // its empty shell stays pinned, so the address isn't used again (_ours)
+            _made.Remove(key);
+        }
     }
 
     private static void Undo()

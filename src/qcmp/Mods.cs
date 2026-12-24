@@ -24,6 +24,7 @@ internal static unsafe partial class Mods
         public string File = "", Sha = "", Name = "", Version = "";
         public string Problem = ""; // why it can't be used
         public string Note = "";
+        public bool Busy;           // couldn't be opened just now
         public bool Code;           // has a DLL, rather than only pictures, models and sounds
     }
 
@@ -106,13 +107,14 @@ internal static unsafe partial class Mods
     {
         var before = Loaded.ToList();
         Loaded.RemoveAll(z => !z.Code && !_enabled.ContainsKey(z.Sha));
-        foreach (var z in _zips)
+        foreach (var z in _zips.OrderBy(z => z.Name, StringComparer.Ordinal)) // the same order for everyone, whatever the zips are called
             // Another version that is still running has to go first.
             if (z.Problem.Length == 0 && On(z) && !_failed.ContainsKey(z.Sha) && !Loaded.Any(l => l.Name.Equals(z.Name, StringComparison.OrdinalIgnoreCase)))
                 Load(z);
+        foreach (var sha in _packs.Keys.Except(Loaded.Select(z => z.Sha)).ToList()) _packs.Remove(sha);
         if (before.SequenceEqual(Loaded)) return;
         var all = new ContentFiles.Pack();
-        foreach (var z in Loaded.OrderBy(z => z.File, StringComparer.OrdinalIgnoreCase))
+        foreach (var z in SortedLoaded)
         {
             var taken = all.Merge(_packs[z.Sha]);
             _notes[z.Sha] = taken.Count == 0 ? "" : $"another mod already replaces {string.Join(", ", taken.Take(3))}{(taken.Count > 3 ? "..." : "")}";
@@ -253,7 +255,7 @@ internal static unsafe partial class Mods
         bool changed = false;
         foreach (var (sha, file) in _enabled.ToList())
         {
-            if (zips.Any(z => z.Problem.Length == 0 && z.Sha == sha)) continue;
+            if (zips.Any(z => z.Problem.Length == 0 && z.Sha == sha || z.Busy && z.File == file)) continue;
             _enabled.Remove(sha);
             changed = true;
             Log.Warn($"mods: {file} is gone or has changed since it was turned on: off");
@@ -277,6 +279,7 @@ internal static unsafe partial class Mods
             (z.Name, z.Version) = ParseManifest(ReadCapped(manifest, MaxManifest));
         }
         catch (ModException e) { z.Problem = e.Message; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (z.Busy, z.Problem) = (true, "another program is using it, press Refresh"); Log.Warn($"mods: {z.File}: {e.Message}"); }
         catch (Exception e) { z.Problem = "not a readable zip file"; Log.Warn($"mods: {z.File}: {e.Message}"); }
         if (z.Problem.Length > 0) Log.Info($"mods: {z.File} can't be used: {z.Problem}");
         return z;

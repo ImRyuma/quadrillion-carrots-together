@@ -49,7 +49,7 @@ internal static unsafe partial class Menu
             bool inMenu = menu != 0;
             if (!inMenu) menu = Unity.FindAny(_pauseScreenClass);
             _visible = menu != 0;
-            if (!_visible) { CloseScreen(); return; }
+            if (!_visible) { Emotes.StopListening(); CloseScreen(); return; }
             PrepareScreen(inMenu ? 0 : 1, Unity.ComponentTransform(menu));
             KeyLineTick();
             ReadScreen();
