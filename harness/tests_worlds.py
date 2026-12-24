@@ -164,7 +164,17 @@ def test_handover(keep: bool = False) -> bool:
         c.call("mp_leave")
         ok &= _check(bool(_wait(lambda: _robots(h)[1]["robots_puppeted"] == 0, 10)), "the host runs the robot again")
         ok &= _check(bool(_wait(lambda: _boxes(h)[bid]["owner"] == 0, 5)), "the box is the host's now")
-        ok &= _check(h.call("box", id=bid, action="sell").get("sold") is True, "and the host can sell it")
+        # The nearest sell point may be one that isn't bought yet: take the box to an open one.
+        p = next(s for s in h.call("list2", kind="sellpoint")["items"] if s["unlocked"])["pos"]
+        b = _boxes(h)[bid]["pos"]
+        h.call("teleport", pos=[b[0] + 1.5, b[1] + 0.5, b[2]])
+        time.sleep(1)
+        ok &= _check(h.call("box", id=bid, action="carry").get("carried") is True, "the host can lift it")
+        h.call("teleport", pos=[p[0] + 4, p[1] + 1, p[2] + 4])
+        time.sleep(1)
+        h.call("box", id=bid, action="drop")
+        time.sleep(1)
+        ok &= _check(h.call("box", id=bid, action="sell").get("sold") is True, "and sell it")
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False
