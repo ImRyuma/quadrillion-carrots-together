@@ -76,7 +76,7 @@ def test_ownbody(keep: bool = False) -> bool:
             shot(f"tool-{tool}-down")
         h.call("wear", look="7 0 0 1 0 0 0 0 0 0")
         time.sleep(0.5)
-        ok &= _check(body()["look"].startswith("7 1"), "it changes with the look chosen")
+        ok &= _check(body()["look"].startswith("7 0 0 1 "), "it changes with the look chosen")
         shot("lynx")
         h.call("tweaks", set={"own_body": 0})
         ok &= _check(bool(_wait(lambda: body() is None, 2)), "turned off, it goes")

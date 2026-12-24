@@ -389,7 +389,8 @@ internal struct AvatarPose
         if (v.DistanceTo(default) < shape.HeadSize + radius)
         {
             float near = radius;
-            foreach (var h in shape.Head) near = MathF.Min(near, v.DistanceTo(h));
+            // Every frame, for every avatar: only the points at this height, which are few next to an arm that hangs.
+            for (int i = shape.HeadFrom(v.Y - radius); i < shape.Head.Length && shape.Head[i].Y <= v.Y + radius; i++) near = MathF.Min(near, v.DistanceTo(shape.Head[i]));
             // Always away from the middle of the head: the shortest way out of a lock would change sides.
             if (radius - near > depth)
             {

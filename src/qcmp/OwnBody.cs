@@ -139,7 +139,7 @@ internal static unsafe class OwnBody
         if (_hands > 0 && _gesture != 0)
         {
             var at = _gesture == AvatarPose.Wave ? InView(0.34f + 0.1f * MathF.Sin(now * 14), -0.08f, 0.62f) : InView(0.2f, -0.17f, 0.6f);
-            _body.HoldAt(false, at, _gesture == AvatarPose.Wave ? InView(0.4f, -0.7f, 0.35f) : _body.ShoulderAt(false), _hands);
+            _body.HoldAt(false, at, _gesture == AvatarPose.Wave ? InView(0.4f, -0.7f, 0.35f) : InView(0.3f, -0.2f, 0), _hands); // level, or the thumb points at the camera
         }
         else if (_hands > 0)
         {
@@ -231,6 +231,7 @@ internal sealed unsafe partial class RemoteAvatar
         pose.Body = default;
         if (sit > 0) pose = AvatarPose.Blend(pose, pose.With(AvatarPose.Sit, _time, _model?.Crown ?? 0.55f, _figure), sit);
         bool emoting = Emoting(ref pose, f, dt);
+        if (!_figure && _model != null) pose.KeepClear(_model.Shape, ref _turned, dt);
         _pose = pose;
         Apply(pose, emoting);
         if (_figure) return;

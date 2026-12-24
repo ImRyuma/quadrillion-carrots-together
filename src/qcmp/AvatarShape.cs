@@ -13,7 +13,7 @@ internal sealed class AvatarShape
     public readonly float[] Side = new float[Slices], Front = new float[Slices], Back = new float[Slices];
     /// <summary>How thick a leg is with what it wears.</summary>
     public readonly float Leg;
-    /// <summary>Points all over the head with its hair and hat, from its joint.</summary>
+    /// <summary>Points all over the head with its hair and hat, from its joint, the lowest first.</summary>
     public readonly Vec3[] Head;
     /// <summary>How far from its joint the head reaches.</summary>
     public readonly float HeadSize;
@@ -58,6 +58,7 @@ internal sealed class AvatarShape
 
         Vec3 neck = animal.Joints[Array.FindIndex(animal.Joints, j => j.Name == "Head")].At, rump = animal.Joints[Array.FindIndex(animal.Joints, j => j.Name == "Tail")].At;
         Head = On("Head", 0.03f);
+        Array.Sort(Head, (a, b) => a.Y.CompareTo(b.Y));
         HeadSize = Head.Max(Length);
         var tail = On("Tail", 0.02f).Where(p => Length(p) > 0.09f).ToArray();
         HeadDown = Free(Head.Where(p => p.Y < 0.05f).ToArray(), neck, a => new Vec3(a, 0, 0), 70, 0.015f);
@@ -82,6 +83,19 @@ internal sealed class AvatarShape
             }
             return most;
         }
+    }
+
+    /// <summary>The first of the head's points that is at least this high.</summary>
+    public int HeadFrom(float y)
+    {
+        int from = 0, to = Head.Length;
+        while (from < to)
+        {
+            int middle = (from + to) / 2;
+            if (Head[middle].Y < y) from = middle + 1;
+            else to = middle;
+        }
+        return from;
     }
 
     /// <summary>Points all over the surface of some meshes, one in every cell of that size.</summary>
