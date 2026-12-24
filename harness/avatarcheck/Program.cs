@@ -34,7 +34,7 @@ for (int k = 0; k < data.Meshes.Length; k++)
         if (a >= n || b >= n || c >= n) continue;
         var face = Vector3.Cross(At(m.Vertices, b) - At(m.Vertices, a), At(m.Vertices, c) - At(m.Vertices, a));
         if (face.Length() < 1e-9f) thin++;
-        else if (Vector3.Dot(face, At(m.Normals, a) + At(m.Normals, b) + At(m.Normals, c)) < 0) flipped++;
+        else if (Vector3.Dot(face, At(m.Normals, a) + At(m.Normals, b) + At(m.Normals, c)) < -0.05f * face.Length()) flipped++; // each may be a degree off (packer.py)
     }
     bool sound = n is > 0 and < 65536 && m.Triangles.Length % 3 == 0 && m.Triangles.All(i => i >= 0 && i < n) && m.Triangles.Distinct().Count() == n
                  && Enumerable.Range(0, n).All(i => MathF.Abs(At(m.Normals, i).Length() - 1) < 0.02f) && m.Uvs.All(u => u is > 0 and < 1)
@@ -72,10 +72,10 @@ for (int id = 0; id < data.Animals.Length; id++)
     foreach (var (slot, listed) in new[] { (1, Look.Hairs(model)), (2, Look.Coats(model)), (3, Look.Outfits(model)), (4, Look.Accessories(model)) })
     {
         int made = look.Pieces.Where(p => p.Slot == slot).Aggregate(0, (all, p) => all | p.Options);
-        // A wreath is made for each hairstyle, as a piece of hair that only shows with it.
-        int hairs = look.Pieces.Where(p => p.Slot == 1 && p.Under >> 4 == 8).Aggregate(0, (all, p) => all | p.Options);
-        if (slot == 4 && hairs == (1 << Look.Hairs(model).Length) - 1)
-            made |= look.Covers.Select((c, k) => c == 8 ? 1 << k : 0).Sum();
+        // A wreath, a mouse or a carrot is made for each hairstyle, as a piece of hair that only shows with it: it covers something of its own.
+        if (slot == 4)
+            made |= look.Covers.Select((c, k) => c is 2 or 4 or 8 && look.Covers.Count(o => (o & c) != 0) == 1
+                && look.Pieces.Where(p => p.Slot == 1 && p.Under >> 4 == c).Aggregate(0, (all, p) => all | p.Options) == (1 << Look.Hairs(model).Length) - 1 ? 1 << k : 0).Sum();
         bool match = made < 1 << listed.Length && listed.Select((n, k) => (made >> k & 1) != 0 || n == "None" || slot == 2).All(x => x);
         Check(match, $"model {id}: {string.Join(", ", listed)}");
     }
@@ -110,7 +110,7 @@ for (byte e = 1; e <= AvatarPose.LastEmote; e++)
 {
     var paw = still.With(AvatarPose.HighFive, 0.6f, 0.55f, false).PawAt(false);
     float gap = new Vec3(-paw.X, paw.Y, 1.2f - paw.Z).DistanceTo(paw);
-    Check(gap is > 0.10f and < 0.20f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (with its fingers a paw reaches about 10)");
+    Check(gap is > 0.16f and < 0.25f, $"high five: paws' centres {gap * 100:F1} cm apart at {paw.Y:F2} m (with its fingers a paw reaches 10 to 12)");
 }
 foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Every((byte)m)).Where(l => l.Outfit == 0 && l.Coat == 0))
 {

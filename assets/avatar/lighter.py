@@ -143,6 +143,8 @@ def lighter(corners, limit, room={}, tone=0.025, slide=0.1):
     queue = []
 
     def look(u):
+        if room.get(u, limit) < 0:
+            return  # not to be touched: clay
         made = [(c[0], v) for v in beside(u) if (c := cost(u, v))]
         if made:
             heapq.heappush(queue, (*min(made), u))
@@ -176,5 +178,8 @@ def lighter(corners, limit, room={}, tone=0.025, slide=0.1):
 
 
 if __name__ == "__main__":
-    with concurrent.futures.ProcessPoolExecutor(6) as pool:  # each of the four species has its own
-        pickle.dump(list(pool.map(lighter, *zip(*pickle.load(sys.stdin.buffer)))), sys.stdout.buffer)
+    meshes = pickle.load(sys.stdin.buffer)
+    order = sorted(range(len(meshes)), key=lambda i: -len(meshes[i][0]))  # the longest first
+    with concurrent.futures.ProcessPoolExecutor(8) as pool:  # each of the four species has its own
+        made = dict(zip(order, pool.map(lighter, *zip(*(meshes[i] for i in order)))))
+    pickle.dump([made[i] for i in range(len(meshes))], sys.stdout.buffer)

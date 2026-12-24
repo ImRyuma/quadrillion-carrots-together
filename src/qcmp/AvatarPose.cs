@@ -205,7 +205,7 @@ internal struct AvatarPose
             case HighFive: // the paws meet at 0.45 s
                 float swing = Ease(t, 0.25f, 0.45f), back = Ease(t, 0.8f, 1.15f);
                 float near = swing * (1 - back);
-                p.At = new Vec3(p.At.X, p.At.Y + 0.05f * near, 0.110f * near);
+                p.At = new Vec3(p.At.X, p.At.Y + 0.05f * near, 0.085f * near);
                 p.LegRise -= 0.05f * near;
                 p.Body.Y += Mix(16f, -28f, swing) * (1 - back);
                 float aside = Ease(t, 0, 0.25f) * (1 - back); // before the arm comes past
@@ -213,17 +213,20 @@ internal struct AvatarPose
                 p.Head.Y += 24f * aside;
                 p.Head.Z += 12f * aside;
                 p.Tail.Y += Sin(t * 2f) * 14f;
-                p.ReachFrom(false, Vec3.Lerp(new Vec3(0.40f, 1.12f, -0.05f), new Vec3(0, 1.13f, 0.508f), swing));
+                var hand = Vec3.Lerp(new Vec3(0.42f, 1.12f, -0.05f), new Vec3(0, 1.13f, 0.487f), swing);
+                hand = Vec3.Lerp(hand, new Vec3(0.34f, 0.85f, 0.42f), back); // down and out, not past the chin
+                float round = 0.13f * MathF.Sin(MathF.PI * swing); // around the cheek
+                p.ReachFrom(false, new Vec3(hand.X + round, hand.Y, hand.Z + round));
                 break;
 
             case Pat: // on tiptoe, the right paw strokes the other's bowed head
                 float up = Ease(t, 0.05f, 0.40f) * (1 - Ease(t, 2.05f, 2.35f));
-                p.At = new Vec3(-0.08f * up, p.At.Y + 0.12f * up, 0.21f * up);
+                p.At = new Vec3(-0.08f * up, p.At.Y + 0.12f * up, 0.205f * up * Ease(t, 0.10f, 0.55f));
                 p.LegRise -= 0.12f * up;
                 p.Body = new Vec3(p.Body.X + 2f * up, -36f * up, 0);
                 p.Head = new Vec3(0, 34f * up, 15f * up);
                 p.Tail.Y += Sin(t * 1.4f) * 12f;
-                p.ReachFrom(false, new Vec3(0.13f + 0.05f * Sin(t * 1.7f), 1.285f, 0.62f));
+                p.ReachFrom(false, new Vec3(0.13f + 0.05f * Sin(t * 1.7f), 1.46f - 0.165f * Ease(t, 0.35f, 0.65f), 0.62f)); // from above, once the other has bowed
                 break;
 
             case Patted: // bows into it; the taller the hat, the deeper, so the paw always finds the top
@@ -238,19 +241,19 @@ internal struct AvatarPose
                 p.Tail = new Vec3(14f, 26f * Sin(t * 2.6f), 0);
                 p.EarL = new Vec3(-12f * bow, 0, 24f * bow);
                 p.EarR = new Vec3(-12f * bow, 0, -24f * bow);
-                p.Reach(false, new Vec3(0.40f, 0.50f, 0.17f)); // beside the legs, which go up into the clothes
-                p.Reach(true, new Vec3(-0.40f, 0.50f, 0.17f));
+                p.Reach(false, new Vec3(0.44f, 0.50f, 0.17f)); // beside the legs, which go up into the clothes
+                p.Reach(true, new Vec3(-0.44f, 0.50f, 0.17f));
                 break;
 
             case Hug: // a step to the left and in: chests a hand apart, heads side by side, the right arm over, the left arm under
                 float close = Ease(t, 0.05f, 0.50f) * (1 - Ease(t, 1.95f, 2.35f));
                 float squeeze = Ease(t, 0.55f, 0.8f) * (1 - Ease(t, 1.6f, 1.9f));
-                p.At = new Vec3(-0.12f * close, p.At.Y, 0.295f * close);
+                p.At = new Vec3(-0.135f * close, p.At.Y, 0.290f * close);
                 p.Body = new Vec3(-4f * close, 0, 2.5f * Sin(t * 0.8f) * squeeze);
                 p.Head = new Vec3(4f * close, -30f * close, 8f * close);
                 p.Tail.Y += Sin(t * 1.8f) * 18f;
                 p.EarL.X = p.EarR.X = -10f * close;
-                p.Reach(false, new Vec3(Mix(0.46f, 0.38f, squeeze), 1.02f, 0.40f));
+                p.Reach(false, new Vec3(Mix(0.48f, 0.41f, squeeze), 0.98f, 0.40f));
                 p.Reach(true, new Vec3(Mix(-0.36f, -0.17f, squeeze), 0.61f, 0.40f));
                 break;
 

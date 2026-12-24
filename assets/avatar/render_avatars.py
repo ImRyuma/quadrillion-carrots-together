@@ -27,7 +27,6 @@ looks = poses.pop("looks")  # by the ten fields of Look, then the player
 
 FLIP = Matrix(((-1, 0, 0), (0, 0, 1), (0, -1, 0)))  # Blender -> Unity axes
 GROUPS = [c for c in bpy.context.scene.collection.children]
-NAMES = [c.name for c in GROUPS]
 # By model, the hair and the accessory that leave the most of the head to see.
 BALD, NONE = json.loads(poses.pop("bald")), json.loads(poses.pop("none"))
 

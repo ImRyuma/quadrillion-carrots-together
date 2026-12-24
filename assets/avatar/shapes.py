@@ -1,8 +1,15 @@
 """Shapes the farm animals are made of. Every part is one closed shell with a painted colour per face."""
+import copyreg
+import hashlib
 import math
+import os
+import pickle
 import random
+import tempfile
 
 import bmesh
+import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
@@ -21,6 +28,38 @@ class Part:
         self.charts = None   # by face, the patch of the unrolled part it is on, for one made of clay: finished as it is
 
 
+STORE = os.path.join(tempfile.gettempdir(), "qcmp-avatar-made")
+CODE = [bpy.app.version_string]
+for name in ("clay.py", "shapes.py"):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
+        CODE.append(f.read())
+
+
+copyreg.pickle(Vector, lambda v: (tuple, (tuple(v),)))  # for the hashes below, which is all they need
+
+
+def kept(make, *what):
+    """make(), or what it made the last time from the same: `what` is everything that goes into it, but for the code of shapes.py and
+    clay.py."""
+    path = os.path.join(STORE, hashlib.sha256(pickle.dumps((CODE, what))).hexdigest())
+    try:
+        with open(path, "rb") as f:
+            made = pickle.load(f)
+        os.utime(path)  # main() in build_avatars.py throws away what was not used for long
+        return made
+    except (OSError, EOFError, pickle.UnpicklingError):
+        pass
+    made = make()
+    os.makedirs(STORE, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=STORE, delete=False) as f:
+        pickle.dump(made, f)
+    try:
+        os.replace(f.name, path)
+    except OSError:  # another Blender made the same, and is reading it
+        os.remove(f.name)
+    return made
+
+
 FINE = 1.0
 
 
@@ -29,13 +68,18 @@ def coarse(n, k, least):
     return max(least, round(n * k * FINE))
 
 
-def bvh(*parts):
+def joined(*parts):
+    """The corners and the faces of them all."""
     verts, faces = [], []
     for p in parts:
         n = len(verts)
         verts += p.verts
-        faces += [tuple(i + n for i in f) for f in p.faces]
-    return BVHTree.FromPolygons(verts, faces)
+        faces += [tuple(i + n for i in f) for f in p.faces] if n else p.faces
+    return verts, faces
+
+
+def bvh(*parts):
+    return BVHTree.FromPolygons(*joined(*parts))
 
 
 def spline(rows, per):
@@ -224,18 +268,6 @@ def ellipse(w, h, turn=0.0, e=2.0):
     return f
 
 
-def poly(*corners):
-    """An outline along straight edges; use n = a multiple of the number of corners."""
-    m = len(corners)
-
-    def f(a):
-        t = a / (2 * math.pi) * m
-        i, k = int(t + 1e-6) % m, (t + 1e-6) % 1
-        (x0, y0), (x1, y1) = corners[i], corners[(i + 1) % m]
-        return x0 + (x1 - x0) * k, y0 + (y1 - y0) * k
-    return f
-
-
 def ribbon(surface, path, width, color, sink=0.01, **kw):
     """A flat strap over a surface. path: (point outside, direction to look for the surface, width axis, lift)."""
     rings = []
@@ -265,7 +297,8 @@ def mirrored(part):
 
 def moved(part, matrix):
     out = Part([matrix @ v for v in part.verts], part.faces, part.colors, part.ao, part.tone, part.grad)
-    k = matrix.median_scale
+    k, turn = matrix.median_scale, matrix.to_quaternion()
+    out.soft, out.charts = part.soft and [turn @ n for n in part.soft], part.charts
     out.tones, out.uvs, out.kind, out.pooled = part.tones, [tuple((x * k, y * k) for x, y in q) for q in part.uvs], part.kind, part.pooled
     return out
 
@@ -353,16 +386,72 @@ def hemisphere(n=32):
 RAYS = hemisphere()
 
 
-def occlusion(tree, p, n, reach=0.22):
-    t = n.orthogonal().normalized()
-    b = n.cross(t)
-    o = p + n * 0.004
-    hit = 0
-    for x, y, z in RAYS:
-        d = tree.ray_cast(o, t * x + b * y + n * z, reach)[3]
-        if d is not None:
-            hit += 1 - 0.5 * d / reach
-    return 1 - hit / len(RAYS)
+def mesh_object(name, verts, faces=()):
+    me = bpy.data.meshes.new(name)
+    if faces:
+        me.from_pydata(verts, [], faces)
+    else:
+        me.vertices.add(len(verts))
+        me.vertices.foreach_set("co", np.asarray(verts, np.float32).ravel())
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+class Target:
+    """What rays are cast at, very many at a time: by geometry nodes, on all threads. Like BVHTree.ray_cast otherwise."""
+
+    def __init__(self, verts, faces):
+        self.ob = mesh_object("target", verts, [(*f[1:], f[0]) if len(f) == 4 else f for f in faces])  # halved as BVHTree does
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        me = self.ob.data
+        bpy.data.objects.remove(self.ob)
+        bpy.data.meshes.remove(me)
+
+    def far(self, at, ways, reach=1000.0):
+        """How far from each place the ray in its direction hits, infinite where it doesn't."""
+        nodes = bpy.data.node_groups.get("rays")
+        if not nodes:
+            nodes = bpy.data.node_groups.new("rays", "GeometryNodeTree")
+            for way in ("INPUT", "OUTPUT"):
+                nodes.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+            start, end, target, rays, way, store = (nodes.nodes.new(k) for k in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeObjectInfo", "GeometryNodeRaycast", "GeometryNodeInputNamedAttribute", "GeometryNodeStoreNamedAttribute"))
+            target.name, rays.name, way.data_type, store.data_type, store.domain = "target", "rays", "FLOAT_VECTOR", "FLOAT", "POINT"
+            way.inputs["Name"].default_value, store.inputs["Name"].default_value = "way", "far"
+            for a, b in ((start.outputs[0], store.inputs["Geometry"]), (target.outputs["Geometry"], rays.inputs["Target Geometry"]), (way.outputs["Attribute"], rays.inputs["Ray Direction"]),
+                         (rays.outputs["Is Hit"], store.inputs["Selection"]), (rays.outputs["Hit Distance"], store.inputs["Value"]), (store.outputs["Geometry"], end.inputs[0])):
+                nodes.links.new(a, b)
+        nodes.nodes["target"].inputs["Object"].default_value, nodes.nodes["rays"].inputs["Ray Length"].default_value = self.ob, reach
+        ob, out = mesh_object("rays", at), np.empty(len(at), np.float32)
+        me = ob.data
+        me.attributes.new("way", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", np.asarray(ways, np.float32).ravel())
+        me.attributes.new("far", "FLOAT", "POINT").data.foreach_set("value", np.full(len(at), np.inf, np.float32))
+        ob.modifiers.new("rays", "NODES").node_group = nodes
+        ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.attributes["far"].data.foreach_get("value", out)
+        bpy.data.objects.remove(ob)
+        bpy.data.meshes.remove(me)
+        return out
+
+
+def ways_out(n):
+    """The RAYS around each of the directions n: (how many, RAYS, 3)."""
+    n = np.asarray(n, np.float32)
+    x, y, z = n.T
+    most = np.where(abs(x) > abs(y), np.where(abs(x) > abs(z), 0, 2), np.where(abs(y) > abs(z), 1, 2))
+    t = np.choose(most, np.array([(-y - z, x, x), (y, -x - z, y), (z, z, -x - y)])).T  # Vector.orthogonal
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-20)
+    return np.einsum("rk,knc->nrc", np.array(RAYS, np.float32), np.array([t, np.cross(n, t), n]))
+
+
+def occlusion(target, p, n, reach=0.22):
+    """How much of the sky each place p sees, looking along its n."""
+    p, n = np.asarray(p, np.float32), np.asarray(n, np.float32)
+    d = target.far((p + n * 0.004).repeat(len(RAYS), 0), ways_out(n).reshape(-1, 3), reach).reshape(-1, len(RAYS)).astype(float)
+    return 1 - np.where(d <= reach, 1 - 0.5 * np.minimum(d, reach) / reach, 0).sum(1) / len(RAYS)
 
 
 def painted(parts, near, rows, kinds):
@@ -372,14 +461,22 @@ def painted(parts, near, rows, kinds):
     row, kind, chart = (bm.faces.layers.int.new(k) for k in ("row", "kind", "chart"))
     tone, soft = bm.verts.layers.float.new("tone"), bm.verts.layers.float_vector.new("soft")
     unrolled = bm.loops.layers.uv.new("UVMap")
-    tree, number = bvh(*parts, *near), -1
+    number, ones, sky = -1, [], []
     for p in parts:
-        number += 1
         one = bmesh.new()
         vs = [one.verts.new(v) for v in p.verts]
         fs = [one.faces.new([vs[i] for i in f]) for f in p.faces]
         bmesh.ops.recalc_face_normals(one, faces=fs)
+        if one.calc_volume(signed=True) < 0:  # it guesses, and wrong for the thin peak of a cap
+            bmesh.ops.reverse_faces(one, faces=fs)
         one.normal_update()
+        ones.append((one, vs, fs))
+        sky += [(v.co, v.normal) for v in vs] if p.ao else []
+    if sky:
+        with Target(*joined(*parts, *near)) as target:
+            sky = iter(occlusion(target, *zip(*sky)).tolist())
+    for p, (one, vs, fs) in zip(parts, ones):
+        number += 1
         lo, hi = min(v.z for v in p.verts), max(v.z for v in p.verts)
         new = []
         for k, v in enumerate(vs):
@@ -390,7 +487,7 @@ def painted(parts, near, rows, kinds):
             if not p.charts:
                 u += 0.22 * max(0, sum(e.calc_face_angle_signed(0) for e in v.link_edges) / len(v.link_edges) - 0.30)  # worn, lighter edges
             if p.ao:
-                u -= 0.62 * p.ao * (1 - occlusion(tree, v.co, v.normal)) ** 1.3
+                u -= 0.62 * p.ao * (1 - next(sky)) ** 1.3
             nv[tone] = min(max(u, 0.02), 0.98)
             new.append(nv)
         one.verts.index_update()

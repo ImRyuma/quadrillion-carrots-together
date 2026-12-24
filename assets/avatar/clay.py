@@ -2,6 +2,7 @@
 from the exact shape, and so is the direction it faces at each corner, so that few triangles look perfectly round."""
 import concurrent.futures
 import math
+import threading
 
 import bpy
 import numpy as np
@@ -9,11 +10,13 @@ import openvdb
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from shapes import Part, spline
+from shapes import kept, Part, spline
 
 FAR = 9.0
-POOL = concurrent.futures.ThreadPoolExecutor(16)  # numpy lets go of the lock; each species has its own
+COARSE = 1.0  # how many times larger the triangles are
+POOL = concurrent.futures.ThreadPoolExecutor(4)  # numpy lets go of the lock; each model has its own
 dot = lambda a, b: np.einsum("...i,...i->...", a, b)
+dot3 = lambda a, b: a[0] * b[0] + a[2] * b[2] + a[1] * b[1]  # the same for (3, n), added up in the same order
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
 
@@ -58,29 +61,33 @@ class Clay:
         rows = np.array(spline([tuple(r) for r in rows], per))
         at, size = rows[:, :3], np.maximum(rows[:, 3:5], least)
         ahead = unit(np.gradient(at, axis=0))
-        out = at - (np.array(centre, float) if centre is not None else at.mean(0) + (0.3, 3, 0.2))
+        out = at - (np.array(centre(at) if callable(centre) else centre, float) if centre is not None else at.mean(0) + (0.3, 3, 0.2))
         out = unit(out - ahead * dot(out, ahead)[:, None])
         side = np.cross(ahead, out)
+        joints, ways, legs, sizes, sides, outs = (v.T for v in (at, ahead, np.diff(at, axis=0), size, side, out))
 
         def both(p):
             """How far, and how far along."""
-            best, along = np.full(len(p), FAR), np.zeros(len(p))
-            last = len(at) - 2
-            for i in range(last + 1):  # between the planes across the path at either end of a piece, which its neighbours share
-                a, b = dot(p - at[i], ahead[i]), dot(at[i + 1] - p, ahead[i + 1])
-                here = np.flatnonzero((a + b > 1e-9) & ((a >= 0) | (i == 0)) & ((b >= 0) | (i == last)))
-                if not len(here):
-                    continue
-                a, b = a[here], b[here]
-                t = np.clip(a / (a + b), 0, 1)
-                q, t_ = p[here] - at[i] - t[:, None] * (at[i + 1] - at[i]), t[:, None]
-                r = size[i] * (1 - t_) + size[i + 1] * t_
-                x, y = dot(q, side[i] * (1 - t_) + side[i + 1] * t_), dot(q, out[i] * (1 - t_) + out[i + 1] * t_)
-                z = np.sqrt(np.maximum(dot(q, q) - x * x - y * y, 0))
-                e = ellipsoid(np.stack([x, y, z], -1), np.stack([r[:, 0], r[:, 1], r.min(1)], -1))
-                near = e < best[here]
-                best[here[near]], along[here[near]] = e[near], (i + t[near]) / (last + 1)
-            return best, along
+            p, n = p.T, len(p)
+            a = dot3(p[:, None] - joints[:, :, None], ways[:, :, None])  # past the plane across the path at each joint
+            a, b = a[:-1], -a[1:]
+            here = a + b > 1e-9  # between the planes at either end of a piece, which its neighbours share
+            here[1:] &= a[1:] >= 0
+            here[:-1] &= b[:-1] >= 0
+            here = np.flatnonzero(here)
+            i, k = np.divmod(here, n)
+            a, b = a.ravel()[here], b.ravel()[here]
+            t = np.clip(a / (a + b), 0, 1)
+            q, s, j = p[:, k] - joints[:, i] - t * legs[:, i], 1 - t, i + 1
+            r0, r1 = sizes[:, i] * s + sizes[:, j] * t
+            x, y = dot3(q, sides[:, i] * s + sides[:, j] * t), dot3(q, outs[:, i] * s + outs[:, j] * t)
+            z, r2 = np.sqrt(np.maximum(dot3(q, q) - x * x - y * y, 0)), np.minimum(r0, r1)
+            u = np.sqrt((x / r0) ** 2 + (y / r1) ** 2 + (z / r2) ** 2)
+            v = np.sqrt((x / (r0 * r0)) ** 2 + (y / (r1 * r1)) ** 2 + (z / (r2 * r2)) ** 2)
+            far, along = np.full((len(at) - 1, n), FAR), np.zeros((len(at) - 1, n))
+            far.ravel()[here], along.ravel()[here] = u * (u - 1) / np.maximum(v, 1e-9), (i + t) / (len(at) - 1)
+            i, k = far.argmin(0), np.arange(n)
+            return far[i, k], along[i, k]
         wide = size.max(1)[:, None]
         lo, hi = (at - wide).min(0), (at + wide).max(0)
         if not dig:
@@ -109,7 +116,7 @@ class Clay:
         return t
 
     def furrow(self, p):
-        """How far each point is from the furrow between two locks."""
+        """How far each point is from the furrow between two locks, or from the locks themselves where there is none."""
         near = np.full((2, len(p)), FAR)
         for both, lo, hi in self.sweeps:
             i = np.flatnonzero(np.all((p > lo - 0.02) & (p < hi + 0.02), axis=1))
@@ -117,19 +124,22 @@ class Clay:
                 d = both(p[i])[0]
                 near[1, i] = np.minimum(near[1, i], np.maximum(near[0, i], d))
                 near[0, i] = np.minimum(near[0, i], d)
-        return near[1] - near[0]
+        return near[1] - near[0] + np.maximum(near[0] - 0.004, 0)
 
     def facing(self, p, h=0.0012):
-        return unit(np.stack([self.far(p + e) - self.far(p - e) for e in np.eye(3) * h], -1))
+        far = self.far_all(np.concatenate([p + e for e in np.eye(3) * h] + [p - e for e in np.eye(3) * h])).reshape(6, -1)
+        return unit(np.stack(far[:3] - far[3:], -1))
 
     def onto(self, p):
         for _ in range(3):
-            p = p - self.facing(p) * np.clip(self.far(p), -0.004, 0.004)[:, None]
+            p = p - self.facing(p) * np.clip(self.far_all(p), -0.004, 0.004)[:, None]
         return p
 
     def far_all(self, p):
         """The same for very many, a bit at a time."""
-        return np.concatenate(list(POOL.map(self.far, np.array_split(p, len(p) // 8000 + 1))))
+        if len(p) < 32000 or threading.current_thread() is not threading.main_thread():  # a thread of the pool must not wait for the others
+            return self.far(p)
+        return np.concatenate(list(POOL.map(self.far, np.array_split(p, len(p) // 32000 + 1))))
 
     def fine(self):
         """The surface, a spot every grain: looked for everywhere in steps of three grains, then closely where it is."""
@@ -155,13 +165,33 @@ class Clay:
 
     def rounder(self, points, tris, smooth):
         """Halves the edges that cut a curve short."""
-        edges = np.unique(np.sort(tris[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1), axis=0)
+        return self.halved(points, tris, lambda ends, middle, long: np.abs(self.far_all(middle)) > smooth)[:2]
+
+    def drawn(self, points, tris, colors, name, f, line):
+        """Paints where f(points) > 0, with small enough triangles along its edge, and where it is narrow."""
+        def where(ends, middle, long):
+            a, b, least = ends[:, 0], ends[:, 1], 0.15 * line
+            at, way = np.array([f(a), f(b)]), np.array([f(a + (b - a) * t) for t in (0.2, 0.35, 0.5, 0.65, 0.8)])
+            through = (at.max(0) < least) & (way.max(0) > least) | (at.min(0) > -least) & (way.min(0) < -least)
+            return (long > 0.5 * line) & through | (line > 0.0025) & (long > 2.8 * line) & ((np.abs(f(middle)) < 0.30 * long) | (at.min(0) < 0) & (at.max(0) > 0))
+        for _ in range(4):
+            points, tris, of = self.halved(points, tris, where)
+            colors = [colors[k] for k in of]
+        return cut(points, tris, colors, name, f, line, self.onto)
+
+    def halved(self, points, tris, where):
+        """where(ends of the edges, their middles, their lengths) -> which to halve. Returns also which triangle each comes from."""
+        edges, which = edges_of(tris)
         middle = points[edges].mean(1)
-        off = np.abs(self.far(middle)) > smooth
-        halves = {tuple(e): len(points) + k for k, e in enumerate(edges[off].tolist())}
+        off = where(points[edges], middle, np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1))
+        halves, split = {tuple(e): len(points) + k for k, e in enumerate(edges[off].tolist())}, off[which].any(1).tolist()
         points = np.concatenate([points, self.onto(self.onto(middle[off]))])
-        out, long = [], lambda a, b: math.dist(points[a], points[b])
-        for t in tris.tolist():
+        out, of, long = [], [], lambda a, b: math.dist(points[a], points[b])
+        for i, t in enumerate(tris.tolist()):
+            if not split[i]:
+                out.append(t)
+                of.append(i)
+                continue
             ring = [v for k in range(3) for v in (t[k], halves.get((min(t[k], t[k - 2]), max(t[k], t[k - 2])))) if v is not None]
             while len(ring) > 3:  # takes off a corner next to a new one, the one that leaves the shortest edge
                 n = len(ring)
@@ -169,12 +199,14 @@ class Clay:
                 out.append((ring[k - 1], ring[k], ring[(k + 1) % n]))
                 del ring[k]
             out.append(tuple(ring))
-        return points, np.array(out)
+            of += [i] * (len(out) - len(of))
+        return points, np.array(out), of
 
-    def part(self, color, spot=0.0004, paints=(), tone=None, line=0.006, smooth=0.0014, **kw):
+    def part(self, color, spot=0.0004, paints=(), tone=None, line=0.008, smooth=0.0014, **kw):
         """spot: about how large a triangle is, in square metres, but smaller where an edge would run more than `smooth`
         off the surface. paints: (color, f), each painted over what is there where f(points) > 0, with a
-        clean edge that bends where pieces of it would be longer than `line`. tone(points, how far along the lock they are) -> more light."""
+        clean edge that bends where pieces of it would be longer than `line` (or f.line, for something narrow). tone(points, how far along the lock they are) -> more light."""
+        spot, smooth = spot * COARSE, smooth * COARSE
         points, quads = self.fine()
         self.surface = points, quads
         a, b, c, d = (points[quads[:, k]] for k in range(4))
@@ -185,7 +217,7 @@ class Clay:
             points, tris = self.rounder(points, tris, smooth)
         colors = [color] * len(tris)
         for name, f in paints:
-            points, tris, colors = cut(points, tris, colors, name, f, line, self.onto)
+            points, tris, colors = self.drawn(points, tris, colors, name, f, getattr(f, "line", line))
         # Which way round openvdb goes is its own business.
         n = self.facing(points)
         p, q, r = (points[tris[:, k]] for k in range(3))
@@ -199,7 +231,60 @@ class Clay:
         return part
 
 
+    def patch(self, paints, lift=0.0024, spot=0.0004, line=0.008, smooth=0.0008):
+        """Coloured areas of the surface as a thin sheet that lies on it, for what only some coats have. paints: as in part()."""
+        points, quads = self.surface = getattr(self, "surface", None) or self.fine()
+        near = np.max([f(points) for _, f in paints], 0) > -0.015
+        points, quads = used(points, quads[near[quads].any(1)])
+        a, b, c, d = (points[quads[:, k]] for k in range(4))
+        points, tris = fewer(points, quads, min(1, np.linalg.norm(np.cross(c - a, d - b), axis=1).sum() / 2 / spot / (2 * len(quads))))
+        points = self.onto(points)
+        for _ in range(2):
+            points, tris = self.rounder(points, tris, smooth)
+        colors = [None] * len(tris)
+        for name, f in paints:
+            points, tris, colors = self.drawn(points, tris, colors, name, f, getattr(f, "line", line))
+        points, tris = used(points, tris[[c is not None for c in colors]])
+        colors, n = [c for c in colors if c is not None], self.facing(points)
+        p, q, r = (points[tris[:, k]] for k in range(3))
+        if (dot(np.cross(q - p, r - p), n[tris].sum(1)) > 0).mean() < 0.5:
+            tris = tris[:, ::-1]
+        charts, uvs = unrolled(points, tris, colors)
+        # Closed: the same below the surface, and a wall around, which borrow their places in the texture.
+        m, faces, tints, patches, places = len(points), [], [], [], []
+        edges = {(t[k], t[(k + 1) % 3]) for t in tris.tolist() for k in range(3)}
+        for t, c, chart, uv in zip(tris.tolist(), colors, charts, uvs):
+            for f, u in [(t, uv), ([v + m for v in t[::-1]], uv[::-1])] + [
+                    ([t[(k + 1) % 3], t[k], t[k] + m, t[(k + 1) % 3] + m], (uv[(k + 1) % 3], uv[k], uv[k], uv[(k + 1) % 3])) for k in range(3) if (t[(k + 1) % 3], t[k]) not in edges]:
+                faces.append(tuple(f))
+                tints.append(c)
+                patches.append(chart)
+                places.append(u)
+        part = Part([Vector(v) for v in np.concatenate([points + n * lift, points - n * 0.002]).tolist()], faces, tints, grad=0.10, ao=0.6)
+        part.soft = [Vector(v) for v in np.concatenate([n, n]).tolist()]
+        part.charts, part.uvs, part.kind = patches, places, "all plain"
+        return part
+
+
+def edges_of(tris):
+    """The edges, low corner first, in order; which of them each triangle has: from its corner 0 to 1, 1 to 2, 2 to 0."""
+    ends = np.sort(tris[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1)
+    n = int(tris.max()) + 1
+    edges, which = np.unique(ends[:, 0] * n + ends[:, 1], return_inverse=True)
+    return np.stack(np.divmod(edges, n), -1), which.reshape(-1, 3)
+
+
+def used(points, faces):
+    """Without the points no face has."""
+    at, faces_ = np.unique(faces, return_inverse=True)
+    return points[at], faces_.reshape(faces.shape)
+
+
 def fewer(points, quads, ratio):
+    return kept(lambda: decimated(points, quads, ratio), "fewer", points, quads, ratio)
+
+
+def decimated(points, quads, ratio):
     me = bpy.data.meshes.new("clay")
     me.from_pydata(points.tolist(), [], quads.tolist())
     ob = bpy.data.objects.new("clay", me)
@@ -228,53 +313,47 @@ def cut(points, tris, colors, name, f, line, onto):
     moved = set()
 
     def where(a, b):
-        """How far from a to b the line is."""
-        lo, hi, x, y = 0.0, 1.0, s[a], s[b]
+        """How far from each a to its b the line is."""
+        lo, hi, x, y, t, busy = np.zeros(len(a)), np.ones(len(a)), s[a], s[b], np.zeros(len(a)), np.arange(len(a))
         for _ in range(4):
-            t = lo + (hi - lo) * x / (x - y)
-            z = f((p[a] + (p[b] - p[a]) * t)[None])[0]
-            if z * x > 0:
-                lo, x = t, z
-            elif z * y > 0:
-                hi, y = t, z
-            else:
+            if not len(i := busy):
                 break
+            t[i] = lo[i] + (hi[i] - lo[i]) * x[i] / (x[i] - y[i])
+            z = f(p[a[i]] + (p[b[i]] - p[a[i]]) * t[i][:, None])
+            left, right = z * x[i] > 0, z * y[i] > 0
+            lo[i[left]], x[i[left]] = t[i[left]], z[left]
+            right &= ~left
+            hi[i[right]], y[i[right]] = t[i[right]], z[right]
+            busy = i[left | right]
         return t
-    edges = {tuple(sorted((t[i], t[i - 1]))) for t in tris.tolist() for i in range(3)}
-    for a, b in sorted(edges):  # a corner close to the line goes onto it, or there would be slivers
-        if s[a] * s[b] < 0:
-            t = where(a, b)
-            k = a if t < 0.15 else b if t > 0.85 else None
-            if k is not None and k not in moved:
-                p[k], s[k] = points[a] + (points[b] - points[a]) * t, 0
-                moved.add(k)
+    edges = edges_of(tris)[0]
+    a, b = edges[s[edges[:, 0]] * s[edges[:, 1]] < 0].T
+    for a, b, t in zip(a.tolist(), b.tolist(), where(a, b).tolist()):  # a corner close to the line goes onto it, or there would be slivers
+        k = a if t < 0.15 else b if t > 0.85 else None
+        if k is not None and k not in moved and s[a] * s[b] < 0:
+            p[k], s[k] = points[a] + (points[b] - points[a]) * t, 0
+            moved.add(k)
+    a, b = edges[s[edges[:, 0]] * s[edges[:, 1]] < 0].T
+    a, b = np.concatenate([a, b]), np.concatenate([b, a])  # each from either end
+    t = where(a, b)
+    halfway = dict(zip(zip(a.tolist(), b.tolist()), (p[a] + (p[b] - p[a]) * t[:, None]).tolist()))
     new, halves = p.tolist(), {}
 
     def half(a, b):
         key = (min(a, b), max(a, b))
         if key not in halves:
-            t = where(a, b)
             halves[key] = len(new)
-            new.append((p[a] + (p[b] - p[a]) * t).tolist())
+            new.append(halfway[a, b])
         return halves[key]
-    bends = []
+    bends = []  # (its place among the new, the two places it is between, the triangle)
 
     def bend(m, n, tri):
-        """Where the line runs between two places on it, within a triangle."""
-        a, b = np.array(new[m]), np.array(new[n])
-        u, v = np.array(new[tri[1]]) - new[tri[0]], np.array(new[tri[2]]) - new[tri[0]]
-        long = np.linalg.norm(b - a)
-        way = np.cross(np.cross(u, v), b - a)
-        way *= 0.25 * long / max(np.linalg.norm(way), 1e-12)
-        middle = (a + b) / 2
-        x, y, z = f(np.array([middle - way, middle, middle + way]))
-        k = 0.0 if y == 0 else -y / (z - y) if y * z < 0 else y / (x - y) if x * y < 0 else 0.0
-        bends.append(len(new))
-        new.append((middle + way * k).tolist())
-        return bends[-1]
+        """Where the line runs between two places on it, within a triangle: found for all at once, below."""
+        bends.append((len(new), m, n, *tri))
+        new.append(None)
+        return bends[-1][0]
     out, tint = [], []
-    for t, c in zip(tris.tolist(), colors):
-        signs = [int(np.sign(s[v])) for v in t]
+    for t, c, signs in zip(tris.tolist(), colors, np.sign(s[tris]).astype(int).tolist()):
         if 1 in signs and -1 in signs:
             far = lambda i, j: math.dist(new[i], new[j])
             if 0 in signs:
@@ -301,8 +380,19 @@ def cut(points, tris, colors, name, f, line, onto):
         for q, sign in pieces:
             out.append(q)
             tint.append(name if sign > 0 else c)
+    if bends:
+        at, *ends = np.array(bends).T
+        new = np.array([q or (0.0, 0.0, 0.0) for q in new])
+        a, b, q0, q1, q2 = (new[k] for k in ends)
+        way = np.cross(np.cross(q1 - q0, q2 - q0), b - a)
+        way *= (0.25 * np.linalg.norm(b - a, axis=1) / np.maximum(np.linalg.norm(way, axis=1), 1e-12))[:, None]
+        middle = (a + b) / 2
+        x, y, z = f(np.concatenate([middle - way, middle, middle + way])).reshape(3, -1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            k = np.where(y == 0, 0.0, np.where(y * z < 0, -y / (z - y), np.where(x * y < 0, y / (x - y), 0.0)))
+        new[at] = middle + way * k[:, None]
     new = np.array(new)
-    on = sorted({*moved, *halves.values(), *bends})
+    on = sorted({*moved, *halves.values(), *(q[0] for q in bends)})
     if on:
         new[on] = onto(new[on])
     return new, np.array(out), tint
@@ -319,22 +409,22 @@ def unrolled(points, tris, colors):
     area = np.linalg.norm(n, axis=1) / 2
     fits = unit(n) @ AXES.T
     side = fits.argmax(1)
-    at = {}
-    for i, t in enumerate(tris.tolist()):
-        for k in range(3):
-            at.setdefault(frozenset((t[k], t[k - 1])), []).append(i)
-    beside = [[] for _ in tris]
+    beside, at = [[] for _ in tris], {}
+    for i, t in enumerate(edges_of(tris)[1][:, [2, 0, 1]].tolist()):
+        for k in t:
+            at.setdefault(k, []).append(i)
     for e in at.values():
         for i in e:
             beside[i] += [j for j in e if j != i and colors[i] == colors[j]]
+    side, steep = side.tolist(), (fits > 0.35).tolist()
     for _ in range(4):
-        for i in range(len(tris)):
-            near = [side[j] for j in beside[i]]
+        for i, near in enumerate(beside):
+            near = [side[j] for j in near]
             for k in set(near):
-                if near.count(k) >= 2 and k != side[i] and fits[i, k] > 0.35:
+                if near.count(k) >= 2 and k != side[i] and steep[i][k]:
                     side[i] = k
     for _ in range(3):
-        patch, patches = np.full(len(tris), -1), []
+        patch, patches = [-1] * len(tris), []
         for i in range(len(tris)):
             if patch[i] < 0:
                 patch[i], todo, mine = len(patches), [i], [i]
@@ -350,12 +440,13 @@ def unrolled(points, tris, colors):
                 near = [side[j] for i in mine for j in beside[i] if patch[j] != patch[i]]
                 for k in sorted(set(near), key=near.count, reverse=True):
                     if fits[mine, k].min() > 0.12:
-                        side[mine] = k
+                        for i in mine:
+                            side[i] = k
                         break
     flat = np.array([[(0, 1, 0), (0, 0, 1)], [(0, -1, 0), (0, 0, 1)], [(-1, 0, 0), (0, 0, 1)], [(1, 0, 0), (0, 0, 1)], [(1, 0, 0), (0, 1, 0)], [(-1, 0, 0), (0, 1, 0)]], float)
     uvs = np.einsum("nij,nkj->nki", flat[side], points[tris])
     # Seen from one side, a lock may lie in front of what is behind it: that is another patch.
-    count = len(patches)
+    patch, count = np.array(patch), len(patches)
     for mine in patches:
         mine = np.array(mine)
         over = overlaps(uvs[mine])
@@ -386,14 +477,21 @@ def overlaps(uv):
     a, b, c = uv[:, 0], uv[:, 1], uv[:, 2]
     size = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
     size = np.where(np.abs(size) < 1e-12, np.nan, size)
-    middle, found = uv.mean(1), {}
+    middle, found, ab, ac = uv.mean(1), {}, b - a, c - a
+    lo, hi = uv.min(1).T, uv.max(1).T
+    cell = 8 * np.maximum((hi - lo).mean(1), 1e-9)
     for spot in (middle, *(middle * 0.3 + uv[:, k] * 0.7 for k in range(3))):
-        for first in range(0, len(uv), 256):
-            p = spot[first:first + 256, None] - a[None]
-            v = (p[..., 0] * (c - a)[None, :, 1] - p[..., 1] * (c - a)[None, :, 0]) / size
-            w = ((b - a)[None, :, 0] * p[..., 1] - (b - a)[None, :, 1] * p[..., 0]) / size
-            for i, j in np.argwhere((v > 1e-3) & (w > 1e-3) & (v + w < 0.999)).tolist():
-                if first + i != j:
-                    found.setdefault(first + i, set()).add(j)
-                    found.setdefault(j, set()).add(first + i)
+        order = np.lexsort((spot[:, 1], np.floor(spot[:, 0] / cell[0])))
+        for first in range(0, len(uv), 64):  # neighbours, so that few triangles are near them
+            some = order[first:first + 64]
+            p = spot[some]
+            x0, y0, x1, y1 = *p.min(0), *p.max(0)
+            near = np.flatnonzero((hi[0] >= x0) & (lo[0] <= x1) & (hi[1] >= y0) & (lo[1] <= y1))
+            p, u, v = p[:, None] - a[near], ab[near], ac[near]
+            v, w = (p[..., 0] * v[:, 1] - p[..., 1] * v[:, 0]) / size[near], (u[:, 0] * p[..., 1] - u[:, 1] * p[..., 0]) / size[near]
+            i, j = np.nonzero((v > 1e-3) & (w > 1e-3) & (v + w < 0.999))
+            for i, j in zip(some[i].tolist(), near[j].tolist()):
+                if i != j:
+                    found.setdefault(i, set()).add(j)
+                    found.setdefault(j, set()).add(i)
     return found
