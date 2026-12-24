@@ -64,7 +64,7 @@ internal sealed class Config
     public int WindowWidth, WindowHeight; // force windowed mode at this size (testing), 0 = leave alone
     public int TimeoutSec = 15;           // silence after which another player (or the host) counts as gone
     public float[] Options = Option.Defaults(); // the panel's Options, in the order of Option.All
-    public char EmoteKey = 'B';         // the letter that opens the emote picker
+    public int EmoteKey = 'B';          // the key that opens the emote wheel, as a virtual-key code
     public string Look = "";              // how this player's animal is dressed (Wardrobe.Text), "" = never chosen
     public string Warning = "";           // a problem with the settings, logged at startup
 
@@ -102,8 +102,8 @@ internal sealed class Config
         if (c.SaveDirSet && values.TryGetValue("save_all", out v) && v is "0" or "off" or "false") c.SaveDirSet = false;
         if (values.TryGetValue("emote_key", out v) && v.Length > 0)
         {
-            if (v.Length == 1 && char.IsAsciiLetter(v[0])) c.EmoteKey = char.ToUpperInvariant(v[0]);
-            else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"emote_key = '{v}' in qcmp.ini isn't a letter from A to Z: using {c.EmoteKey}";
+            if (KeyOf(v) is var key && key != 0) c.EmoteKey = key;
+            else c.Warning += (c.Warning.Length > 0 ? "; " : "") + $"emote_key = '{v}' in qcmp.ini isn't a letter, a digit or F1 to F12: using {KeyName(c.EmoteKey)}";
         }
         if (values.TryGetValue("look", out v)) c.Look = v;
         if (values.TryGetValue("join", out v)) c.AutoJoin = v is not ("0" or "off" or "false");
@@ -124,6 +124,13 @@ internal sealed class Config
         }
         return c;
     }
+
+    public static string KeyName(int key) => key is >= 0x70 and <= 0x7B ? $"F{key - 0x6F}" : ((char)key).ToString();
+
+    /// <summary>The virtual-key code of a letter, a digit or F1 to F12; 0 for anything else.</summary>
+    public static int KeyOf(string name) =>
+        name.Length == 1 && char.IsAsciiLetterOrDigit(name[0]) ? char.ToUpperInvariant(name[0])
+        : name.Length is 2 or 3 && name[0] is 'F' or 'f' && int.TryParse(name[1..], out int n) && n is >= 1 and <= 12 ? 0x6F + n : 0;
 
     /// <summary>The key of a "key = value   # comment" line and where its value is, or null for any other line.
     /// A comment only starts after whitespace, so paths with # survive.</summary>

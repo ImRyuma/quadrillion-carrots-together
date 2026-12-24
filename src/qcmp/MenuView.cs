@@ -118,6 +118,12 @@ internal static unsafe partial class Menu
     {
         try
         {
+            if (button == Il2Cpp.Target(_keyButton))
+            {
+                Emotes.Listen();
+                _lastCheckFrame = 0;
+                return true;
+            }
             var mine = _widgets[(int)_tab];
             int i = mine.FindIndex(w => w.Kind == Kind.Button && Il2Cpp.Target(w.Control) == button);
             if (i < 0) return false;

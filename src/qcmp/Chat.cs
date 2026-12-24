@@ -176,15 +176,16 @@ internal static unsafe class Chat
             SendPending();
             var net = Session.Net;
             bool inWorld = net != null && Mod.InGameplay && !panelOpen;
-            bool free = inWorld && net!.Connected && CursorLocked();
+            bool free = inWorld && net!.Connected && (CursorLocked() || Emotes.WheelOpen);
             _canOpen = free && Tweaks.ChatOn;
             Emotes.SetFree(free && !_open);
+            Emotes.PointTick(_hwnd, inWorld);
             if (_canOpen && !_hinted) { _hinted = true; Notice("Press Enter to chat."); }
             if (_open && !_field && !inWorld) Close(); // left the world, or a menu came up
             if (_open && _field && !panelOpen) Close(); // the panel went away under the address box
             // Input comes back once the Enter/Esc that closed the line is up again: the Input System reads the
             // keyboard's state when it's switched on, and a held Esc would open the pause menu.
-            bool off = _open || Emotes.PickerOpen || (_closeOnKeyUp != 0 && (GetAsyncKeyState(_closeOnKeyUp) & 0x8000) != 0);
+            bool off = _open || Emotes.WheelOpen || Emotes.Listening || (_closeOnKeyUp != 0 && (GetAsyncKeyState(_closeOnKeyUp) & 0x8000) != 0);
             if (off != _devicesOff) SetGameInput(!off);
         }
         catch (Exception e)
@@ -313,7 +314,7 @@ internal static unsafe class Chat
         if (!_open)
         {
             if (_closeOnKeyUp != 0 && msg == WM_KEYUP && key == _closeOnKeyUp) { _closeOnKeyUp = 0; return true; }
-            if (key != _closeOnKeyUp && Emotes.Key(msg, key)) return true;
+            if (key != _closeOnKeyUp && Emotes.Key(msg, key) || Emotes.Mouse(msg)) return true;
             if (msg == WM_KEYDOWN && key == VK_RETURN && _canOpen) { Open(); return true; }
             if (msg == WM_CHAR && _closeOnKeyUp != 0) return true; // the Enter/Esc that closed it, as a character
             return false;
@@ -344,7 +345,7 @@ internal static unsafe class Chat
         return false;
     }
 
-    /// <summary>The emote picker closed with this key: the game's input stays off until it's up again.</summary>
+    /// <summary>The emote wheel closed with this key: the game's input stays off until it's up again.</summary>
     public static void SwallowUntilUp(int key) => _closeOnKeyUp = key;
 
     public static void KeyForTest(int key) { Handle(WM_KEYDOWN, key); Handle(WM_KEYUP, key); }

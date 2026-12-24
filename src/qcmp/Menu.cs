@@ -51,6 +51,7 @@ internal static unsafe partial class Menu
             _visible = menu != 0;
             if (!_visible) { CloseScreen(); return; }
             PrepareScreen(inMenu ? 0 : 1, Unity.ComponentTransform(menu));
+            KeyLineTick();
             ReadScreen();
             _rows = [];
             var net = Session.Net;

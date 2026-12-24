@@ -31,12 +31,13 @@ internal static unsafe partial class Menu
             var visible = show ? VisibleLines(now) : new List<Chat.Line>();
             var emotes = show ? Emotes.BoxText() : "";
             if (emotes != _emoteText) { _emoteText = emotes; _chatRevision = -1; }
-            bool want = show && (Chat.IsOpen || visible.Count > 0 || emotes.Length > 0);
+            bool want = show && (Chat.IsOpen || visible.Count > 0 || emotes.Length > 0 || Emotes.WheelOpen);
             if (want && !Unity.Alive(Il2Cpp.Target(_chatRoot))) BuildChat();
             if (_chatRoot == 0) return;
             var root = Il2Cpp.Target(_chatRoot);
             if (!Unity.Alive(root)) return;
             if (want != _chatShown) { Unity.SetActive(root, want); _chatShown = want; }
+            WheelTick();
             if (!want || (Chat.Revision == _chatRevision && now < _chatNextRedraw)) return;
             _chatRevision = Chat.Revision;
             _chatNextRedraw = now + 250; // fading
@@ -93,7 +94,7 @@ internal static unsafe partial class Menu
             Place(ComponentRt(Il2Cpp.Target(_chatInput)), ChatX + ChatPad, ChatY, ChatW - 2 * ChatPad, InputH);
         }
 
-        // The emote picker, or a line about an interaction, in the middle.
+        // A line about an emote or an interaction, in the middle.
         Unity.SetActive(Unity.ComponentGameObject(Il2Cpp.Target(_emoteBg)), _emoteText.Length > 0);
         Unity.SetActive(Unity.ComponentGameObject(Il2Cpp.Target(_emoteBox)), _emoteText.Length > 0);
         SetText(_emoteBox, ref _emoteDrawn, _emoteText);

@@ -64,9 +64,10 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
 - Everything goes through Steam's relay network: no port forwarding, and nobody sees anyone's IP address.
 - **Chat:** press **Enter**, type, **Enter** sends (**Esc** cancels). Lines show at the bottom left for a few
   seconds, along with who joined or left. While the line is open the game ignores the keyboard and mouse.
-- **Emotes:** press **B**, then a number: wave, dance, clap, laugh, sit, sad or thumbs up. With another player in front
-  of you, also high five, pat, hug (they press **B** to agree to a high five or hug) and **Space** to give them up to 10
-  of your carrots. What they have no room for stays with you. `emote_key` in `qcmp.ini` changes the key.
+- **Emotes:** press **B** for the emote wheel, point and click (or hold **B**, point and let go): wave, thumbs up, clap,
+  laugh, dance, sit or sad. With another player in front of you, also high five, pat, hug (they press **B** to agree to a
+  high five or hug) and give them up to 10 of your carrots. What they have no room for stays with you. Change the key in
+  the game's Settings, at the bottom of the Controls tab.
 - **Versions:** everyone needs the same mod version (on the Play tab). Joining a host with another version
   says which version the host has.
 - While you play in a friend's world, saves go to `QCMP\client-save`; your own save is untouched and comes back
@@ -121,7 +122,7 @@ where you can also type values in between (with a point: `1.5`).
 | `max_players` | 2 to 17 | 17 | Players in a game you host, you included. On Steam a higher number counts from the next time you host |
 | `name_tags` | 0 or 1 | 1 | Names above the other players |
 | `chat` | 0 or 1 | 1 | In-game chat |
-| `emotes` | 0 or 1 | 1 | Emotes and interactions. At 0 there is no picker, and nobody can pat or hug you or give you carrots |
+| `emotes` | 0 or 1 | 1 | Emotes and interactions. At 0 there is no wheel, and nobody can pat or hug you or give you carrots |
 | `own_body` | 0 or 1 | 1 | Your own animal in first person: its paws on the tools, its body when you look down |
 
 - In multiplayer the **host's** gameplay options count for everyone. Friends see them in their panel but can't change

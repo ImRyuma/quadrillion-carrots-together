@@ -64,28 +64,31 @@ def test_emotes(keep: bool = False) -> bool:
         _face(h, c)
         ok &= _check(_em(h)["in_front"] == 1 and _em(c)["in_front"] == 0, "each has the other in front")
 
-        # The picker: opens and closes, the game's input is off meanwhile and comes back.
-        ok &= _check(bool(_wait(lambda: _em(c)["free"], 5)), "the client may open the picker")
-        vk = ord(key)
+        # The wheel: opens and closes, the game's input is off meanwhile and comes back.
+        ok &= _check(bool(_wait(lambda: _em(c)["free"], 5)), "the client may open the wheel")
+        vk = _em(c)["vk"]
         c.call("emote_key", vk=vk)
-        ok &= _check(bool(_wait(lambda: _em(c)["open"] and _chat(c)["input_off"], 3)), f"{key} opens the picker, the game's input is off")
-        text = _em(c)["text"]
-        ok &= _check("Wave" in text and "With host:" in text, f"it offers interactions with the host: {text!r}")
+        ok &= _check(bool(_wait(lambda: _em(c)["open"] and _chat(c)["input_off"], 3)), f"{key} opens the wheel, the game's input is off")
+        c.call("emote_point", slot=8)
+        time.sleep(0.3)
+        text = _em(c)["wheel_text"]
+        ok &= _check("Hug" in text and "with host" in text, f"it offers interactions with the host: {text!r}")
         time.sleep(0.5)
-        winshot.capture_png(winshot.main_window(cp.pid), str(qc.RUNS / "client" / "emote_picker.png"))
+        winshot.capture_png(winshot.main_window(cp.pid), str(qc.RUNS / "client" / "emote_wheel.png"))
         for close, name in ((VK_ESCAPE, "Esc"), (vk, key)):
             if not _em(c)["open"]:
                 c.call("emote_key", vk=vk)
             c.call("emote_key", vk=close)
-            ok &= _check(bool(_wait(lambda: not _em(c)["open"] and not _chat(c)["input_off"], 3)), f"{name} closes it, the input is back")
+            ok &= _check(bool(_wait(lambda: not _em(c)["open"] and not _chat(c)["input_off"] and _em(c)["free"], 3)), f"{name} closes it, the input and the mouse are back")
         c.call("emote_key", vk=vk)
-        c.call("emote_key", vk=ord("1"))
-        ok &= _check(bool(_wait(lambda: _shown(h, 1) == WAVE and _shown(c, 1) == WAVE, 3)), "1 waves, on both")
-        ok &= _check(not _em(c)["open"] and "You wave." in _em(c)["text"], "the picker closed and confirms it")
+        time.sleep(0.2)
+        c.call("emote_point", slot=0, click=True)
+        ok &= _check(bool(_wait(lambda: _shown(h, 1) == WAVE and _shown(c, 1) == WAVE, 3)), "a click on the first slice waves, on both")
+        ok &= _check(not _em(c)["open"] and "You wave." in _em(c)["text"], "the wheel closed and confirms it")
         c.call("emote_key", vk=VK_RETURN)
         time.sleep(0.3)
         c.call("emote_key", vk=vk)
-        ok &= _check(_chat(c)["open"] and not _em(c)["open"], "no picker while the chat line is open")
+        ok &= _check(_chat(c)["open"] and not _em(c)["open"], "no wheel while the chat line is open")
         c.call("emote_key", vk=VK_ESCAPE)
         _wait(lambda: not _chat(c)["open"] and not _chat(c)["input_off"], 3)
 
@@ -195,7 +198,7 @@ def test_emotes(keep: bool = False) -> bool:
             _suspend(hp.pid, False)
         c.wait_for(lambda s: (s.get("net") or {}).get("reconnects", 0) > r0 and _joined(s), "the client is back", timeout=240)
         ok &= same("after the host hung")
-        ok &= _check(bool(_wait(lambda: not _em(c)["open"] and not _chat(c)["input_off"], 5)), "the picker that was open didn't stay, the input is back")
+        ok &= _check(bool(_wait(lambda: not _em(c)["open"] and not _chat(c)["input_off"], 5)), "the wheel that was open didn't stay, the input is back")
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e}")
         ok = False
