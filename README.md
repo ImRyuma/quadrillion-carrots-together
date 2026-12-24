@@ -1,9 +1,8 @@
 # Quadrillion Carrots Together
 
 **Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends: multiplayer, characters and
-mods.** One world, one wallet, up to
-17 farm animals pulling carrots together, through Steam or by IP address. It also adds emotes, difficulty settings and a
-loader for mods.
+mods.** One world, one wallet, up to 17 farm animals pulling carrots together, through Steam or by IP address. It also
+adds emotes, difficulty settings and a loader for mods.
 
 ![Eight players in one world: cats, rabbits, wolves and lynxes, each with its own look and a tool in hand](docs/images/characters.jpg)
 
@@ -78,6 +77,9 @@ after a game update that it doesn't know, the mod says so and stays off until th
    setup isn't signed: More info > Run anyway.
 3. Start the game through Steam as usual, and press **Multiplayer** in the main menu.
 
+This version was tested with several copies of the game on one PC. A game between friends through Steam
+hasn't been tried with it yet: if something goes wrong there, please open an issue.
+
 Everyone who plays together needs the same version. Running the setup again updates the mod (your settings are kept) or
 removes it; it is in Windows' Installed apps too.
 
@@ -95,7 +97,7 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
   and **Invite friends** to open
   Steam's invite window. Your friends join the world you're in, even mid-game. **Stop hosting** ends it.
 - **Join:** accept the Steam invite (it works even if the game is closed), use "Join game" on the host in your
-  Steam friends list, or press **Join <name>** in the screen for a friend who's hosting. If you're playing your
+  Steam friends list, or press **Join \<name\>** on the screen for a friend who's hosting. If you're playing your
   own world, the screen takes you back to the main menu first (the game saves as usual).
 - Everything goes through Steam's relay network: no port forwarding, and nobody sees anyone's IP address.
 - **Chat:** press **Enter**, type, **Enter** sends (**Esc** cancels). Lines show at the bottom left for a few
