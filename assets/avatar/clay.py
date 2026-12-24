@@ -108,6 +108,17 @@ class Clay:
                 best[near[win]], t[near[win]] = d[win], a[win]
         return t
 
+    def furrow(self, p):
+        """How far each point is from the furrow between two locks."""
+        near = np.full((2, len(p)), FAR)
+        for both, lo, hi in self.sweeps:
+            i = np.flatnonzero(np.all((p > lo - 0.02) & (p < hi + 0.02), axis=1))
+            if len(i):
+                d = both(p[i])[0]
+                near[1, i] = np.minimum(near[1, i], np.maximum(near[0, i], d))
+                near[0, i] = np.minimum(near[0, i], d)
+        return near[1] - near[0]
+
     def facing(self, p, h=0.0012):
         return unit(np.stack([self.far(p + e) - self.far(p - e) for e in np.eye(3) * h], -1))
 

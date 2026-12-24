@@ -163,6 +163,7 @@ def made_of(kind):
 # the curls where its BAND lies.
 SLOTS = ["always", "hair", "coat", "outfit", "accessory"]
 TOP, FRINGE, NAPE, BAND = 1, 2, 4, 8
+WITH = 16  # times one of these: only on show when that is covered
 ALWAYS = ("always", 0xFFFF, 0)
 GROUP = ALWAYS
 PARTS = {}  # (pivot, group) -> parts
@@ -244,7 +245,7 @@ def hair(species, *strands, color="hair", n=6, per=3, cover=0, at=on_head, wisps
     with under(cover):
         for rows in strands:
             add("Head", strand([(*at(species, *q[:3]), *q[3:]) for q in rows], HEAD, color, n=n, per=per, tone=rnd.uniform(-0.05, 0.05)))
-            for side in (-1, 1) if wisps and species not in CLAY else ():
+            for side in (-1, 1) if wisps else ():
                 off, k = side * rnd.uniform(0.45, 0.8), rnd.uniform(0.40, 0.55)
                 thin = []
                 for i, q in enumerate(rows):
@@ -489,7 +490,6 @@ def head_shell(species, tilt, reach, lift, color, n=36, m=8, wave=None, crown=0.
         if k == m:
             rim = ring
     part = loft(rings, color, **kw)
-    part.shell = species, tilt, reach, lift, wave
     return part, rim
 
 
@@ -1180,8 +1180,8 @@ def on_face(face, middle, side, u, v):
     return p[0] - way * 0.001
 
 
-def clay_ears(species):
-    """Big ones, round at the tip and along the rim, hollow, with soft hair inside."""
+def clay_ears(species, bare):
+    """Big ones, round at the tip and along the rim, hollow, with soft hair inside. bare: the hairstyles that are none."""
     at = lambda t: Vector((0.162 + 0.092 * t, 0.045 - 0.006 * t, 1.300 + 0.350 * t))
     c = clay.Clay(0.004)
     front = (0.20, 3.0, 1.0)
@@ -1193,8 +1193,9 @@ def clay_ears(species):
     for x, l, lean in ((-0.044, 0.62, -0.012), (0.044, 0.78, 0.030), (0.000, 1.0, 0.012)):
         p = at(0.08) + Vector((x, -0.030, 0))
         hairs.sweep([(*p, 0.034, 0.020), (*(p + Vector((lean * 0.5, -0.014, 0.080 * l))), 0.036, 0.022), (*(p + Vector((lean * 1.6, -0.002, 0.170 * l))), 0.006, 0.006)], front, 0.006)
-    c.join(hairs, 0.006)
-    both("EarL", c.part("ear", 0.00014, [("white", lambda p: np.maximum(0.004 - hollow.far(p), 0.003 - hairs.far(p)))], ao=0.7, smooth=0.0009))
+    both("EarL", c.part("ear", 0.00014, [("white", lambda p: 0.004 - hollow.far(p))], ao=0.7, smooth=0.0009))
+    with only("hair", *bare):  # hair would cover all but the tips
+        both("EarL", hairs.part("white", 0.00014, ao=0.7, smooth=0.0009))
 
 
 def clay_tail(species):
@@ -1286,36 +1287,132 @@ def clay_crown(species):
     add("Head", c.part("fur", 0.00016, ao=0.6, tone=lambda p, t: -0.06 + 0.16 * t))
 
 
-def hair_in_clay():
-    """The hair, given lock by lock, becomes one piece: plump locks with soft furrows between them."""
-    for (pivot, group), parts in PARTS.items():
-        made = [p for p in parts if p.colors[0] == "hair" and (p.sweep or p.shell)]
-        if group[0] != "hair" or not made:
-            continue
-        c = clay.Clay(0.0055)
-        for p in made:
-            if p.shell:
-                cap_in_clay(c, *p.shell)
-            else:
-                rows, centre = p.sweep
-                c.sweep([(*q[:3], q[3] * 1.12, q[4] * (1.35 if centre else 1)) for q in rows], centre, 0.010, least=0.0075, per=3)
-        one = c.part("hair", 0.00028, ao=0.8, smooth=0.0009, tone=lambda p, t: -0.12 + 0.22 * t)
-        PARTS[pivot, group] = [one] + [p for p in parts if p not in made]
+class Hairdo:
+    """Hair as one piece of clay: a full head of it down to the hairline, big locks combed over it from a whorl or a parting,
+    each fullest before its middle and drawn out to a tip."""
+
+    def __init__(self, species, line=None, lift=0.0, top=0.0):
+        """line: the hairline, (az, el) from the front (0) to the back (180); lift: how thick the hair is, and how much
+        thicker on top. Without a line only the locks."""
+        self.species, self.clay = species, clay.Clay(0.0045)
+        if not line:
+            return
+        az, el = zip(*line)
+
+        def far(p):
+            q = p - np.array(HEAD)
+            up = np.degrees(np.arcsin(np.clip(q[:, 2] / np.maximum(np.linalg.norm(q, axis=1), 1e-9), -1, 1)))
+            inside = up - np.interp(np.degrees(np.abs(np.arctan2(q[:, 0], -q[:, 1]))), az, el)
+            off = skull_far(species, p)
+            full = (lift + top * np.clip(up / 90, 0, 1) ** 2 + 0.012) * np.sqrt(clay.ramp(-3, 34, inside)) - 0.012
+            return np.maximum(off - full, np.maximum(-0.030 - off, (-6 - inside) * 0.005))
+        size = Vector((0.40, 0.36, 0.33)) + Vector((lift + top,) * 3)
+        self.clay.add(far, HEAD - size, HEAD + size)
+
+    def lock(self, w, *points, thick=0.52, melt=0.007, root=0.5, full=0.42, centre=HEAD, tip=0.0065):
+        """w: half its width. points: (az, el, lift) over the head, then, for hair that hangs free, places."""
+        on, free = [q for q in points if len(q) == 3 and not isinstance(q, Vector)], [q for q in points if isinstance(q, Vector)]
+        ways = [(*(on_head(self.species, a, e, 1) - on_head(self.species, a, e)), out) for a, e, out in on]
+        path = []
+        for x, y, z, out in spline(ways, 5) if ways else ():
+            d = Vector((x, y, z)).normalized()
+            path.append(HEAD + skull(self.species)(d) + d * out)
+        path = [Vector(q) for q in spline([tuple(q) for q in path[::3 if free else 1] + free], 6)]
+        long = [0.0]
+        for a, b in zip(path, path[1:]):
+            long.append(long[-1] + (b - a).length)
+        n = max(6, min(16, round(long[-1] / 0.028)))
+        rows = []
+        for k in range(n + 1):
+            t = k / n
+            i = max(1, next((i for i, l in enumerate(long) if l >= t * long[-1] - 1e-9), len(path) - 1))
+            at = path[i - 1].lerp(path[i], (t * long[-1] - long[i - 1]) / max(long[i] - long[i - 1], 1e-9))
+            u = min(t / full, 1)
+            r = w * (root + (1 - root) * u * u * (3 - 2 * u)) if t < full else w * (1 - ((t - full) / (1 - full)) ** 1.9)
+            rows.append((*at, max(r, tip), max(r * thick, tip * 0.9)))
+        self.clay.sweep(rows, centre, melt, least=tip * 0.9, per=1)
+
+    def plait(self, w, *path, seen=(0, 1, 0), turns=None):
+        """A plump braid: lobes from either side, each tucked under the next. Returns where it ends."""
+        line = [Vector(q) for q in spline([tuple(q) for q in path], 8)]
+        seen = Vector(seen)
+        whole = sum((b - a).length for a, b in zip(line, line[1:]))
+        n = turns or round(whole / (w * 0.52))
+        for k in range(n):
+            t = (k + 0.5) / n
+            x = t * (len(line) - 1)
+            at, ahead = line[int(x)].lerp(line[min(int(x) + 1, len(line) - 1)], x % 1), (line[min(int(x) + 1, len(line) - 1)] - line[max(int(x) - 1, 0)]).normalized()
+            out = (seen - ahead * seen.dot(ahead)).normalized() if seen.length else (at - HEAD - ahead * (at - HEAD).dot(ahead)).normalized()
+            side, r = ahead.cross(out) * (1 if k % 2 else -1), w * (1 - 0.28 * t)
+            self.clay.sweep([(*(at + side * r * 0.50 - ahead * r * 0.80), r * 0.34, r * 0.40), (*(at + side * r * 0.56), r * 0.52, r * 0.62),
+                             (*(at - side * r * 0.10 + ahead * r * 0.80), r * 0.26, r * 0.40)], at - out, 0.003, per=3)
+        return line[-1], (line[-1] - line[-3]).normalized()
+
+    def tassel(self, at, ahead, w, long, seen=(0, 1, 0)):
+        """The end of a braid or a bunch, past its band."""
+        seen = Vector(seen)
+        side = ahead.cross(seen).normalized()
+        for x, l in ((0, 1.0), (-0.5, 0.84), (0.5, 0.88)):
+            self.lock(w * (1 if x == 0 else 0.72), at - ahead * 0.010, at + ahead * long * 0.45 * l + side * x * w * 1.1, at + ahead * long * l + side * x * w * 0.7 + seen * 0.012, thick=0.75, centre=at - seen, root=0.45, full=0.45, melt=0.004)
+
+    def falling(self, w, az, long, flick, start=52, out=0.050, **kw):
+        """A lock from the crown over the widest part of the head and freely down from there."""
+        p, away = on_head(self.species, az, -6, out), Vector((sin(rad(az)), -cos(rad(az)), 0))
+        self.lock(w, (180 + (az - 180) * 0.7, start, 0.034), (az, 20, out), p, *(p + Vector((0, 0, -long * t)) + away * (flick * t * t * t - 0.035 * t * (1 - t)) for t in (0.4, 0.75, 1.0)), full=0.6, **kw)
+
+    def done(self, cover=None, fine=1.0):
+        """Adds it, for `cover` to hide. Without that it is the hair on the head, which hats cover: under those it is cut to
+        their shape, once they are made."""
+        if cover is None:
+            HAIRDOS.append((GROUP, self))
+        with under(TOP if cover is None else cover):
+            add("Head", self.piece(self.clay, 0.00030 / fine, 0.0009 / fine))
+
+    def piece(self, c, spot, smooth):
+        height = lambda p: np.degrees(np.arcsin(np.clip(clay.unit(p - np.array(HEAD))[:, 2], -1, 1)))
+        return c.part("hair", spot, ao=0.75, smooth=smooth, tone=lambda p, t: -0.10 + 0.24 * t - 0.16 * np.exp(-c.furrow(p) / 0.006) + 0.09 * np.exp(-((height(p) - 50) / 11) ** 2))
+
+    def under_hats(self, room):
+        c = clay.Clay(0.005)
+        lo, hi = np.min([l[1] - l[3] for l in self.clay.lumps], 0), np.max([l[2] + l[3] for l in self.clay.lumps], 0)
+        c.add(lambda p: -clay.melted(-self.clay.far(p), -np.minimum(room(p), skull_far(self.species, p) - 0.012), 0.016), lo, hi)  # never down to the skin
+        c.sweeps = self.clay.sweeps
+        add("Head", self.piece(c, 0.00042, 0.0013))
 
 
-def cap_in_clay(c, species, tilt, reach, lift, wave):
-    turn = np.array(Matrix.Rotation(rad(tilt), 3, "X"))
+HAIRDOS = []  # (group, Hairdo) of the model being made
+
+
+def room_in_hats(hats):
+    """How far points are outside of the room for hair in all of these accessories. Below the brim it widens again, so that the hair
+    swells out from under it."""
+    middle, az, el = np.array((0, 0, 1.23)), np.radians(np.arange(0, 360, 4)), np.radians(np.arange(-24, 91, 3))
+    a, e = (g.ravel() for g in np.meshgrid(az, el, indexing="ij"))
+    ways, room = np.stack([np.sin(a) * np.cos(e), -np.cos(a) * np.cos(e), np.sin(e)], -1), np.full(len(a), 0.9)
+    for k in hats:
+        for p in PARTS.get(("Head", ("accessory", 1 << k, 0)), ()):
+            if len(p.verts) <= 200:  # a bow or a button
+                continue
+            tree = bvh(p)
+            for i, d in enumerate(ways.tolist()):
+                d, at, last = Vector(d), 0.0, None
+                while (hit := tree.ray_cast(Vector(middle) + d * at, d)[3]) is not None:
+                    last = at + hit
+                    at = last + 1e-4
+                if last:
+                    room[i] = min(room[i], last - 0.013)
+    apart = np.arccos(np.clip(ways @ ways.T, -1, 1))
+    room = (room + 1.1 * apart).min(1).reshape(len(az), len(el))
 
     def far(p):
-        q = (p - np.array(HEAD)) @ turn  # from the middle of the cap
-        long = np.linalg.norm(q, axis=1)
-        a = np.arctan2(q[:, 1], q[:, 0])
-        least = rad(reach) * (1 + (np.array([wave(x) for x in np.linspace(-pi, pi, 181)])[np.round((a + pi) / (2 * pi) * 180).astype(int)] if wave else 0))
-        off = skull_far(species, p) - lift
-        rim = (np.arccos(np.clip(q[:, 2] / np.maximum(long, 1e-9), -1, 1)) - least) * long
-        return -clay.melted(-off, -np.maximum(rim, -off - 0.050), 0.022)
-    size = Vector((0.40, 0.36, 0.30)) + Vector((lift,) * 3)
-    c.add(far, HEAD - size, HEAD + size, 0.010)
+        q = p - middle
+        r = np.maximum(np.linalg.norm(q, axis=1), 1e-9)
+        x = np.degrees(np.arctan2(q[:, 0], -q[:, 1])) % 360 / 4
+        y = np.clip((np.degrees(np.arcsin(np.clip(q[:, 2] / r, -1, 1))) + 24) / 3, 0, len(el) - 1.001)
+        i, j = x.astype(int) % len(az), y.astype(int)
+        u, v, i_ = x % 1, y % 1, (i + 1) % len(az)
+        return (r - ((room[i, j] * (1 - u) + room[i_, j] * u) * (1 - v) + (room[i, j + 1] * (1 - u) + room[i_, j + 1] * u) * v)) / 1.15
+    return far
 
 
 # ------------------------------------------------------------------ the eight: face and fur, then hair, then clothes
@@ -2043,48 +2140,79 @@ def red_wolf(face):
 
 
 def wolf_male_hair():
-    crown_hair("wolf", 44)
-    hair("wolf", [(-34, 66, 0.000, 0.050, 0.020), (-14, 50, 0.046, 0.082, 0.034), (12, 36, 0.050, 0.060, 0.030), (36, 24, 0.034, 0.004, 0.004)],  # a fringe swept to one side
-         [(-34, 64, 0.000, 0.046, 0.020), (-28, 46, 0.042, 0.066, 0.030), (-18, 32, 0.042, 0.046, 0.026), (0, 21, 0.026, 0.004, 0.004)],
-         [(-40, 64, 0.000, 0.046, 0.020), (-50, 46, 0.040, 0.062, 0.030), (-54, 30, 0.036, 0.044, 0.024), (-42, 14, 0.024, 0.004, 0.004)],
-         [(24, 66, 0.000, 0.046, 0.020), (44, 50, 0.040, 0.066, 0.030), (60, 34, 0.036, 0.050, 0.026), (66, 12, 0.026, 0.004, 0.004)],
-         [(-60, 60, 0.000, 0.046, 0.020), (-72, 40, 0.036, 0.056, 0.026), (-80, 20, 0.030, 0.040, 0.022), (-76, 2, 0.022, 0.004, 0.004)], cover=FRINGE)
-    hair("wolf", *([(a, 40, -0.004, 0.050, 0.014), (a, 8, 0.034, 0.072, 0.026), (a + b, e, 0.050, 0.002, 0.002)]
-                   for a, b, e in ((104, 4, -10), (128, 6, -22), (152, 6, -14), (176, 4, -28), (200, -4, -18), (226, -6, -24), (252, -6, -10))), cover=NAPE)
+    """Tousled, a big fringe swept to one side."""
+    h = Hairdo("wolf", ((0, 44), (50, 36), (78, 20), (100, -4), (130, -22), (180, -26)), 0.030, 0.034)
+    for w, a, b, e, out in ((0.066, 104, 100, -14, 0.050), (0.074, 128, 122, -30, 0.062), (0.076, 154, 150, -36, 0.060), (0.078, 180, 184, -42, 0.062),
+                            (0.076, 206, 212, -34, 0.060), (0.074, 232, 240, -30, 0.062), (0.066, 256, 262, -14, 0.050)):  # down the back
+        h.lock(w, (180 + (a - 180) * 0.7, 52, 0.030), (a, 18, 0.046), (a, -8, 0.044), (b, e, out))
+    for w, a, b, e, out in ((0.066, 92, 104, 12, 0.076), (0.070, 122, 134, 0, 0.082), (0.072, 156, 166, -8, 0.084), (0.072, 192, 200, -4, 0.084), (0.070, 228, 232, -2, 0.082), (0.066, 266, 262, 12, 0.076)):  # over them, out of the whorl
+        h.lock(w, (a - 34, 80, 0.052), (a - 10, 54, 0.066), (a, 34, 0.068), (b, e, out))
+    h.lock(0.052, (-40, 72, 0.045), (-66, 52, 0.055), (-76, 28, 0.046), (-70, 3, 0.042))  # the temples
+    h.lock(0.052, (30, 74, 0.045), (62, 54, 0.055), (74, 30, 0.046), (72, 4, 0.042))
+    h.lock(0.058, (-34, 74, 0.050), (-52, 54, 0.064), (-54, 34, 0.054), (-40, 16, 0.040))  # the fringe
+    h.lock(0.056, (-34, 70, 0.050), (-26, 50, 0.066), (-14, 34, 0.058), (6, 19, 0.040))
+    h.lock(0.070, (-38, 76, 0.052), (-8, 60, 0.078), (24, 42, 0.074), (52, 20, 0.048))
+    h.done()
 
 
 def wolf_mane():
     """Long, thick and wild, down past the neck."""
-    add("Head", head_shell("wolf", -36, 88, 0.014, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
-    crown_hair("wolf", 46, 0.012)
-    hair("wolf", [(4, 62, 0.004, 0.034, 0.014), (20, 50, 0.020, 0.056, 0.020), (46, 36, 0.014, 0.052, 0.018), (66, 14, 0.020, 0.002, 0.002)],
-         [(-4, 62, 0.004, 0.034, 0.014), (-22, 50, 0.020, 0.056, 0.020), (-48, 36, 0.014, 0.052, 0.018), (-66, 14, 0.020, 0.002, 0.002)],
-         [(2, 60, 0.004, 0.026, 0.014), (12, 44, 0.018, 0.036, 0.018), (22, 28, 0.014, 0.002, 0.002)], cover=FRINGE)
-    falling("wolf", (94, 0.20, 0.060), (-94, 0.20, 0.060), cover=0, w=0.058)
-    falling("wolf", *((a, 0.27 + 0.05 * (k % 2), 0.060) for k, a in enumerate((102, 122, 142, 161, 180, 199, 218, 238, 258))))
+    h = Hairdo("wolf", ((0, 46), (45, 38), (75, 16), (100, -10), (180, -40)), 0.034, 0.036)
+    for k, a in enumerate((100, 126, 153, 180, 207, 234, 260)):
+        h.falling(0.080, a, (0.24, 0.30, 0.28, 0.32, 0.28, 0.30, 0.24)[k], (0.06, 0.04, 0.05, 0.04, 0.05, 0.04, 0.06)[k], out=0.044)
+    for k, a in enumerate((110, 139, 167, 194, 222, 250)):  # a shorter layer over it
+        h.falling(0.068, a, (0.13, 0.17, 0.14, 0.18, 0.14, 0.16)[k], 0.050, start=70, out=0.078)
+    for s_ in (-1, 1):  # parted, thrown back at the sides
+        h.lock(0.058, (s_ * 4, 74, 0.050), (s_ * 34, 60, 0.076), (s_ * 58, 42, 0.066), (s_ * 78, 18, 0.056), (s_ * 84, -8, 0.070))
+        h.lock(0.048, (s_ * 2, 70, 0.048), (s_ * 22, 52, 0.072), (s_ * 42, 34, 0.060), (s_ * 56, 14, 0.044))
+    h.lock(0.044, (6, 70, 0.048), (-4, 52, 0.068), (-14, 37, 0.058), (-8, 22, 0.038))
+    h.lock(0.036, (8, 68, 0.048), (14, 50, 0.064), (16, 37, 0.052), (26, 26, 0.036))
+    h.done()
 
 
 def wolf_spikes():
     """Big spikes swept up and back."""
-    add("Head", head_shell("wolf", -22, 64, 0.014, "hair", wave=lambda a: 0.16 * max(0, sin(a)), ao=0.5)[0])
-    for along, sides, up, lean, cover in ((46, (-40, -20, 0, 20, 40), 0.120, 0.110, TOP), (66, (-26, -9, 9, 26), 0.165, 0.080, TOP), (90, (-20, 0, 20), 0.170, 0.095, TOP),
-                                          (112, (-46, -28, -9, 9, 28, 46), 0.160, 0.110, TOP), (136, (-56, -36, -12, 12, 36, 56), 0.130, 0.120, TOP), (158, (-50, -25, 0, 25, 50), 0.090, 0.110, NAPE)):
+    h = Hairdo("wolf", ((0, 40), (50, 34), (78, 26), (100, 0), (130, -14), (180, -20)), 0.022, 0.020)
+    for along, sides, up, lean, w in ((172, (-44, -15, 15, 44), 0.080, 0.150, 0.066), (150, (-58, -30, 0, 30, 58), 0.110, 0.150, 0.070), (124, (-50, -17, 17, 50), 0.150, 0.140, 0.074),
+                                      (96, (-26, 0, 26), 0.185, 0.130, 0.076), (68, (-32, -11, 11, 32), 0.175, 0.090, 0.068), (50, (-46, -23, 0, 23, 46), 0.115, 0.075, 0.058)):
         for k, side in enumerate(sides):
-            base, ahead = over_head("wolf", side, along, -0.012), (over_head("wolf", side, along + 1) - over_head("wolf", side, along - 1)).normalized()
-            out, high = (base - HEAD).normalized(), up * (1.10 if k % 2 else 0.95)
-            with under(cover):
-                add("Head", strand([(*(base - ahead * 0.030), 0.060, 0.030), (*(base + out * high * 0.34 + ahead * lean * 0.10), 0.056, 0.042), (*(base + out * high * 0.72 + ahead * lean * 0.5), 0.034, 0.026), (*(base + out * high + ahead * lean), 0.001, 0.001)], base - ahead, "hair", n=6, per=2))
+            base, ahead = over_head("wolf", side, along, 0.0), (over_head("wolf", side * 1.1, along + 6) - over_head("wolf", side, along)).normalized()
+            out, high = (base - HEAD).normalized(), up * (1.12 if k % 2 else 0.95)
+            h.lock(w, base - ahead * 0.010 - out * 0.055, base + out * high * 0.30 + ahead * lean * 0.02, base + out * high * 0.72 + ahead * lean * 0.36, base + out * high + ahead * lean, thick=0.72, root=1.0, full=0.12, centre=base - ahead * 2, melt=0.014)
+    h.done()
+
+
+def back(side, along, out):
+    """As over_head, for a lock of a Hairdo."""
+    b, a = rad(side), rad(along)
+    x, y, z = sin(b), -cos(b) * cos(a), cos(b) * sin(a)
+    return math.degrees(math.atan2(x, -y)), math.degrees(math.asin(z)), out
 
 
 def wolf_braid():
-    """Combed straight back into one braid behind."""
-    add("Head", head_shell("wolf", -28, 76, 0.020, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
-    hair("wolf", *([(b, 46 + abs(b) * 0.2, -0.004, 0.030, 0.010), (b, 58, 0.024, 0.044, 0.020), (b * 0.95, 92, 0.028, 0.050, 0.020), (b * 0.8, 130, 0.030, 0.046, 0.020), (b * 0.3, 172, 0.030, 0.020, 0.018)]
-                   for b in (-36, -24, -12, 0, 12, 24, 36)), at=over_head, cover=TOP)
-    for s in (-1, 1):
-        combed_to("wolf", (s * 178, 4), ((s * 74, 24), (s * 96, 8), (s * 118, -6), (s * 142, -16)))
-    with under(NAPE):
-        plait([(0, 0.312, 1.215), (0, 0.345, 1.150), (0, 0.345, 1.070), (0, 0.335, 0.990), (0, 0.335, 0.900)], 1, (0, 1))
+    """Combed back into one braid behind, a few strands left out."""
+    h = Hairdo("wolf", ((0, 44), (45, 37), (75, 22), (100, -6), (140, -20), (180, -24)), 0.042, 0.014)
+    for b in (-50, -33, -16, 0, 16, 33, 50):
+        h.lock(0.056, back(b * 1.05, 46 + abs(b) * 0.2, 0.004), back(b * 1.08, 70, 0.035), back(b, 100, 0.038), back(b * 0.72, 140, 0.036), back(b * 0.12, 178, 0.042), root=0.5, tip=0.02, thick=0.44, melt=0.009)
+    for s_ in (-1, 1):
+        h.lock(0.054, (s_ * 74, 28, -0.004), (s_ * 98, 16, 0.026), (s_ * 130, 6, 0.030), (s_ * 172, 0, 0.042), root=0.4, tip=0.02, thick=0.44, melt=0.009)
+        h.lock(0.050, (s_ * 98, 2, -0.004), (s_ * 126, -7, 0.024), (s_ * 172, -8, 0.040), root=0.4, tip=0.02, thick=0.44, melt=0.009)
+        h.lock(0.034, (s_ * 12, 58, 0.040), (s_ * 34, 46, 0.066), (s_ * 54, 28, 0.052), (s_ * 62, 6, 0.040))
+    h.lock(0.030, (-6, 56, 0.040), (-14, 44, 0.062), (-10, 28, 0.042))
+    h.done()
+    braided("wolf", 0.068, [(0, 0.335, 1.235), (0, 0.372, 1.165), (0, 0.372, 1.080), (0, 0.360, 1.000), (0, 0.356, 0.955)], (0, 1, 0), 0.095)
+
+
+def braided(species, w, path, seen, long):
+    """A braid with its band, bow and end."""
+    h = Hairdo(species)
+    end, ahead = h.plait(w, *path, seen=seen)
+    h.tassel(end, ahead, w * 0.78, long, seen)
+    h.done(0, 0.8)
+    seen = Vector(seen).normalized()
+    with made_of("all plain"):
+        add("Head", ball(end + ahead * 0.006, (w * 0.62, w * 0.62, 0.014), 18, 8, "player2", rot=facing((0, 0, 0), ahead).to_3x3()))
+        add("Head", *bow(facing(end + ahead * 0.004 + seen * w * 0.60, seen), 0.80, "player2"))
 
 
 def checked_shirt():
@@ -2106,53 +2234,77 @@ def checked_shirt():
 
 
 def wolf_female_hair():
-    add("Head", head_shell("wolf", -22, 70, 0.018, "hair", wave=lambda a: 0.80 * max(0, sin(a) + 0.1), ao=0.5)[0])
-    hair("wolf", [(-24, 66, 0.012, 0.036, 0.014), (-2, 52, 0.040, 0.062, 0.026), (26, 38, 0.036, 0.052, 0.024), (52, 24, 0.018, 0.002, 0.002)],  # swept to the side of the plait
-         [(-26, 64, 0.012, 0.034, 0.014), (-10, 46, 0.036, 0.050, 0.024), (10, 32, 0.028, 0.036, 0.020), (26, 24, 0.014, 0.002, 0.002)],
-         [(-30, 64, 0.012, 0.034, 0.014), (-32, 48, 0.036, 0.050, 0.024), (-44, 34, 0.030, 0.040, 0.020), (-58, 18, 0.018, 0.002, 0.002)],
-         [(-26, 62, 0.012, 0.028, 0.014), (-22, 46, 0.032, 0.038, 0.020), (-24, 32, 0.024, 0.026, 0.016), (-18, 24, 0.012, 0.002, 0.002)])
-    hair("wolf", *([(a, 58, 0.012, 0.040, 0.016), (a + b * 0.4, 28, 0.030, 0.070, 0.028), (a + b * 0.8, -6, 0.036, 0.074, 0.030), (a + b, e - 6, 0.030, 0.004, 0.004)]  # combed over to it
-                   for a, b, e in ((-92, -20, -34), (-114, -32, -44), (-138, -46, -50), (-162, -56, -50), (174, -58, -46), (150, -48, -40), (126, -32, -30), (100, -16, -22))))
-    hair("wolf", [(-66, 58, 0.012, 0.046, 0.018), (-73, 38, 0.034, 0.064, 0.028), (-79, 20, 0.036, 0.046, 0.026), (-80, 4, 0.030, 0.004, 0.004)])  # ends above the cheek
-    plait([(0.292, 0.060, 1.13), (0.345, 0.000, 1.085), (0.345, -0.075, 1.035), (0.300, -0.160, 0.990), (0.235, -0.235, 0.955)])  # ends above the arm
+    """Combed over to one side into a plait in front of the shoulder, the fringe with it."""
+    h = Hairdo("wolf", ((0, 46), (45, 38), (75, 18), (100, -14), (140, -38), (180, -44)), 0.034, 0.028)
+    for k, (a, b, e, w) in enumerate(((-88, -14, -30, 0.066), (-108, -30, -42, 0.074), (-134, -48, -50, 0.078), (-160, -64, -52, 0.080), (174, -62, -48, 0.080), (150, -46, -40, 0.078), (126, -28, -32, 0.072), (102, -10, -26, 0.062))):
+        up = 0.012 * (k % 2)  # one over the next
+        h.lock(w, (a - b * 0.5, 66, 0.040 + up), (a, 40, 0.052 + up), (a + b * 0.35, 8, 0.052 + up), (a + b * 0.75, -20, 0.046 + up), (a + b, e, 0.038 + up))
+    h.lock(0.052, (-30, 74, 0.046), (-60, 56, 0.062), (-74, 32, 0.052), (-72, 4, 0.042))
+    h.lock(0.054, (28, 72, 0.046), (60, 54, 0.060), (76, 28, 0.050), (80, 2, 0.044))
+    h.lock(0.046, (-30, 74, 0.048), (-44, 54, 0.066), (-50, 36, 0.054), (-42, 20, 0.038))
+    h.lock(0.054, (-32, 72, 0.048), (-22, 52, 0.070), (-10, 38, 0.060), (8, 25, 0.040))
+    h.lock(0.066, (-34, 76, 0.050), (-4, 60, 0.078), (28, 44, 0.072), (56, 22, 0.046))
+    h.done()
+    braided("wolf", 0.056, [(0.262, 0.080, 1.115), (0.335, 0.020, 1.080), (0.360, -0.070, 1.035), (0.335, -0.165, 0.985), (0.295, -0.235, 0.930)], (0.6, -0.8, 0.25), 0.085)
 
 
 def wolf_cut():
-    """Layered and shaggy, short above, longer and flicked out at the neck."""
-    add("Head", head_shell("wolf", -38, 90, 0.012, "hair", wave=lambda a: 0.14 * max(0, sin(a)), ao=0.5)[0])
-    hair("wolf", *([(a * 0.4, 68, 0.006, 0.030, 0.012), (a * 0.8, 50, 0.036, 0.046, 0.024), (a, e, 0.020, 0.002, 0.002)] for a, e in ((-52, 14), (-34, 25), (-16, 20), (3, 27), (20, 19), (37, 25), (54, 13))))
-    for a0, a1, m, rows, cover in ((76, 284, 9, ((62, 0.004, 0.020, 0.010), (38, 0.044, 0.066, 0.026), (14, 0.062, 0.002, 0.002)), TOP),
-                                   (96, 264, 9, ((36, 0.004, 0.030, 0.012), (8, 0.042, 0.066, 0.026), (-18, 0.072, 0.002, 0.002)), NAPE), (104, 256, 8, ((4, 0.000, 0.030, 0.012), (-28, 0.036, 0.062, 0.026), (-54, 0.110, 0.002, 0.002)), NAPE)):
-        for k in range(m):
-            a = a0 + (a1 - a0) * k / (m - 1)
-            hair("wolf", [(a, el - 5 * (k % 2) * (el < 30) + 20 * (el < -50 and abs(a - 180) > 45), lift, w, h) for el, lift, w, h in rows], cover=cover)
+    """Layered and shaggy, full above, longer and flicked out at the neck."""
+    h = Hairdo("wolf", ((0, 46), (45, 38), (75, 16), (100, -12), (180, -40)), 0.034, 0.044)
+    for k, a in enumerate((102, 128, 154, 180, 206, 232, 258)):  # the neck
+        h.falling(0.062, a, (0.10, 0.15, 0.17, 0.18, 0.17, 0.15, 0.10)[k], 0.13, start=30, out=0.034)
+    for k, a in enumerate((96, 124, 152, 180, 208, 236, 264)):
+        h.lock(0.074, (180 + (a - 180) * 0.7, 66, 0.056), (a, 38, 0.070), (a, 14, 0.066), (a + (4, 5, 4, 0, -4, -5, -4)[k], -14, 0.104))
+    for k, a in enumerate((84, 110, 138, 166, 194, 222, 250, 276)):
+        h.lock(0.068, (a + 10, 82, 0.066), (a, 60, 0.086), (a, 42, 0.084), (a, 20, 0.118))
+    for s_ in (-1, 1):
+        h.lock(0.048, (s_ * 26, 74, 0.060), (s_ * 58, 56, 0.076), (s_ * 72, 32, 0.060), (s_ * 74, 0, 0.058))
+        h.lock(0.044, (s_ * 18, 74, 0.060), (s_ * 40, 54, 0.080), (s_ * 50, 36, 0.064), (s_ * 52, 14, 0.044))
+    for a, b, e, w in ((-16, -28, 22, 0.044), (2, -6, 25, 0.046), (18, 18, 22, 0.044)):
+        h.lock(w, (a, 74, 0.060), (a, 56, 0.084), (b, 40, 0.070), (b * 0.8, e, 0.044))
+    h.done()
 
 
 def wolf_ponytail():
     """A high ponytail with a long parted fringe."""
-    add("Head", head_shell("wolf", -36, 86, 0.012, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
-    for s in (-1, 1):
-        hair("wolf", [(s * 2, 66, 0.004, 0.030, 0.012), (s * 18, 52, 0.034, 0.052, 0.024), (s * 44, 36, 0.034, 0.046, 0.022), (s * 66, 6, 0.030, 0.030, 0.018), (s * 72, -22, 0.030, 0.002, 0.002)],
-             [(s * 2, 62, 0.004, 0.022, 0.012), (s * 10, 46, 0.026, 0.032, 0.018), (s * 24, 28, 0.014, 0.002, 0.002)])
-        combed_to("wolf", (s * 177, 46), ((s * 62, 34), (s * 80, 16), (s * 98, -4), (s * 120, -22), (s * 148, -34), (s * 174, -36)))
-    knot = on_head("wolf", 180, 46, 0.056)
-    with under(TOP):
-        add("Head", ball(knot, (0.050, 0.044, 0.048), 12, 8, "player2"))
-        for x, l, w in ((0.0, 1.0, 0.070), (-0.052, 0.92, 0.060), (0.052, 0.95, 0.060), (-0.026, 0.78, 0.052), (0.030, 0.72, 0.050)):
-            add("Head", strand([(*(knot + Vector((x * 0.3, 0.012, 0.010))), 0.022, 0.018), (*(knot + Vector((x * 0.9, 0.100, 0.030))), w, 0.040), (*(knot + Vector((x * 1.4, 0.150, -0.110 * l))), w * 1.05, 0.040), (*(knot + Vector((x * 1.3, 0.130, -0.290 * l))), w * 0.7, 0.028), (*(knot + Vector((x * 0.7, 0.160, -0.420 * l))), 0.001, 0.001)],
-                               knot + Vector((0, -0.4, -0.2)), "hair", n=6, per=3))
+    h = Hairdo("wolf", ((0, 44), (45, 37), (75, 22), (100, -8), (140, -34), (180, -40)), 0.042, 0.010)
+    for a, e in ((62, 38), (84, 24), (102, 2), (124, -18), (150, -30), (180, -34), (210, -30), (236, -18), (258, 2), (276, 24), (298, 38)):  # all up to the knot
+        way = lambda t: on_head("wolf", a, e, 1).lerp(on_head("wolf", 180, 50, 1), t) - HEAD
+        h.lock(0.058, (a, e, 0.000), *((math.degrees(math.atan2(d.x, -d.y)), math.degrees(math.asin(d.normalized().z)), out) for d, out in ((way(0.3), 0.032), (way(0.62), 0.038), (way(0.97), 0.036))), root=0.5, full=0.5, tip=0.018, thick=0.44, melt=0.009)
+    for b in (-20, 0, 20):
+        h.lock(0.054, back(b, 46, 0.004), back(b * 1.1, 70, 0.034), back(b * 0.8, 104, 0.037), back(b * 0.1, 128, 0.036), root=0.5, tip=0.018, thick=0.44, melt=0.009)
+    for s_ in (-1, 1):
+        h.lock(0.050, (s_ * 4, 64, 0.034), (s_ * 28, 52, 0.066), (s_ * 54, 34, 0.058), (s_ * 70, 8, 0.048), (s_ * 70, -20, 0.058))
+        h.lock(0.040, (s_ * 3, 62, 0.034), (s_ * 18, 48, 0.062), (s_ * 32, 34, 0.052), (s_ * 38, 18, 0.036))
+    h.lock(0.032, (2, 62, 0.034), (-4, 46, 0.058), (-10, 32, 0.044), (-4, 24, 0.034))
+    h.done()
+    knot, tail = on_head("wolf", 180, 50, 0.070), Hairdo("wolf")
+    for x, l, w in ((0.0, 1.0, 0.076), (-0.060, 0.90, 0.060), (0.060, 0.94, 0.060), (-0.030, 0.72, 0.056), (0.034, 0.66, 0.054)):
+        near = 0.020 if l < 0.8 else 0.0
+        tail.lock(w, knot + Vector((x * 0.2, -0.010, 0.0)), knot + Vector((x * 0.7, 0.070 + near, 0.045)), knot + Vector((x * 1.3, 0.140 + near, -0.030)), knot + Vector((x * 1.5, 0.150 + near, -0.190 * l)), knot + Vector((x * 1.2, 0.120 + near, -0.330 * l)), knot + Vector((x * 0.4 - 0.030, 0.165 + near, -0.460 * l)),
+                  thick=0.62, root=0.35, full=0.45, centre=knot + Vector((0, -0.3, -0.25)))
+    tail.done(TOP)
+    with under(TOP), made_of("all plain"):
+        add("Head", ball(knot + Vector((0, 0.004, 0.004)), (0.040, 0.040, 0.020), 20, 10, "player2", rot=facing((0, 0, 0), (0, 0.8, 0.6)).to_3x3()))
 
 
 def wolf_crown_braid():
     """A braid laid around the head like a crown, a few strands left out."""
-    add("Head", head_shell("wolf", -36, 86, 0.012, "hair", wave=lambda a: 0.12 * max(0, sin(a)), ao=0.5)[0])
-    for s in (-1, 1):
-        hair("wolf", [(s * 6, 58, 0.004, 0.026, 0.012), (s * 24, 44, 0.026, 0.040, 0.020), (s * 48, 26, 0.020, 0.030, 0.016), (s * 62, -8, 0.022, 0.002, 0.002)])
-        combed_to("wolf", (s * 170, 40), ((s * 78, 20), (s * 98, 0), (s * 120, -18), (s * 148, -30), (s * 175, -34)))
-    ring = [on_head("wolf", a, 50 - 14 * (1 - cos(rad(a))) / 2, 0.036) for a in range(-176, 177, 32)]
+    h = Hairdo("wolf", ((0, 44), (45, 37), (75, 20), (100, -10), (140, -36), (180, -42)), 0.046, 0.008)
+    for a in range(0, 360, 40):  # out of the whorl, under the braid
+        h.lock(0.060, (a + 40, 86, 0.034), (a + 18, 68, 0.038), (a, 44, 0.034), root=0.6, tip=0.02, thick=0.44, melt=0.009)
+    for a, e in ((96, -4), (120, -22), (148, -34), (180, -38), (212, -34), (240, -22), (264, -4)):  # up into it from the neck
+        h.lock(0.070, (180 + (a - 180) * 0.94, e, 0.000), (a, (e + 10) / 2, 0.036), (180 + (a - 180) * 0.94, 36, 0.034), root=0.5, full=0.5, tip=0.03, thick=0.44, melt=0.009)
+    for s_ in (-1, 1):
+        h.lock(0.044, (s_ * 8, 60, 0.030), (s_ * 28, 48, 0.060), (s_ * 50, 32, 0.054), (s_ * 66, 8, 0.046), (s_ * 66, -18, 0.054))
+        h.lock(0.034, (s_ * 6, 58, 0.030), (s_ * 18, 46, 0.056), (s_ * 28, 33, 0.046), (s_ * 34, 20, 0.034))
+    h.done()
+    ring = [on_head("wolf", a, 53 - 14 * (1 - cos(rad(a))) / 2, 0.052) for a in range(-180, 181, 20)]
+    braid = Hairdo("wolf")
+    braid.plait(0.060, *ring, seen=(0, 0, 0))
+    braid.done(TOP, 0.7)
     with under(TOP):
-        plait([tuple(p) for p in ring], tied=False)
-        for k in (2, 4, 7, 9):
+        for k in (2, 7, 11, 16):
             out = (ring[k] - HEAD).normalized()
             add("Head", *daisy(ring[k] + out * 0.034, out, 0.038, k))
 
@@ -2714,10 +2866,17 @@ def headscarf(species, room, n=36, m=8):
     stitched("Head", row, [(p - HEAD).cross(row[(i + 1) % n] - p) .cross(p - HEAD).cross(p - HEAD) for i, p in enumerate(row)], "player2", closed=True)
 
 
+BAND_ON = None  # the hair a wreath is being laid on
+
+
 def head_band(species, room):
     """A ring of points around the head where a wreath sits, just behind the fringe."""
     tilt = Matrix.Rotation(rad(6), 3, "X")
     ring = [tilt @ Vector((sin(rad(40)) * cos(a), sin(rad(40)) * sin(a), cos(rad(40)))) for a in (2 * pi * k / 36 for k in range(36))]
+    if BAND_ON:
+        r = [1 - (BAND_ON.ray_cast(HEAD + d, -d)[3] or 0.7) for d in ring]
+        r = [max(r[k - 1], r[k], r[(k + 1) % 36]) for k in range(36)]
+        return [HEAD + d * (sum(r[(k + i) % 36] for i in range(-2, 3)) / 5 + 0.002) for k, d in enumerate(ring)]
     return [HEAD + skull(species)(d) + d * (0.040 + max(0, room - 0.036)) for d in ring]
 
 
@@ -2825,13 +2984,6 @@ def round_glasses(species, face):
 def crown_hair(species, down, lift=0.0):
     """The top of a head whose hat came off: a whorl of locks down to where the fringe starts."""
     add("Head", head_shell(species, -12, 90 - down, 0.018, "hair", ao=0.5)[0])  # seen below the smaller hats
-    if species in CLAY:
-        for k in range(9):
-            a, e = 40 * k + 12, down - 4 - 9 * (k % 2)
-            with under(TOP):
-                add("Head", strand([(*on_head(species, *q[:3]), *q[3:]) for q in ((a + 34, 88, 0.036 + lift, 0.040, 0.020), (a + 18, 68, 0.044 + lift, 0.078, 0.032),
-                                    (a + 4, (68 + e) / 2, 0.044 + lift, 0.080, 0.034), (a - 8, e, 0.030 + lift * 0.8, 0.004, 0.004))], HEAD, "hair"))
-        return
     for k in range(13):
         a = 360 * k / 13 + 8
         e = down - 9 - 5 * (k % 3)
@@ -2944,6 +3096,7 @@ def model(index):
     features, hairs, coats, outfits, accessories = CAST[index]
     ears, tail, coat_, fur = SPECIES[species]
     PARTS.clear()
+    HAIRDOS.clear()
     global IN_CLAY
     IN_CLAY = in_clay = species in CLAY
     shapes.FINE = 1.6 if in_clay else 1.0
@@ -2953,7 +3106,7 @@ def model(index):
     neck(species)
     clay_tail(species) if in_clay else tail()
     clay_eyes(lump, species, index % 2 == 1) if in_clay else eyes(face, species, index % 2 == 1)
-    clay_ears(species) if in_clay else ears(index % 2 == 0)
+    clay_ears(species, [k for k, (make, _) in enumerate(hairs) if not make]) if in_clay else ears(index % 2 == 0)
     if features:
         features(face)
     if in_clay:
@@ -2971,8 +3124,6 @@ def model(index):
         with only("hair", k):
             if make:
                 make()
-    if in_clay:
-        hair_in_clay()
     with only("outfit", *(k for k, (_, bare) in enumerate(outfits) if bare)):
         (clay_feet if in_clay else bare_feet)(species)
         if species == "lynx":
@@ -2984,10 +3135,27 @@ def model(index):
     for k, name in enumerate(accessories):
         cover, make = hats(index, species, face)[name]
         covers.append(cover)
+        if in_clay and cover == BAND:
+            for h in range(len(hairs)):
+                global BAND_ON
+                BAND_ON = bvh(*(p for (pivot, g), ps in PARTS.items() if pivot == "Head" and (g[0] == "always" or g[:2] == ("hair", 1 << h)) for p in ps))
+                with only("hair", h), under(BAND * WITH):
+                    make()
+            BAND_ON = None
+            continue
         with only("accessory", k):
             if make:
                 make()
-    tuck_in(covers)
+    if in_clay:
+        caps = [k for k, cover in enumerate(covers) if cover & TOP and cover & FRINGE]  # their peak takes the room of the fringe
+        others = [k for k, cover in enumerate(covers) if cover & TOP and not cover & FRINGE]
+        for worn, shown in ((others, TOP * WITH | FRINGE), (caps, FRINGE * WITH)):
+            room = room_in_hats(worn)
+            for (_, which, _), h in HAIRDOS if worn else ():
+                with only("hair", *(k for k in range(len(hairs)) if which >> k & 1)), under(shown):
+                    h.under_hats(room)
+    else:
+        tuck_in(covers)
     return species, covers
 
 
@@ -3011,7 +3179,7 @@ def tuck_in(covers):
                 continue
             for v in (v for p in parts for v in p.verts):
                 d = (v - middle).normalized()
-                edge = far(d) - (0.012 if IN_CLAY else 0.007)
+                edge = far(d) - 0.007
                 if edge < 0 or (v - middle).length < edge:
                     continue
                 side = Vector((0, 0, 1)).cross(d).normalized() * step
@@ -3284,7 +3452,7 @@ def build(index, cache):
 def shows(piece, covers, hair=0, coat=0, outfit=0, accessory=0):
     """As Look.Shows in src/qcmp/Look.cs."""
     _, _, _, slot, options, hides, _ = piece
-    return options >> (0, hair, coat, outfit, accessory)[slot] & 1 and not hides & covers[accessory]
+    return options >> (0, hair, coat, outfit, accessory)[slot] & 1 and not hides & 15 & covers[accessory] and (hides < 16 or hides >> 4 & covers[accessory])
 
 
 def rooms(together):
@@ -3315,7 +3483,7 @@ def main():
     """avatars.bin, zlib-compressed, little endian: u8 palette width, u8 height, u16 texture size, u8 models, u16 meshes;
     u8 colour rows, their names from the bottom of the palette up; u8 materials and their names; the meshes (packed), each
     stored once; then for each model its palette (RGB24), f32 height, u8 joints with (name, parent, f32x3 place under the parent), u8 accessories with what each covers
-    (u8), u8 pieces with (u8 joint, u16 mesh, u8 1 = its mirror image, u8 slot, u16 options, u8 what hides it, f32 how high
+    (u8), u8 pieces with (u8 joint, u16 mesh, u8 1 = its mirror image, u8 slot, u16 options, u8 what hides it and, times 16, what it only shows with, f32 how high
     above the neck a hand lies on it, 0 = not on top of the head). Texts have a u8 length.
 
     Each species is built by a Blender of its own, all at the same time. `-- cat` rebuilds only the cat and takes the others

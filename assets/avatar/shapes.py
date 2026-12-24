@@ -19,7 +19,6 @@ class Part:
         self.kind = None   # what it is made of, if its colour doesn't say
         self.pooled = False  # so many alike that those with about the same tone share their place in the texture
         self.charts = None   # by face, the patch of the unrolled part it is on, for one made of clay: finished as it is
-        self.sweep = self.shell = None  # how a lock or a cap of hair was made, for making it of clay
 
 
 FINE = 1.0
@@ -108,7 +107,6 @@ def tube(path, n, color, flat=1.0, creases=None, **kw):
         up = d.cross(side)
         rings.append([p + path[i][3] * (side * math.cos(2 * math.pi * j / n) + up * flat * math.sin(2 * math.pi * j / n)) for j in range(n)])
     part = loft(creased(rings, **creases) if creases else rings, color, **kw)
-    part.sweep = [(*p[:3], p[3], p[3]) for p in path], None
     return part
 
 
@@ -320,7 +318,7 @@ def strand(rows, centre, color, n=6, per=2, tones=(-0.20, 0.10), **kw):
     """A thick lock of hair along (x, y, z, half width, half thickness), with a groove along it; its flat side faces the
     centre."""
     groove, n = (0.30, 9) if n == 6 else (0, n)
-    given, rows, centre = rows, spline(rows, per), Vector(centre)
+    rows, centre = spline(rows, per), Vector(centre)
     pts, rings, shade = [Vector(q[:3]) for q in rows], [], []
     for i, p in enumerate(pts):
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
@@ -339,7 +337,6 @@ def strand(rows, centre, color, n=6, per=2, tones=(-0.20, 0.10), **kw):
     kw.setdefault("ao", 0.45)
     part = loft(rings, color, grad=0, **kw)
     part.tones = shade + [tones[0], tones[1]]
-    part.sweep = given, centre
     return part
 
 

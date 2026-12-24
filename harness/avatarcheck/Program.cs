@@ -72,6 +72,10 @@ for (int id = 0; id < data.Animals.Length; id++)
     foreach (var (slot, listed) in new[] { (1, Look.Hairs(model)), (2, Look.Coats(model)), (3, Look.Outfits(model)), (4, Look.Accessories(model)) })
     {
         int made = look.Pieces.Where(p => p.Slot == slot).Aggregate(0, (all, p) => all | p.Options);
+        // A wreath is made for each hairstyle, as a piece of hair that only shows with it.
+        int hairs = look.Pieces.Where(p => p.Slot == 1 && p.Under >> 4 == 8).Aggregate(0, (all, p) => all | p.Options);
+        if (slot == 4 && hairs == (1 << Look.Hairs(model).Length) - 1)
+            made |= look.Covers.Select((c, k) => c == 8 ? 1 << k : 0).Sum();
         bool match = made < 1 << listed.Length && listed.Select((n, k) => (made >> k & 1) != 0 || n == "None" || slot == 2).All(x => x);
         Check(match, $"model {id}: {string.Join(", ", listed)}");
     }

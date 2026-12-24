@@ -74,7 +74,8 @@ internal record struct Look
     public readonly bool Shows(in AvatarData.Piece piece, byte[] covers)
     {
         int option = piece.Slot switch { 1 => Hair, 2 => Coat, 3 => Outfit, 4 => Accessory, _ => 0 };
-        return (piece.Options >> option & 1) != 0 && (piece.Under & covers[Accessory]) == 0;
+        int covered = covers[Accessory], only = piece.Under >> 4;
+        return (piece.Options >> option & 1) != 0 && (piece.Under & 15 & covered) == 0 && (only == 0 || (only & covered) != 0);
     }
 
     // ---------------------------------------------------------------- colours

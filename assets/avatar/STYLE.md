@@ -19,6 +19,9 @@ arm with its paw, a leg with its foot, the tail, an ear, a whole hairstyle, a bo
 shape (soft volumes that melt into one another) and makes its mesh from that:
 
 - few large locks with soft tips and soft furrows between them, no small ones; plain colours in large areas with clean edges;
+- hair is one full volume with big locks combed over it from a whorl or a parting (`Hairdo`), each fullest before its middle and
+  drawn out to a tip, a little darker in the furrows and lighter towards the tips. Each hairstyle is made again for under
+  hats, cut to the room inside them, and a wreath is laid on each;
 - big glossy eyes, each one lens with white, iris, pupil and lights drawn in its surface; a short snout, a small nose;
 - no edge runs more than about a millimetre off the exact shape, and the light falls on it as on the exact shape, because each
   corner keeps the direction that one faces;

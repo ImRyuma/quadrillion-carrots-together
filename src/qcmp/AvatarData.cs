@@ -16,7 +16,8 @@ internal sealed class AvatarData
     public const byte Painted = 255;
     /// <summary>
     /// One mesh on a joint. Slot, Options and Under say when it shows (Look.Shows): 0 always, or for the options (a bit each) of
-    /// 1 hair, 2 coat, 3 outfit, 4 accessory, unless the accessory covers something in Under. Mirrored: as in a mirror.
+    /// 1 hair, 2 coat, 3 outfit, 4 accessory, unless the accessory covers something in the low half of Under; with something in
+    /// its high half, only if the accessory covers that. Mirrored: as in a mirror.
     /// Crown: how high above the neck a hand lies on it, 0 for what isn't on top of the head.
     /// </summary>
     public readonly record struct Piece(byte Joint, ushort Mesh, bool Mirrored, byte Slot, ushort Options, byte Under, float Crown);
