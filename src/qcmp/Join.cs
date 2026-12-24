@@ -77,7 +77,7 @@ internal static unsafe partial class Sync
 
     /// <summary>False while a client that gets its world from the host isn't in it (yet): nothing that happens in
     /// another world may reach the host's, nor the other way round.</summary>
-    private static bool InHostsWorld => _net == null || _net.IsHost || !Mod.AutoJoin || JoinStatus == "joined";
+    internal static bool InHostsWorld => _net == null || _net.IsHost || !Mod.AutoJoin || JoinStatus == "joined";
 
     /// <summary>Host: the players who have this world.</summary>
     private static readonly HashSet<byte> _haveWorld = new();
@@ -471,7 +471,8 @@ internal static unsafe partial class Sync
         if (_join == JoinState.Requested) return true;            // already in the host's snapshot
         if (_join is JoinState.Receiving or JoinState.Loading)    // newer than the snapshot: replay after loading
         {
-            _buffered.Add((origin, payload));
+            // Blows and noises of a fight are over by then; the next stream shows where the boss is.
+            if (kind is not (EvBossWave or EvBossEffect or EvBossCarrotOut or EvBossCarrotEnded)) _buffered.Add((origin, payload));
             return true;
         }
         return false;

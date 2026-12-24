@@ -57,6 +57,7 @@ internal static unsafe partial class Sync
         }
         NetBoxes.Clear();
         BoxByPtr.Clear();
+        ReleaseBoss();
         ReleasePropellers(_ => true);
     }
 

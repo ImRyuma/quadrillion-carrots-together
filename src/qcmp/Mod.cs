@@ -299,6 +299,7 @@ public static unsafe class Mod
                 if (player != 0)
                     {
                     var (flags, tool) = LocalFlags(player);
+                    if (!Sync.InHostsWorld) flags &= (byte)~StateFlags.InGame; // walking in another world
                     _net.SendLocalState(PlayerPosition(player), *(float*)(player + _yawOffset), *(float*)(player + _pitchOffset), flags, tool);
                 }
                 else
@@ -640,6 +641,9 @@ public static unsafe class Mod
                 return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);
+            case "leave": // the panel's Leave button
+                Session.Leave();
+                return true;
             case "quit":
                 Unity.Quit();
                 return true;

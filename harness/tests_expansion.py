@@ -5,6 +5,7 @@ Run through qc.py: python harness/qc.py test expansion|boss
 import time
 
 import qc
+import tests
 import winshot
 from tests import _dist, _log, _peer, start_pair
 
@@ -202,6 +203,60 @@ def test_boss(keep: bool = False) -> bool:
         _log(f"boxes: host {hb}, client {cb}")
         if hb != cb or not hb:
             fail("its boxes aren't there for both")
+    except Exception as e:  # noqa: BLE001
+        fail(str(e))
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return ok
+
+
+def test_bossjoin(keep: bool = False) -> bool:
+    """A player joins in the middle of the boss's fight, then leaves: their boss follows the host's, then fights on alone."""
+    ok = True
+
+    def fail(why):
+        nonlocal ok
+        ok = False
+        _log("FAIL: " + why)
+
+    qc.kill_all()
+    time.sleep(1)
+    try:
+        hp, h = tests._start_host(fresh=True)
+        home = h.call("boss")["home"]
+        h.call("teleport", pos=[home[0] + 14, home[1] + 2, home[2]])
+        time.sleep(1.5)
+        h.call("boss_wake")
+        cp, c = tests._begin_client()
+        c.wait_for(lambda s: tests._in_gameplay(s) and s["net"]["join"]["status"] == "joined", "client joined", timeout=180)
+        joined = c.call("boss")
+        tests._stand_up("client", cp, c)
+        c.call("teleport", pos=[home[0] - 14, home[1] + 2, home[2]])
+        time.sleep(6)
+        x, y = h.call("boss"), c.call("boss")
+        _log(f"host: {x}")
+        _log(f"client: {y}, on joining: waves felt {joined['waves_felt']}, carrots {joined['carrots_out']}")
+        if x["phase"] != y["phase"] or _dist(x["pos"], y["pos"]) > 6 or y["agent"]:
+            fail("the joiner's boss doesn't follow the host's")
+        if joined["waves_felt"] > 1 or joined["carrots_out"] > 5:
+            fail("the joiner got the blows from before they joined")
+
+        c.call("leave")
+        time.sleep(2)
+        seen, places = set(), []
+        for _ in range(25):
+            b = c.call("boss")
+            seen.add(b["phase"])
+            places.append(b["pos"])
+            time.sleep(0.6)
+        moved = max(_dist(p[::2], places[0][::2]) for p in places)
+        _log(f"after leaving: {sorted(seen)}, health x{b['scale']}, walks: {b['agent']}, went {moved:.1f} m")
+        if not b["agent"] or moved < 3 or b["scale"] != 1:
+            fail("the boss of the player who left is stuck")
+        if h.call("boss")["scale"] != 1:
+            fail("the host's boss still counts the player who left")
     except Exception as e:  # noqa: BLE001
         fail(str(e))
     finally:

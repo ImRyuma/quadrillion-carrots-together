@@ -202,8 +202,8 @@ internal static unsafe partial class Sync
         bool aimed = false;
         try { aimed = AimAtNearest(self); }
         catch (Exception e) { LogOnceSync("Mandragora.Update hook", e); }
-        ((delegate* unmanaged<nint, nint, void>)_mandraUpdateOrig)(self, method);
-        if (aimed) PlayerSeemsAt = null;
+        try { ((delegate* unmanaged<nint, nint, void>)_mandraUpdateOrig)(self, method); }
+        finally { if (aimed) PlayerSeemsAt = null; }
     }
 
     [UnmanagedCallersOnly]

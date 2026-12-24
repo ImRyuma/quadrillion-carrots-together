@@ -29,7 +29,7 @@ internal static unsafe partial class Sync
     private static nint _bossClass, _bossHandle, _bossUpdateOrig, _bossLookOrig, _bossInArena, _bossInArenaOrig, _bossDamageOrig, _bossRaftHitOrig,
         _bossRewardOrig, _bossAnimate, _bossAnimateOrig, _bossFightOrig, _bossRecoverOrig, _bossHealWalkOrig, _bossJumpDownOrig,
         _bossImpact, _bossImpactOrig, _bossSummonFx, _bossSummonFxOrig, _bossThrowFx, _bossThrowFxOrig, _bossVoice, _bossVoiceOrig, _bossIdleVoice,
-        _bossWave, _bossWaveOrig, _bossRing, _bossRingOrig, _bossMusic, _bossRoarStep, _bossBeginPhase, _bossBeginRoar, _bossStun, _bossDefeat,
+        _bossWave, _bossWaveOrig, _bossRing, _bossRingOrig, _bossMusic, _bossStop, _bossRoarStep, _bossBeginPhase, _bossBeginRoar, _bossStun, _bossDefeat,
         _bossChains, _bossHide, _bossPoofSound, _bossPushOut, _bossBlocker, _bossCanBeHit, _bossSimpleHit, _playVfx, _robotBlastOrig, _hudBossOrig,
         _throwCarrotOrig, _throwCarrot, _summonCarrotOrig, _summonCarrot, _chaseOrig, _spillFrom, _spillFromOrig, _spillAt, _spillAtOrig, _fieldRemovePulled, _fieldBegun,
         _removePulledOrig, _setFloatOrig, _setFloatDampOrig, _setFloat, _instantiateAt, _particlesPlay, _particlesStop;
@@ -111,6 +111,7 @@ internal static unsafe partial class Sync
         _bossHide = Il2Cpp.Method(k, "dqm", 0);
         _bossPushOut = Il2Cpp.Method(k, "doa", 1);
         _bossBlocker = Il2Cpp.Method(k, "dnx", 1);
+        _bossStop = Il2Cpp.Method(k, "dri", 1); // ends its attacks and the fight's coroutine
         _bossCanBeHit = Il2Cpp.Method(k, "get_CanTakeDamage", 0);
         _bossSimpleHit = Il2Cpp.Method(k, "wa", 1);
         _playVfx = Il2Cpp.Method(_worldServiceClass, "bwi", 3);
@@ -222,6 +223,20 @@ internal static unsafe partial class Sync
 
     private static double BossScaleNow() => BossScale(_net == null ? 1 : _net.IsHost ? 1 + _net.Peers.Values.Count(p => p.HasState && p.Id != _net.MyId)
         : _net.Connected ? _bossPlayers : 1);
+
+    /// <summary>Alone again: the boss is this game's own.</summary>
+    private static void ReleaseBoss()
+    {
+        foreach (var c in BossCarrots.Values) Il2Cpp.Free(c.Handle);
+        BossCarrots.Clear();
+        if (_bossFollowed && Boss() is not 0 and var boss)
+        {
+            SetBossAgent(boss, true);
+            byte ghost = 0;
+            if (_bossAirborne) Il2Cpp.Invoke(_bossBlocker, boss, (nint)(&ghost));
+        }
+        _bossFollowed = _bossAirborne = false;
+    }
 
     private static void ForgetBoss()
     {
@@ -627,13 +642,13 @@ internal static unsafe partial class Sync
     [UnmanagedCallersOnly]
     private static MaybeVec3* ChaseHook(MaybeVec3* ret, nint self, nint method)
     {
-        if (BossCarrots.Count > 0 && *(nint*)(self + _wildRobotOff) == 0)
+        if (BossCarrots.Count > 0 && _net != null && *(nint*)(self + _wildRobotOff) == 0)
             foreach (var c in BossCarrots.Values)
-                if (c.Ptr == self && c.Target != _net?.MyId && OtherPlayers().FirstOrDefault(o => o.id == c.Target) is { pos: var at } o && o.id == c.Target)
-                {
-                    *ret = MaybeVec3.Of(at);
-                    return ret;
-                }
+            {
+                if (c.Ptr != self || c.Target == _net.MyId) continue;
+                foreach (var (id, at) in OtherPlayers())
+                    if (id == c.Target) { *ret = MaybeVec3.Of(at); return ret; }
+            }
         return ((delegate* unmanaged<MaybeVec3*, nint, nint, MaybeVec3*>)_chaseOrig)(ret, self, method);
     }
 
@@ -717,8 +732,7 @@ internal static unsafe partial class Sync
         if (!_bossFollowed) return;
         if (!_net.Connected) // alone again: our own game takes it back
         {
-            _bossFollowed = false;
-            SetBossAgent(boss, true);
+            ReleaseBoss();
             return;
         }
         var phase = PhaseOf(boss);
@@ -808,7 +822,13 @@ internal static unsafe partial class Sync
             return;
         }
         if (phase == BossPhase.Restrained) return; // its chains break in every game, as the sell points are bought
-        if (!_bossFollowed) { _bossFollowed = true; SetBossAgent(boss, false); }
+        if (!_bossFollowed)
+        {
+            _bossFollowed = true;
+            byte no = 0;
+            Il2Cpp.Invoke(_bossStop, boss, (nint)(&no)); // a fight of our own, if it was in one
+            SetBossAgent(boss, false);
+        }
         if (phase != mine) BossEnters(boss, phase);
         if (phase == BossPhase.Defeated) return;
         if (phase == BossPhase.Healing && health > *(int*)(boss + _bossHealthOff)) BossHealed(boss);
@@ -985,6 +1005,7 @@ internal static unsafe partial class Sync
         w.WriteNumber("anim", _bossAnim);
         w.WriteBoolean("bar", world != 0 && *(nint*)(world + _wsActiveBossOff) == boss);
         w.WriteBoolean("rewarded", *(byte*)(boss + _bossRewardedOff) != 0);
+        w.WriteBoolean("agent", Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_agentGetEnabled, *(nint*)(boss + _bossAgentOff))) != 0);
         w.WriteNumber("carrots", BossCarrots.Count);
         w.WriteNumber("hits_sent", BossHitsSent);
         w.WriteNumber("hits_taken", BossHitsTaken);
