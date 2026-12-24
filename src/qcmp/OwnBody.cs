@@ -10,7 +10,7 @@ namespace Qcmp;
 /// </summary>
 internal static unsafe class OwnBody
 {
-    private const float StandingEye = 1.7f; // metres above the ground, measured in the game
+    public const float StandingEye = 1.7f; // metres above the ground, measured in the game
 
     /// <summary>
     /// Where the right paw holds each tool: the part, seen from the tool's object, a point in metres along that part's
@@ -198,7 +198,7 @@ internal sealed unsafe partial class RemoteAvatar
     private const float EyeHeight = 1.22f, SitDrop = 0.315f; // build_avatars.py's View; AvatarPose's Sit
     private const float SitScale = 0.72f; // brings its lap onto the cushion, with the eyes at the chair's camera
     private const float Back = 0.27f, SitBack = -0.08f; // how far the neck is behind the eyes, to see the belly rather than the neck; on a chair, the lap
-    private float _scale = 1, _back;
+    private float _scale = 1, _back; // the players' animals are as big as it takes for their eyes to be where the camera is
 
     /// <summary>
     /// Every frame, for the player's own body: puts its eyes at eye and its feet on the floor. standing: how high the eyes
@@ -222,16 +222,20 @@ internal sealed unsafe partial class RemoteAvatar
 
         var f = (Mod.StateFlags)flags;
         _air = Approach(_air, (f & Mod.StateFlags.Airborne) != 0 ? 1 : 0, 10f, dt);
-        _phase += dt * (3.5f + Speed * 1.1f);
+        _phase += dt * AvatarPose.Pace(Speed / _scale);
         var pose = AvatarPose.Moving(new AvatarMotion { Time = _time, Phase = _phase, Speed = Speed * (1 - sit), Air = _air, Tool = 255, Figure = _figure });
-        // The eyes stay where the camera is, so what lowers it (a crouch, a landing) slides the legs up instead.
+        // The eyes stay where the camera is, so what lowers it (a crouch, a landing) bends the knees.
         float drop = EyeHeight - (eye.Y - feet) / _scale;
         pose.At = new Vec3(0, -drop, 0);
-        pose.LegRise = Math.Clamp(drop, 0, 0.4f);
-        pose.Body = default;
+        (pose.LegL, pose.LegR) = (new Vec3(pose.LegL.X + pose.Body.X, 0, 0), new Vec3(pose.LegR.X + pose.Body.X, 0, 0)); // they undid the lean
+        (pose.Body, pose.Head) = (default, default);
         if (sit > 0) pose = AvatarPose.Blend(pose, pose.With(AvatarPose.Sit, _time, _model?.Crown ?? 0.55f, _figure), sit);
         bool emoting = Emoting(ref pose, f, dt);
-        if (!_figure && _model != null) pose.KeepClear(_model.Shape, ref _turned, dt);
+        if (!_figure && _model != null)
+        {
+            _sway.Step(ref pose, _model.Shape, at, yaw, _scale, dt);
+            pose.KeepClear(_model.Shape, ref _turned, dt);
+        }
         _pose = pose;
         Apply(pose, emoting);
         if (_figure) return;

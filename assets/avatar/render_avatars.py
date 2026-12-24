@@ -118,7 +118,7 @@ def place(model, at=(0, 0, 0), turn=0, color=None, pose=None, look=None):
             at_joint = o.location if pivot[:3] == "Ear" else FLIP.transposed() @ Vector((x, y, z))
             n.matrix_basis = Matrix.Translation(at_joint) @ euler(rx, ry, rz)
             if pivot == "Skirt":
-                n.matrix_basis = n.matrix_basis @ Matrix.Diagonal((1, 1, p["skirt"], 1))
+                n.matrix_basis = n.matrix_basis @ Matrix.Diagonal((p["skirt"][0], p["skirt"][0], p["skirt"][1], 1))
     body = new[f"Body.{model}"]
     body.matrix_basis = Matrix.Translation(at) @ Matrix.Rotation(math.radians(turn), 4, "Z") @ body.matrix_basis
     if p.get("tool"):
@@ -266,7 +266,7 @@ for sheet in SHEETS:
         shoot(f"hats_{who}", (0, 0, 1.27 - (high - 1) * 0.5), 26, 1.6, 0.92 * wide * 2, (2800, 2800 * high * 108 // (184 * wide)))
     elif kind == "moves":
         cells = [lambda at, p=p: place(ids[0], at, -50, pose=p, look=worn) for p in poses if p.startswith("move ")]
-        grid("_".join(["moves", who, *dress]), cells, 6, 1.9, (1900, 750))
+        grid("_".join(["moves", who, *dress]), cells, 6, 1.9, (1900, 375 * -(-len(cells) // 6)))
     elif kind == "emotes":
         cells = [lambda at, p=p: place(ids[0], at, -28, pose=p, look=worn) for p in poses if p.startswith("emote ")]
         grid("_".join(["emotes", who, *dress]), cells, 8, 1.45, (1900, 50 + 352 * -(-len(cells) // 8)))

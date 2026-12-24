@@ -103,6 +103,53 @@ for (byte e = 1; e <= AvatarPose.LastEmote; e++)
     Check(worst < 25 && step < 0.05f && float.IsFinite(worst), $"{names[e]}: at most {worst:F1} degrees and {step * 100:F1} cm a frame{(AvatarPose.Loops(e) ? ", loops" : $", {end} s")}");
 }
 {
+    // However the knee bends, the sole stays flat, under the hip and as high as AvatarLeg.For says.
+    float off = 0, slide = 0;
+    foreach (int k in data.Animals.SelectMany(a => a.Pieces.Where(p => a.Joints[p.Joint].Name == "LegL").Select(p => (int)p.Mesh)).Distinct())
+        for (float shorter = 0; shorter < AvatarPose.CrouchDrop; shorter += 0.004f)
+        {
+            var (step, rest) = AvatarLeg.For(shorter);
+            var (made, bent) = (data.Meshes[k].Vertices, AvatarLeg.Bend(data.Meshes[k], step).Vertices);
+            slide = MathF.Max(slide, rest);
+            for (int i = 0; i < made.Length; i += 3)
+                if (made[i + 1] < -0.42f) off = MathF.Max(off, new Vec3(bent[i], bent[i + 1] + rest, bent[i + 2]).DistanceTo(new Vec3(made[i], made[i + 1] + shorter, made[i + 2])));
+        }
+    Check(off < 0.01f && slide < 0.03f, $"bent knees: soles at most {off * 1000:F1} mm from where they belong, legs slide at most {slide * 1000:F0} mm");
+}
+{
+    // Ears and tail: still when it stands, lagging when it sets off, never beyond their limits, at rest soon after, and the
+    // same at any frame rate; being put somewhere else by the game doesn't swing them.
+    float idle = 0, most = 0, late = 0, apart = 0, thrown = 0, least = 99;
+    foreach (byte model in Enumerable.Range(0, 8))
+    {
+        var shape = new AvatarShape(data, new Look { Model = model });
+        var peaks = new List<float>();
+        foreach (int rate in new[] { 25, 60, 144 })
+        {
+            var sway = new AvatarSway();
+            float x = 0, peak = 0;
+            for (int i = 0; i < rate * 9; i++)
+            {
+                float t = i / (float)rate, dt = 1f / rate;
+                if (t is > 1 and < 3) x += 8 * MathF.Min(1, (t - 1) * 8) * dt; // sets off, runs, stops dead
+                var p = new AvatarPose { Skirt = 1 };
+                sway.Step(ref p, shape, new Vec3(x + (t > 6 ? 50 : 0), 0, 0), t < 5 ? 0 : MathF.Min(90, (t - 5) * 400), 1.39f, dt);
+                float tail = p.Tail.DistanceTo(default), ears = MathF.Max(p.EarL.DistanceTo(default), p.EarR.DistanceTo(default));
+                if (!(tail <= AvatarSway.TailMost && ears <= AvatarSway.EarMost)) most = 99;
+                if (t < 1) idle = MathF.Max(idle, tail + ears);
+                if (t < 4.9f) peak = MathF.Max(peak, tail);
+                if (t is > 4.7f and < 5) late = MathF.Max(late, MathF.Max(tail, ears));
+                if (t > 7.5f) thrown = MathF.Max(thrown, tail + ears);
+            }
+            peaks.Add(peak);
+        }
+        (apart, least) = (MathF.Max(apart, peaks.Max() - peaks.Min()), MathF.Min(least, peaks.Min()));
+    }
+    Check(idle < 0.01f && most == 0 && least > 5 && late < 1.5f && thrown < 1.5f && apart < 2.5f,
+        $"ears and tail: {idle:F2} degrees when still, at least {least:F0} when it runs, {late:F1} two seconds later, {thrown:F1} after a teleport; {apart:F1} between 25 and 144 frames a second");
+}
+foreach (var line in new Clipping(data).Stance()) Check(line.Ok, line.What);
+{
     var (jump, when) = new Clipping(data).Smooth();
     Check(jump < 0.08f, $"keeping the arms clear moves a paw at most {jump * 100:F1} cm more in a frame ({when})");
 }
@@ -289,9 +336,9 @@ void WritePoses(string path)
         float[] J(Vec3 r, float x = 0, float y = 0, float z = 0) => [x, y, z, r.X, r.Y, r.Z];
         all[$"{kind} {order++:D2} {name}"] = new Dictionary<string, object>
         {
-            ["Body"] = J(p.Body, p.At.X, p.At.Y, p.At.Z), ["LegL"] = J(p.LegL, -0.115f, 0.44f + p.LegRise), ["LegR"] = J(p.LegR, 0.115f, 0.44f + p.LegRise),
+            ["Body"] = J(p.Body, p.At.X, p.At.Y, p.At.Z), ["LegL"] = J(p.LegL, -0.115f, 0.44f + p.RiseL), ["LegR"] = J(p.LegR, 0.115f, 0.44f + p.RiseR),
             ["ArmL"] = J(p.ArmL, -0.185f, 0.835f), ["ArmR"] = J(p.ArmR, 0.185f, 0.835f), ["Head"] = J(p.Head, 0, 0.93f), ["Tail"] = J(p.Tail, 0, 0.47f, -0.17f),
-            ["Grip"] = J(p.Grip, 0.14f, -0.395f, 0.03f), ["EarL"] = J(p.EarL), ["EarR"] = J(p.EarR), ["Skirt"] = J(default, 0, 0.62f), ["skirt"] = p.Skirt,
+            ["Grip"] = J(p.Grip, 0.14f, -0.395f, 0.03f), ["EarL"] = J(p.EarL), ["EarR"] = J(p.EarR), ["Skirt"] = J(default, 0, 0.62f), ["skirt"] = new[] { p.SkirtWidth, p.Skirt },
             ["eyes"] = AvatarPose.Eyes(emote) switch { 1 => "HappyEyes", 2 => "SadEyes", _ => "Eyes" }, ["thumb"] = emote == AvatarPose.ThumbsUp, ["tool"] = tool,
         };
     }
@@ -299,7 +346,7 @@ void WritePoses(string path)
         new() { Time = 0.7f, Speed = speed, Phase = phase, Crouch = crouch, Air = air, Use = use, UseTime = useTime, Tool = tool, Holding = tool is not (0 or 255), Pitch = pitch };
     foreach (var (name, m) in new[]
              {
-                 ("idle", M()), ("walk", M(3, 1.5f)), ("run", M(8, 1.5f)), ("run2", M(8, -1.5f)), ("crouch", M(crouch: 1)), ("jump", M(air: 1)), ("up", M(pitch: -60)), ("down", M(pitch: 60)),
+                 ("idle", M()), ("walk 0", M(3)), ("walk 1", M(3, 0.8f)), ("walk 2", M(3, 1.6f)), ("walk 3", M(3, 2.4f)), ("run 0", M(8)), ("run 1", M(8, 0.8f)), ("run 2", M(8, 1.6f)), ("run 3", M(8, 2.4f)), ("crouch", M(crouch: 1)), ("jump", M(air: 1)), ("up", M(pitch: -60)), ("down", M(pitch: 60)),
                  ("fork", M(tool: 1)), ("dig", M(tool: 1, use: 1, useTime: 0.17f, pitch: 25)), ("pull", M(tool: 0, use: 1, pitch: 45)), ("fork up", M(tool: 1, pitch: -50)),
              }) Put("move", name, AvatarPose.Moving(m), tool: m.Holding);
     order = 0;

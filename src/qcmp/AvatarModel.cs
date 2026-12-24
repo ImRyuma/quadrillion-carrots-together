@@ -16,6 +16,8 @@ internal sealed unsafe class AvatarModel(int layer)
 
     private nint _texture, _material; // gchandles
     private AvatarData.Animal _animal = null!;
+    private static readonly Dictionary<(int Mesh, int Step), nint> Bent = new(); // gchandles, as _meshes; step 0 is that one
+    private (int L, int R) _knees;
     private nint[] _pieces = []; // gchandles of game objects, 0 = never shown yet; they live as long as the body
 
     public readonly Dictionary<string, nint> Joints = new();
@@ -68,6 +70,34 @@ internal sealed unsafe class AvatarModel(int layer)
             if (on) Crown = Math.Max(Crown, piece.Crown);
             if (_pieces[i] != 0) Unity.SetActive(Il2Cpp.Target(_pieces[i]), on);
             else if (on) _pieces[i] = Il2Cpp.Pin(Add(piece));
+        }
+        _knees = default;
+        foreach (string leg in (string[])["LegL", "LegR"]) ShowBent(leg, 0);
+    }
+
+    /// <summary>Bends the knees, in steps of AvatarLeg.</summary>
+    public void Bend(int left, int right)
+    {
+        if (left != _knees.L) ShowBent("LegL", left);
+        if (right != _knees.R) ShowBent("LegR", right);
+        _knees = (left, right);
+    }
+
+    private void ShowBent(string leg, int step)
+    {
+        for (int i = 0; i < _pieces.Length; i++)
+        {
+            ref readonly var piece = ref _animal.Pieces[i];
+            if (_pieces[i] == 0 || _animal.Joints[piece.Joint].Name != leg) continue;
+            Bent.TryGetValue((piece.Mesh, step), out var mesh);
+            if (step == 0) mesh = _meshes[piece.Mesh];
+            else if (Dead(ref mesh))
+            {
+                var made = _data!.Meshes[piece.Mesh];
+                var (vertices, normals) = AvatarLeg.Bend(made, step);
+                Bent[(piece.Mesh, step)] = mesh = Mesh(made with { Vertices = vertices, Normals = normals });
+            }
+            Il2Cpp.Invoke(_setSharedMesh, Unity.GetComponent(Il2Cpp.Target(_pieces[i]), _meshFilterClass), Il2Cpp.Target(mesh));
         }
     }
 

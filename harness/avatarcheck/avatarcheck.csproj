@@ -9,7 +9,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/qcmp/AvatarData.cs" />
+    <Compile Include="../../src/qcmp/AvatarLeg.cs" />
     <Compile Include="../../src/qcmp/AvatarPaint.cs" />
+    <Compile Include="../../src/qcmp/AvatarSway.cs" />
     <Compile Include="../../src/qcmp/AvatarPose.cs" />
     <Compile Include="../../src/qcmp/AvatarShape.cs" />
     <Compile Include="../../src/qcmp/Look.cs" />

@@ -17,13 +17,20 @@ internal sealed class AvatarShape
     public readonly Vec3[] Head;
     /// <summary>How far from its joint the head reaches.</summary>
     public readonly float HeadSize;
-    /// <summary>In degrees, how far head and tail turn before they sink into the clothes: down, and down, up and aside.</summary>
-    public readonly float HeadDown, TailDown, TailUp, TailAside;
+    /// <summary>In degrees, how far head and tail turn before they sink into the clothes: down, and down, up, aside and rolled.</summary>
+    public readonly float HeadDown, TailDown, TailUp, TailAside, TailRoll;
+    /// <summary>What sways (AvatarSway), tail, left and right ear: its joint, from the feet or from the neck, and its tip from there.</summary>
+    public readonly (Vec3 Joint, Vec3 Tip)[] Swings;
+    public readonly Vec3 Neck;
+    /// <summary>How far the sole reaches from under the hip.</summary>
+    public readonly float SoleSide, SoleBack, SoleFront;
+    /// <summary>For each ball of AvatarPose.Limb, how deep it is in body, head and leg when the arm hangs as it was made: cloth gives that much.</summary>
+    public readonly (float Body, float Head, float Leg)[] Touch = new (float, float, float)[AvatarPose.Limb.Length];
 
     public AvatarShape(AvatarData data, Look look)
     {
         var animal = data.Animals[look.Model];
-        float leg = 0;
+        float leg = 0, soleSide = 0, soleBack = 0, soleFront = 0;
         foreach (var p in animal.Pieces)
         {
             var (name, _, at) = animal.Joints[p.Joint];
@@ -43,6 +50,7 @@ internal sealed class AvatarShape
             (x, y) = (MathF.Abs(x), y + up);
             if (name == "LegL")
             {
+                if (y < 0.012f) (soleSide, soleBack, soleFront) = (MathF.Max(soleSide, x), MathF.Max(soleBack, -z), MathF.Max(soleFront, z));
                 if (y is > 0.22f and < 0.42f) leg = MathF.Max(leg, x); // the legs' joints are in their middle
                 return;
             }
@@ -55,6 +63,7 @@ internal sealed class AvatarShape
             else if (x < 0.12f) Back[k] = MathF.Max(Back[k], MathF.Min(-z, 0.30f));
         }
         Leg = leg;
+        (SoleSide, SoleBack, SoleFront) = (soleSide, soleBack, soleFront);
 
         Vec3 neck = animal.Joints[Array.FindIndex(animal.Joints, j => j.Name == "Head")].At, rump = animal.Joints[Array.FindIndex(animal.Joints, j => j.Name == "Tail")].At;
         Head = On("Head", 0.03f);
@@ -65,14 +74,30 @@ internal sealed class AvatarShape
         TailDown = Free(tail, rump, a => new Vec3(-a, 0, 0), 40);
         TailUp = Free(tail, rump, a => new Vec3(a, 0, 0), 40);
         TailAside = MathF.Min(Free(tail, rump, a => new Vec3(0, a, 0), 40), Free(tail, rump, a => new Vec3(0, -a, 0), 40));
+        TailRoll = MathF.Min(Free(tail, rump, a => new Vec3(0, 0, a), 40), Free(tail, rump, a => new Vec3(0, 0, -a), 40));
+        Neck = neck;
+        Swings = [.. new[] { "Tail", "EarL", "EarR" }.Select(name => (animal.Joints.First(j => j.Name == name).At, On(name, 0.02f).MaxBy(Length)))];
+
+        var made = new AvatarPose { Skirt = 1 };
+        for (int k = 0; k < Touch.Length; k++)
+        {
+            var (at, radius, inwards) = AvatarPose.Limb[k];
+            var p = new Vec3(AvatarPose.Shoulder.X + AvatarPose.Paw.X * at - inwards, AvatarPose.Shoulder.Y + AvatarPose.Paw.Y * at, AvatarPose.Shoulder.Z + AvatarPose.Paw.Z * at);
+            Touch[k] = (made.InBody(this, p, radius).Depth, made.InHead(this, p, radius).Depth, made.InLeg(this, p, radius, false).Depth);
+        }
 
         Vec3[] On(string joint, float cell) => Spread(animal.Pieces.Where(p => animal.Joints[p.Joint].Name == joint && look.Shows(p, animal.Covers)).Select(p => (data.Meshes[p.Mesh], p.Mirrored)), cell);
 
-        // The turn at which the first point goes that much deeper into body or skirt than it is anyway.
+        // The turn at which the first point goes that much deeper into body or skirt (a tail: or head) than it is anyway.
         float Free(Vec3[] points, Vec3 joint, Func<float, Vec3> turn, float most, float deeper = 0.003f)
         {
             var pose = new AvatarPose { Skirt = 1 };
-            float Deep(Vec3 p) => pose.InBody(this, new Vec3(p.X + joint.X, p.Y + joint.Y, p.Z + joint.Z), 0).Depth;
+            float Deep(Vec3 p)
+            {
+                p = new Vec3(p.X + joint.X, p.Y + joint.Y, p.Z + joint.Z);
+                float depth = pose.InBody(this, p, 0).Depth;
+                return points == tail && p.Y > 0.85f ? MathF.Max(depth, pose.InHead(this, p, 0.03f).Depth) : depth;
+            }
             var rest = points.Select(Deep).ToArray();
             for (float a = 2; a <= most; a += 2)
             {

@@ -106,6 +106,31 @@ internal static unsafe class Unity
         Il2Cpp.Invoke(_transform_SetParent, transform, parent, (nint)(&b));
     }
 
+    private static nint _raycast;
+    private static bool _raycastBroken;
+
+    /// <summary>How high the first solid thing below a point is, or null when there is none so near. Main thread only.</summary>
+    public static float? GroundBelow(Vec3 from, float far)
+    {
+        if (_raycastBroken) return null;
+        try
+        {
+            if (_raycast == 0) _raycast = Il2Cpp.Method(Il2Cpp.Class("UnityEngine.PhysicsModule", "UnityEngine", "Physics"), "Raycast",
+                "UnityEngine.Vector3", "UnityEngine.Vector3", "UnityEngine.RaycastHit&", "System.Single", "System.Int32", "UnityEngine.QueryTriggerInteraction");
+            var down = new Vec3(0, -1, 0);
+            byte* hit = stackalloc byte[128]; // a RaycastHit, which starts with the point
+            int layers = -5, ignoreTriggers = 1; // Physics.DefaultRaycastLayers
+            bool any = Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_raycast, 0, (nint)(&from), (nint)(&down), (nint)hit, (nint)(&far), (nint)(&layers), (nint)(&ignoreTriggers))) != 0;
+            return any ? ((Vec3*)hit)->Y : null;
+        }
+        catch (Exception e)
+        {
+            _raycastBroken = true;
+            Log.Error("ground (avatars stand at their player's position)", e);
+            return null;
+        }
+    }
+
     /// <summary>Quaternion.Euler: degrees, turned around z, then x, then y.</summary>
     public static Quat Euler(float x, float y, float z)
     {

@@ -56,8 +56,9 @@ comes out from under the brim in whole locks; wreaths, bands, the mouse and the 
 Faces that nothing can see from outside are left out of the meshes, and a right limb is its left one mirrored.
 
 All eight share their joints, height of the shoulders and paws, so every pose fits every pair. Poses can't bend a mesh:
-each joint carries rigid pieces whose ends hide inside their neighbour, and crouching slides the legs up into the
-clothes. The last step of every pose (`AvatarPose.KeepClear`) moves the arms out of the body, the head and the legs,
-measured on what the animal wears; `avatarcheck --clip` then looks for what still sinks into something, for every
+each joint carries rigid pieces whose ends hide inside their neighbour. The knees are the exception: `AvatarLeg` bends
+the leg meshes in the game (the sheets made with Blender still show them straight), so legs and trousers need a few
+rings of points around the knee. The last step of every pose (`AvatarPose.KeepClear`) puts the soles on the ground,
+then moves the arms out of the body, the head and the legs, measured on what the animal wears; before it, `AvatarSway` adds the sway of ears and tail; `avatarcheck --clip` then looks for what still sinks into something, for every
 dressed animal in every animation. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow); the thumb only shows for a
 thumbs up. The poses are in `src/qcmp/AvatarPose.cs`, which `harness/avatarcheck` checks and hands to `render_avatars.py`.

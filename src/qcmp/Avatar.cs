@@ -113,7 +113,7 @@ internal sealed unsafe partial class RemoteAvatar
 
     private void BuildBody()
     {
-        (_eyesShown, _thumbShown, _skirtShown, _legRise) = (0, false, 1, 0);
+        (_eyesShown, _thumbShown, _skirtShown) = (0, false, 1);
         if (!_modelsBroken)
         {
             _model ??= new AvatarModel(_layer);
@@ -213,7 +213,7 @@ internal sealed unsafe partial class RemoteAvatar
 
     // ---------------------------------------------------------------- name above the head
 
-    private float TagHeight => _figure ? 2.2f : _model!.Height + 0.25f; // above the feet: a little over the ears, or the cap
+    private float TagHeight => _figure ? 2.2f : _model!.Height + 0.25f / _scale; // above the feet: a little over the ears, or the cap
     private byte _id;
     private nint _tag, _tagText;            // the tag's transform and its TextMeshPro
     private string _tagName = "";
@@ -284,6 +284,7 @@ internal sealed unsafe partial class RemoteAvatar
             Unity.SetRotation(_tag, Unity.GetRotation(camera)); // face the screen
             // Grow with distance so a far away name can still be read.
             float k = Math.Clamp(Unity.GetPosition(camera).DistanceTo(Unity.GetPosition(_tag)) / 12f, 1f, 6f);
+            k /= _scale;
             Unity.SetLocalScale(_tag, new Vec3(k, k, k));
         }
         catch (Exception e)
@@ -406,6 +407,7 @@ internal sealed unsafe partial class RemoteAvatar
             }
         }
         Unity.SetParent(holder, _grip, false);
+        Unity.SetLocalScale(holder, new Vec3(1 / _scale, 1 / _scale, 1 / _scale)); // as big as it is for its player
         _toolHandle = Il2Cpp.Pin(holderGo);
         Log.Info($"avatar tool {type}: {ToolParts} mesh parts");
     }
@@ -415,6 +417,9 @@ internal sealed unsafe partial class RemoteAvatar
     private byte _emote;        // 0 = none
     private float _emoteTime;
     private AvatarPose _pose = new() { Skirt = 1 }; // as last shown
+    private Vec3 _ground; // smoothed: how far the body is moved onto it, and the left and the right foot above that
+    private float _flown, _landed = 1; // seconds in the air, and since
+    private readonly AvatarSway _sway = new();
     private (Vec3 L, Vec3 R) _turned; // the arms, to keep clear of the clothes
     private AvatarPose _from;   // what an emote starting or ending blends away from
     private float _blend = 1;   // 0 = still _from, 1 = done
@@ -422,7 +427,7 @@ internal sealed unsafe partial class RemoteAvatar
 
     private int _eyesShown;     // AvatarPose.Eyes
     private bool _thumbShown;
-    private float _skirtShown, _legRise;
+    private float _skirtShown;
 
     /// <summary>The emote being played, 0 = none.</summary>
     public byte Emote => _emote;
@@ -433,7 +438,7 @@ internal sealed unsafe partial class RemoteAvatar
     /// <summary>
     /// 1 wave, 2 dance, 3 clap, 4 laugh, 5 sit, 6 sad, 7 thumbs up, 8 high five, 9 pat someone's head, 10 hug, 11 give
     /// something, 12 being patted; 0 stops; anything else is ignored. 8, 9 with 12, and 10 are made for two avatars 1.2 m
-    /// apart, face to face, started together. Walking or jumping ends the ones that loop.
+    /// apart at the size they are made (1.7 m in the game), face to face, started together. Walking or jumping ends the ones that loop.
     /// </summary>
     public void PlayEmote(byte id)
     {
@@ -470,10 +475,12 @@ internal sealed unsafe partial class RemoteAvatar
             Speed = Approach(Speed, Math.Min(MathF.Sqrt(dx * dx + dz * dz) / dt, 15f), 10f, dt);
         }
         _lastPos = Pos;
-        Unity.SetPosition(_root, Pos);
-        Unity.SetRotation(_root, Unity.Euler(0, s.Yaw, 0));
-
         var f = (Mod.StateFlags)s.Flags;
+        bool airborne = (f & Mod.StateFlags.Airborne) != 0;
+        if (_layer == 0 && !_figure && _scale == 1) Unity.SetLocalScale(_root, new Vec3(_scale = OwnBody.StandingEye / EyeHeight, _scale, _scale));
+        var (under, footL, footR) = Ground(s.Yaw, airborne, dt);
+        Unity.SetPosition(_root, new Vec3(Pos.X, Pos.Y + under, Pos.Z));
+        Unity.SetRotation(_root, Unity.Euler(0, s.Yaw, 0));
         if (s.Tool != Tool)
         {
             try { SetTool(s.Tool, localPlayer); }
@@ -481,24 +488,55 @@ internal sealed unsafe partial class RemoteAvatar
         }
         bool using_ = (f & Mod.StateFlags.UsingTool) != 0;
         _crouch = Approach(_crouch, (f & Mod.StateFlags.Crouched) != 0 ? 1 : 0, 10f, dt);
-        _air = Approach(_air, (f & Mod.StateFlags.Airborne) != 0 ? 1 : 0, 10f, dt);
+        _air = Approach(_air, airborne ? 1 : 0, 12f, dt);
+        // The knees give after a jump, the more the longer it was.
+        if (airborne) (_flown, _landed) = (_landed > 0 ? dt : _flown + dt, 0);
+        else _landed += dt;
+        float land = _landed < 0.3f ? MathF.Sin(_landed / 0.3f * MathF.PI) * Math.Min(1, _flown / 0.6f) : 0;
         _use = Approach(_use, using_ ? 1 : 0, 12f, dt);
         if (using_) _useTime += dt;
 
-        _phase += dt * (3.5f + Speed * 1.1f);
+        _phase += dt * AvatarPose.Pace(Speed / _scale);
 
         var pose = AvatarPose.Moving(new AvatarMotion
         {
-            Time = _time, Phase = _phase, Speed = Speed, Crouch = _crouch, Air = _air, Use = _use, UseTime = _useTime, Pitch = s.Pitch,
+            Time = _time, Phase = _phase, Speed = Speed, Crouch = _crouch, Air = _air, Land = land, Use = _use, UseTime = _useTime, Pitch = s.Pitch,
             Tool = s.Tool, Holding = Tool is not (-1 or 255 or 0) && ToolParts > 0, Figure = _figure,
         });
         bool emoting = Emoting(ref pose, f, dt);
-        if (!_figure && _model != null) pose.KeepClear(_model.Shape, ref _turned, dt);
+        (pose.FootL, pose.FootR) = (pose.FootL + footL / _scale, pose.FootR + footR / _scale);
+        if (!_figure && _model != null)
+        {
+            _sway.Step(ref pose, _model.Shape, new Vec3(Pos.X, Pos.Y + under, Pos.Z), s.Yaw, _scale, dt);
+            pose.KeepClear(_model.Shape, ref _turned, dt);
+        }
         _pose = pose;
         Apply(pose, emoting);
 
         Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
             : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
+    }
+
+    /// <summary>
+    /// The ground under each foot. A player's position can be a hand above it: the game's capsule rests on the edge of
+    /// something, or on a slope. Returns how far to move the body, and how much higher than that each foot stands.
+    /// </summary>
+    private (float Body, float L, float R) Ground(float yaw, bool airborne, float dt)
+    {
+        const float above = 0.12f, below = 0.45f;
+        float l = 0, r = 0;
+        if (_layer == 0 && !airborne) // the preview stands on nothing
+        {
+            var (sin, cos) = MathF.SinCos(yaw * (MathF.PI / 180f));
+            float hip = AvatarPose.Hip.X * _scale, x = hip * cos, z = -hip * sin;
+            float? At(float side) => Unity.GroundBelow(new Vec3(Pos.X + x * side, Pos.Y + above, Pos.Z + z * side), above + below) - Pos.Y;
+            float? left = At(-1), right = At(1);
+            (l, r) = (left ?? right ?? 0, right ?? left ?? 0); // over an edge, both on the side that has ground
+        }
+        float low = Math.Max(Math.Min(l, r), Math.Max(l, r) - 0.15f);
+        float k = dt > 0 ? Math.Min(1, dt * 14f) : 1;
+        _ground = new Vec3(_ground.X + (low - _ground.X) * k, _ground.Y + (Math.Max(0, l - low) - _ground.Y) * k, _ground.Z + (Math.Max(0, r - low) - _ground.Z) * k);
+        return (_ground.X, _ground.Y, _ground.Z);
     }
 
     /// <summary>Goes on with the emote being played, or the change from one, and puts it on the pose. False without any.</summary>
@@ -533,18 +571,13 @@ internal sealed unsafe partial class RemoteAvatar
         if (!_figure)
         {
             Turn(_tail, pose.Tail);
-            if (pose.LegRise != _legRise)
-            {
-                _legRise = pose.LegRise;
-                Unity.SetLocalPosition(_legL, new Vec3(-AvatarPose.Hip.X, AvatarPose.Hip.Y + _legRise, 0));
-                Unity.SetLocalPosition(_legR, new Vec3(AvatarPose.Hip.X, AvatarPose.Hip.Y + _legRise, 0));
-            }
-            if (_skirt != 0 && pose.Skirt != _skirtShown) Unity.SetLocalScale(_skirt, new Vec3(1, _skirtShown = pose.Skirt, 1));
-            if (emoting)
-            {
-                Turn(_earL, pose.EarL);
-                Turn(_earR, pose.EarR);
-            }
+            var ((bendL, slideL), (bendR, slideR)) = (AvatarLeg.For(pose.RiseL), AvatarLeg.For(pose.RiseR));
+            _model!.Bend(bendL, bendR);
+            Unity.SetLocalPosition(_legL, new Vec3(-AvatarPose.Hip.X, AvatarPose.Hip.Y + slideL, 0));
+            Unity.SetLocalPosition(_legR, new Vec3(AvatarPose.Hip.X, AvatarPose.Hip.Y + slideR, 0));
+            if (_skirt != 0 && pose.Skirt != _skirtShown) Unity.SetLocalScale(_skirt, new Vec3(pose.SkirtWidth, _skirtShown = pose.Skirt, pose.SkirtWidth));
+            Turn(_earL, pose.EarL);
+            Turn(_earR, pose.EarR);
             int eyes = AvatarPose.Eyes(_emote);
             if (eyes != _eyesShown)
             {

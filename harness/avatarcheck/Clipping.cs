@@ -131,14 +131,27 @@ internal sealed class Clipping(AvatarData data)
 
     private readonly ConcurrentDictionary<string, Lazy<Part>> _parts = new();
 
-    private Part Carried(Look look, string joint)
+    /// <summary>How far this joint's knee is bent (AvatarLeg), in coarser steps than in the game: each one takes memory.</summary>
+    private static int Knee(float rise) => AvatarLeg.For(rise).Step / 5 * 5;
+    private static int Knee(string joint, in AvatarPose p) => joint switch { "LegL" => Knee(p.RiseL), "LegR" => Knee(p.RiseR), _ => 0 };
+
+    private static Vector3[] Bent(Vector3[] points, int knee)
+    {
+        if (knee == 0) return points;
+        float[] flat = [.. points.SelectMany(p => new[] { p.X, p.Y, p.Z })];
+        var v = AvatarLeg.Bend(new AvatarData.Mesh(flat, new float[flat.Length], [], [], [], [], [], 0), knee).Vertices;
+        return [.. points.Select((_, i) => new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]))];
+    }
+
+    private Part Carried(Look look, string joint, int knee = 0)
     {
         var animal = data.Animals[look.Model];
         var on = animal.Pieces.Where(p => animal.Joints[p.Joint].Name == joint && look.Shows(p, animal.Covers) && p.Slot != 2).ToArray();
-        string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))}";
+        string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))} {knee}";
         return _parts.GetOrAdd(key, _ => new(() =>
         {
-            return new Part(joint, key, [.. AvatarShape.Spread(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)), 0.015f).Select(p => new Vector3(p.X, p.Y, p.Z))], new(() => new Solid(on.Select(p => (data.Meshes[p.Mesh], p.Mirrored)))));
+            AvatarData.Mesh Mesh(AvatarData.Piece p) => knee == 0 ? data.Meshes[p.Mesh] : data.Meshes[p.Mesh] with { Vertices = AvatarLeg.Bend(data.Meshes[p.Mesh], knee).Vertices };
+            return new Part(joint, key, [.. AvatarShape.Spread(on.Select(p => (Mesh(p), p.Mirrored)), 0.015f).Select(p => new Vector3(p.X, p.Y, p.Z))], new(() => new Solid(on.Select(p => (Mesh(p), p.Mirrored)))));
         })).Value;
     }
 
@@ -149,16 +162,16 @@ internal sealed class Clipping(AvatarData data)
     {
         Vec3 at = data.Animals[model].Joints.First(j => j.Name == joint).At;
         Matrix4x4 M(Vec3 turn, Vector3 to) => Matrix4x4.CreateFromQuaternion(Q(turn)) * Matrix4x4.CreateTranslation(to);
-        Vector3 v = new(at.X, at.Y, at.Z), rise = new(0, p.LegRise, 0);
+        Vector3 v = new(at.X, at.Y, at.Z), riseL = new(0, p.RiseL - AvatarLeg.Shorter[Knee(p.RiseL)], 0), riseR = new(0, p.RiseR - AvatarLeg.Shorter[Knee(p.RiseR)], 0);
         var body = M(p.Body, new(p.At.X, p.At.Y, p.At.Z));
         return joint switch
         {
             "Body" => body,
             "ArmL" => M(p.ArmL, v) * body, "ArmR" => M(p.ArmR, v) * body,
-            "LegL" => M(p.LegL, v + rise) * body, "LegR" => M(p.LegR, v + rise) * body,
+            "LegL" => M(p.LegL, v + riseL) * body, "LegR" => M(p.LegR, v + riseR) * body,
             "Head" => M(p.Head, v) * body, "Tail" => M(p.Tail, v) * body,
             "EarL" => M(p.EarL, v) * M(p.Head, new(0, 0.93f, 0)) * body, "EarR" => M(p.EarR, v) * M(p.Head, new(0, 0.93f, 0)) * body,
-            "Skirt" => Matrix4x4.CreateScale(1, p.Skirt, 1) * Matrix4x4.CreateTranslation(v) * body,
+            "Skirt" => Matrix4x4.CreateScale(p.SkirtWidth, p.Skirt, p.SkirtWidth) * Matrix4x4.CreateTranslation(v) * body,
             _ => throw new ArgumentException(joint),
         };
     }
@@ -179,7 +192,7 @@ internal sealed class Clipping(AvatarData data)
             for (float t = 0; t < seconds; t += step)
             {
                 m.Time = t * 2.9f; // the slow sways of standing still, all of them in the time there is
-                m.Phase = t * (3.5f + m.Speed * 1.1f);
+                m.Phase = t * AvatarPose.Pace(m.Speed);
                 m.UseTime = t;
                 all.Add(new(name, t, 0, AvatarPose.Moving(m)));
             }
@@ -198,6 +211,16 @@ internal sealed class Clipping(AvatarData data)
             Cycle($"digging, looking {-pitch}", new() { Tool = 1, Holding = true, Pitch = pitch, Use = 1 }, 1);
             Cycle($"pulling, looking {-pitch}", new() { Tool = 0, Pitch = pitch, Use = 1 }, 1);
         }
+        // Ears and tail swung as far as they get, each way (AvatarSway): standing and at a run.
+        var ways = from x in new[] { -1, 0, 1 } from y in new[] { -1, 0, 1 } from z in new[] { -1, 0, 1 } where x != 0 || y != 0 || z != 0 select Vector3.Normalize(new(x, y, z));
+        foreach (var (way, k) in ways.Select((w, k) => (w, k)))
+            foreach (float speed in new[] { 0f, 8f })
+            {
+                var p = AvatarPose.Moving(new AvatarMotion { Tool = 255, Speed = speed });
+                p.Tail = new Vec3(p.Tail.X + way.X * AvatarSway.TailMost, p.Tail.Y + way.Y * AvatarSway.TailMost, way.Z * AvatarSway.TailMost);
+                p.EarL = p.EarR = new Vec3(way.X * AvatarSway.EarMost, way.Y * AvatarSway.EarMost, way.Z * AvatarSway.EarMost);
+                all.Add(new("swinging", k * step, 0, p));
+            }
         for (byte e = 1; e <= AvatarPose.LastEmote; e++) all.AddRange(Emote(e, crown, step));
         return all;
     }
@@ -207,7 +230,7 @@ internal sealed class Clipping(AvatarData data)
     [
         ("ArmR", "Body", 0.19f), ("ArmL", "Body", 0.19f), ("ArmR", "Skirt", 0), ("ArmL", "Skirt", 0), ("ArmR", "Head", 0), ("ArmL", "Head", 0),
         ("ArmR", "ArmL", 0), ("ArmR", "LegR", 0), ("ArmR", "LegL", 0), ("ArmL", "LegL", 0), ("Head", "Body", 0.20f), ("Head", "ArmR", 0), ("Head", "ArmL", 0), ("Tail", "Body", 0.09f), ("Tail", "Skirt", 0.13f),
-        ("Tail", "Head", 0), ("Tail", "LegL", 0), ("LegL", "LegR", 0.12f),
+        ("Tail", "Head", 0), ("Tail", "LegL", 0), ("LegL", "LegR", 0.12f), ("EarL", "Head", 0), ("EarR", "Head", 0),
     ];
 
     private sealed class Worst { public float Depth; public int Points; public string Where = ""; }
@@ -265,6 +288,37 @@ internal sealed class Clipping(AvatarData data)
         return worst;
     }
 
+    /// <summary>
+    /// In every outfit: the feet are on the ground, neither above nor in it, in all but the jumps and the leaps of a sprint;
+    /// and the arms hang down when standing still, however wide the clothes are.
+    /// </summary>
+    public IEnumerable<(bool Ok, string What)> Stance()
+    {
+        (float Up, string When) high = (0, ""), deep = (0, "");
+        (float Out, string Who) arms = default;
+        foreach (var look in Enumerable.Range(0, 8).SelectMany(m => Enumerable.Range(0, Look.Outfits((byte)m).Length).Select(o => new Look { Model = (byte)m, Outfit = (byte)o })))
+        {
+            var shape = new AvatarShape(data, look);
+            var legs = new[] { "LegL", "LegR" }.Select(j => (j, Carried(look, j).Points.Where(p => p.Y < -0.35f).ToArray())).ToArray();
+            var bent = new Dictionary<(string, int), Vector3[]>();
+            Vector3[] Sole(string leg, Vector3[] points, int knee) => bent.TryGetValue((leg, knee), out var made) ? made : bent[(leg, knee)] = Bent(points, knee);
+            string who = $"{Look.Models[look.Model]}, {Look.Outfits(look.Model)[look.Outfit]}";
+            foreach (var f in Frames(0.55f))
+            {
+                if (f.Pose.Stand < 1) continue;
+                var p = f.Pose;
+                (Vec3, Vec3) turned = default;
+                p.KeepClear(shape, ref turned, 9);
+                float low = legs.Min(l => { var at = Place(look.Model, l.j, p); return Sole(l.j, l.Item2, Knee(l.j, p)).Min(v => Vector3.Transform(v, at).Y); });
+                if (low > high.Up && f.Name is not ("sprint" or "taking off")) high = (low, $"{who}, {f.Name} at {f.Time:F2} s"); // both leap
+                if (low < deep.Up) deep = (low, $"{who}, {f.Name} at {f.Time:F2} s");
+                if (f.Name == "idle" && MathF.Max(p.ArmR.Z, -p.ArmL.Z) is var z && z > arms.Out) arms = (z, who);
+            }
+        }
+        yield return (high.Up < 0.025f && deep.Up > -0.02f, $"feet at most {high.Up * 1000:F0} mm above the ground ({high.When}) and {-deep.Up * 1000:F0} mm in it ({deep.When})");
+        yield return (arms.Out < 6, $"standing still, arms at most {arms.Out:F1} degrees further out than they were made ({arms.Who})");
+    }
+
     /// <summary>Prints what sinks in deeper than `least` metres, worst first. Returns how many combinations do.</summary>
     public int Run(byte[] models, float least)
     {
@@ -297,20 +351,23 @@ internal sealed class Clipping(AvatarData data)
             {
                 Part a = Carried(look, moving), b = Carried(look, into);
                 if (a.Points.Length == 0 || b.Points.Length == 0 || !done.TryAdd($"{look.Model} {a.Key} {b.Key} {(moving[0] == 'A' || into[0] == 'A' || moving == "Head" ? look : look with { Hair = 0, Accessory = 0 })}", true)) continue; // how the arms are held depends on all it wears
-                // Buried when it stands still, or in the socket: not counted.
-                Matrix4x4 rest = Place(look.Model, moving, still), restB = Place(look.Model, into, still);
+                // Buried when it stands as it was made, or in the socket: not counted.
+                Matrix4x4 rest = Place(look.Model, moving, still with { ArmL = default, ArmR = default }), restB = Place(look.Model, into, still);
                 Matrix4x4.Invert(restB, out var back);
-                var free = a.Points.Where(p => p.Length() > socket && b.Solid.Value.At(Vector3.Transform(p, rest * back)) > -0.002f || moving[0] == 'A' && p.Length() > socket).ToArray();
-                var (middle, size) = Ball(free);
+                var free = a.Points.Where(p => p.Length() > socket && b.Solid.Value.At(Vector3.Transform(p, rest * back)) > -0.002f).ToArray();
+                var ball = Ball(free);
                 foreach (var f in all ??= Shown(Frames(Crown(look)), look))
                 {
                     Interlocked.Increment(ref frames);
-                    var (depth, count, where) = Sunk(free, middle, size, Place(look.Model, moving, f.Pose), b.Solid.Value, Place(look.Model, into, f.Pose), least);
+                    var solid = Carried(look, into, Knee(into, f.Pose)).Solid.Value;
+                    var points = Bent(free, Knee(moving, f.Pose));
+                    var (middle, size) = points == free ? ball : Ball(points);
+                    var (depth, count, where) = Sunk(points, middle, size, Place(look.Model, moving, f.Pose), solid, Place(look.Model, into, f.Pose), least);
                     if (depth > least && moving[0] == 'A' && into[0] == 'L') // the shoulder's end and the top of a leg pulled up meet inside the body, where nobody sees them
                     {
                         Matrix4x4.Invert(Place(look.Model, "Body", f.Pose), out var toBody);
                         var arm = Place(look.Model, moving, f.Pose) * toBody;
-                        (depth, count, where) = Sunk([.. free.Where(p => Carried(look, "Body").Solid.Value.At(Vector3.Transform(p, arm)) > -0.002f)], middle, size, Place(look.Model, moving, f.Pose), b.Solid.Value, Place(look.Model, into, f.Pose), least);
+                        (depth, count, where) = Sunk([.. free.Where(p => Carried(look, "Body").Solid.Value.At(Vector3.Transform(p, arm)) > -0.002f)], middle, size, Place(look.Model, moving, f.Pose), solid, Place(look.Model, into, f.Pose), least);
                     }
                     if (depth > least)
                         Note(found, $"{Look.Models[look.Model]}: {moving} in {into}, {f.Name}", depth, count, () => $"at {f.Time:F2} s, {where:F2}, {Look.Outfits(look.Model)[look.Outfit]}, {Look.Hairs(look.Model)[look.Hair]}, {Look.Accessories(look.Model)[look.Accessory]}");
@@ -334,7 +391,7 @@ internal sealed class Clipping(AvatarData data)
                     foreach (var j in joints)
                         foreach (var k in joints)
                         {
-                            Part a = Carried(x, j), b = Carried(y, k);
+                            Part a = Carried(x, j, Knee(j, ours[i].Pose)), b = Carried(y, k, Knee(k, theirs[i].Pose));
                             if (a.Points.Length == 0 || b.Points.Length == 0) continue;
                             if (!done.TryAdd($"{e} {i} {x.Model} {y.Model} {a.Key} {b.Key} {(e == AvatarPose.Pat ? Crown(y) : 0)}", true)) continue;
                             Interlocked.Increment(ref frames);
