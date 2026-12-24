@@ -6,6 +6,9 @@ The first version called **Quadrillion Carrots Together**. The versions before i
 
 For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't play together with 1.1.4 or older.
 
+- New: the December 2026 expansion is shared: falling rafts, balloon bridges, targets, exploding carrots and the island's
+  boss. The boss goes for every player in its arena, and each player after the first multiplies its health by 1.5.
+- New: mandragoras live around every player, not only around the host.
 - New: **Mods** in the Multiplayer panel, a small mod loader. Put .zip mods in `QCMP\mods`, turn them on or off in the
   main menu, without a restart (only turning off one with code needs it). In a game they are locked. They must be made
   for this loader (docs/MODS.md); BepInEx mods don't work. A new or changed mod is always off until you turn it on.

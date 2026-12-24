@@ -22,13 +22,16 @@ none of them, and removing it puts everything back.
 
 | | |
 |---|---|
-| **Multiplayer** | Join a friend's world through Steam, even in the middle of a game, or by IP address. Coins, carrots, gates, tools, robots and mandragoras are the same for everyone ([the whole list](#what-is-shared)) |
+| **Multiplayer** | Join a friend's world through Steam, even in the middle of a game, or by IP address. Coins, carrots, gates, tools, robots, mandragoras and the island's boss are the same for everyone ([the whole list](#what-is-shared)) |
 | **Characters** | Cat, rabbit, wolf or lynx, male or female, with hair, clothes, coats, colours and accessories to choose from |
 | **Your own body** | You see your own paws on the tools and your clothes when you look down, alone too |
 | **Emotes and interactions** | A wheel to wave, dance, clap, laugh, sit, look sad or give a thumbs up; with a friend, high fives, hugs, pats and giving carrots |
+| **The boss, together** | The island's boss goes for every player, and each player after the first multiplies its health by 1.5 |
 | **Difficulty** | Easy, Normal and Hard, or your own mix of six settings |
 | **Mods** | A loader with its own tab: put zips in a folder, turn them on and off. Pictures, models and sounds can be replaced without programming |
 | **Chat** and names above the players | Each can be turned off |
+
+![The boss of the island, with another player in front of it](docs/images/boss.jpg)
 
 ![The emote wheel](docs/images/wheel.jpg)
 
@@ -175,25 +178,38 @@ to hooking the game's own methods, and how to have yours listed here.
 
 ## What is shared
 
-| Shared | Not yet |
-| --- | --- |
-| Other players as animated figures: walk, sprint, crouch, jump, look up/down, pull and dig, holding a copy of their selected tool | |
-| Coin wallet | |
-| Carrots pulled / dug (by tool or explosion), and the carrots flying out of a dig and lying on the ground | |
-| Field sold and pulled progress | |
-| Gates (whoever has the key opens it for everyone) | |
-| Chests, field key pillars, loose keys | |
-| Tools and upgrades (bought once from the shared wallet, everyone gets them) | |
-| Joining a running game | |
-| Coin piles, bought sell points, opened safes | |
-| Ancient stones / teleports and rabbit holes | |
-| Chain stones: energy balls fly into the great gate, which opens for everyone | |
-| Doors (synced, but untested: no doors found in the current world) | |
-| Personal inventories (see below) | |
-| Carrot boxes: spawning, carrying (the carrier moves it for everyone), selling (only by whoever holds it) | |
-| Robots: bought once for everyone; the host runs them and everyone sees them work | |
-| | What the December 2026 expansion adds: the island's boss, falling rafts, balloon bridges, challenges |
-| Mandragoras near the host: the host runs them; anyone can hit, kill and catch one, the catcher keeps it | Mandragoras far from the host (only the host's surroundings have creatures) |
+Everyone in the game shares:
+
+- Other players as animated figures: walk, sprint, crouch, jump, look up/down, pull and dig, holding a copy of their selected tool
+- Coin wallet
+- Carrots pulled / dug (by tool or explosion), and the carrots flying out of a dig and lying on the ground
+- Field sold and pulled progress
+- Gates (whoever has the key opens it for everyone)
+- Chests, field key pillars, loose keys
+- Tools and upgrades (bought once from the shared wallet, everyone gets them)
+- Joining a running game
+- Coin piles, bought sell points, opened safes
+- Ancient stones / teleports and rabbit holes
+- Chain stones: energy balls fly into the great gate, which opens for everyone
+- Doors (synced, but untested: no doors found in the current world)
+- Personal inventories: each player has their own, kept with the host's world (below)
+- Carrot boxes: spawning, carrying (the carrier moves it for everyone), selling (only by whoever holds it)
+- Robots: bought once for everyone; the host runs them and everyone sees them work
+- Mandragoras: the host runs them around every player; anyone can hit, kill and catch one, the catcher keeps it
+- Falling rafts, targets and exploding carrots. Balloon bridges too, but untested: no bridge found in the current world
+- The boss of the island (below)
+
+### The boss
+
+The host runs it and everyone sees the same fight. It goes for each player in its arena in turn, and stays in the fight as
+long as one of them is there. Its health depends on how many players are in the game: each one after the first multiplies
+it by 1.5.
+
+| Players | 1 | 2 | 3 | 4 | 5 |
+| --- | :-: | :-: | :-: | :-: | :-: |
+| Health | x1 | x1.5 | x2.25 | x3.38 | x5.06 |
+
+The carrots your hits knock out of it are yours to pick up; the others don't see them. Its reward is there for everyone.
 
 ## Your own inventory
 
