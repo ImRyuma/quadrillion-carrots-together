@@ -637,6 +637,11 @@ def _mp(ctl) -> dict:
 def _real_click(proc, ctl, label: str) -> None:
     """Click a Multiplayer panel button with the real mouse (exercises the uGUI path, not just the action)."""
     r = ctl.call("mp_button", label=label)
+    for _ in range(8):  # it may have just opened the screen: until the button is there and stays in its place
+        time.sleep(0.5)
+        before, r = r, ctl.call("mp_button", label=label)
+        if r.get("ok") and before.get("ok") and abs(r["y"] - before["y"]) < 1:
+            break
     if not r.get("ok"):
         raise RuntimeError(f"no '{label}' button: {r}")
     hwnd = winshot.main_window(proc.pid)
@@ -746,10 +751,6 @@ def test_steam(keep: bool = False) -> bool:
     return ok
 
 
-# Virtual-key codes for typing an IPv4 address with the real keyboard.
-_VK = {**{str(d): 0x30 + d for d in range(10)}, ".": 0xBE}
-
-
 def test_ipjoin(keep: bool = False) -> bool:
     """1.0.11: in the normal (Steam) setup, "Host a game" offers hosting by IP address, and a friend joins by typing
     the host's address in the panel's box (real clicks and keys). They play together, and the friend hears it when
@@ -818,9 +819,7 @@ def test_ipjoin(keep: bool = False) -> bool:
         cw = winshot.main_window(cp.pid)
         typed_real = False
         if real and _wait_for_field(c):
-            for ch in "127.0.0.1":
-                winshot.key(cw, _VK[ch], hold=0.03)
-                time.sleep(0.05)
+            winshot.type_text(cw, "127.0.0.1")
             time.sleep(0.5)
             draft = c.call("chat_state")["chat"]["draft"]
             _log(f"typed with the keyboard: {draft!r}")

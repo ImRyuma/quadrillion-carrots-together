@@ -394,7 +394,9 @@ internal static unsafe partial class Sync
                     {
                         // A copied QCMP folder has the same id: while both are here, the second one gets an inventory of its own.
                         var pid = Chat.Trim(r.ReadString(), 64);
-                        bool taken = _net.Peers.Keys.Any(p => p != origin && _joinPlayerIds.GetValueOrDefault(p) == pid);
+                        // One that has gone quiet is this player's own connection from before a crash: it only ends after Net.TimeoutMs.
+                        // shortcut: a copy that freezes for 5 s just then counts as gone, until ids are tied to a PC.
+                        bool taken = _net.Peers.Values.Any(p => p.Id != origin && NowMs - p.LastHeardMs < 5000 && _joinPlayerIds.GetValueOrDefault(p.Id) == pid);
                         _joinPlayerIds[origin] = taken ? $"{pid}-{origin}" : pid;
                     }
                     Log.Info($"join: player {origin} wants the world");

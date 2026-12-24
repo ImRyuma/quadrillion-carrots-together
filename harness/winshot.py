@@ -191,6 +191,25 @@ def key(hwnd: int, vk: int, hold: float = 0.08) -> None:
     time.sleep(0.05)
 
 
+def type_text(hwnd: int, text: str) -> None:
+    """Types with the keys and Shift this window's keyboard layout needs (a French one has its digits on Shift)."""
+    focus(hwnd)  # once: it taps Alt, and Alt with Shift is how Windows changes the layout
+    user32.GetKeyboardLayout.restype = ctypes.c_void_p
+    layout = ctypes.c_void_p(user32.GetKeyboardLayout(user32.GetWindowThreadProcessId(hwnd, None)))
+    for ch in text:
+        code = user32.VkKeyScanExW(ctypes.c_wchar(ch), layout)
+        vk, shift = code & 0xFF, code >> 8 & 1
+        scan = user32.MapVirtualKeyExW(vk, 0, layout)
+        if shift:
+            user32.keybd_event(0x10, 0x2A, 0, 0)
+        user32.keybd_event(vk, scan, 0, 0)
+        time.sleep(0.04)
+        user32.keybd_event(vk, scan, 2, 0)
+        if shift:
+            user32.keybd_event(0x10, 0x2A, 2, 0)
+        time.sleep(0.04)
+
+
 def hold_mouse(hwnd: int, seconds: float, button: str = "left") -> None:
     """Hold a mouse button in the game window (centre), e.g. to use the current tool."""
     focus(hwnd)

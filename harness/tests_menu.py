@@ -45,6 +45,7 @@ def test_menu(keep: bool = False) -> bool:
 
         # New game is selected (a fresh save has no Continue): ours is the next one down.
         winshot.focus(win)
+        winshot.user32.SetCursorPos(5, 715)  # not on a line of the screen: that would select it
         time.sleep(0.5)
         key(winshot.at("S"))
         shot("selected")
