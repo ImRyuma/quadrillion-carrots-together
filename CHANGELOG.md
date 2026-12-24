@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-24)
+
+The first version called **Quadrillion Carrots Together**. The versions before it are by XEDGit.
 
 For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't play together with 1.1.4 or older.
 

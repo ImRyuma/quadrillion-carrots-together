@@ -97,7 +97,7 @@ public static unsafe class Mod
                 Log.Error($"this is another build of the game ({build:x8}) than the one this version of the mod is for ({made:x8}): the mod stays off");
                 NormalSaves();
                 MessageBoxW(0, "Quadrillion Carrots was updated, and this version of the multiplayer mod is for another version of the game.\n\n" +
-                    "The game runs without the mod until you install a newer version of it.", "Multiplayer mod", 0x50040); // information, in front
+                    "The game runs without the mod until you install a newer version of it.", "Quadrillion Carrots Together", 0x50040); // information, in front
                 return;
             }
             if (Il2Cpp.IsInitialized) Log.Warn("il2cpp already initialized when we got here (late attach)");

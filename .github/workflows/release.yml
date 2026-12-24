@@ -56,7 +56,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.notes.outputs.tag }}
-          name: QCMP ${{ steps.notes.outputs.version }}
+          name: Quadrillion Carrots Together ${{ steps.notes.outputs.version }}
           body_path: release-notes.md
           files: |
             build/QCMP-Setup.exe

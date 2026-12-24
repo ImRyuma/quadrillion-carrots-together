@@ -1,6 +1,7 @@
-# Quadrillion Carrots Multiplayer
+# Quadrillion Carrots Together
 
-**Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends.** One world, one wallet, up to
+**Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends: multiplayer, characters and
+mods.** One world, one wallet, up to
 17 farm animals pulling carrots together, through Steam or by IP address. It also adds emotes, difficulty settings and a
 loader for mods.
 
@@ -15,7 +16,7 @@ loader for mods.
 > **This mod was made with AI.** Its code, its 3D characters and its texts were written by an AI (Claude), directed and
 > tried out by a person, on top of [XEDGit's multiplayer mod](https://github.com/XEDGit/Quadrillion-Carrots-MP-mod).
 
-This is an unofficial fan mod, not made or endorsed by the game's makers. It contains none of the game's files, changes
+This is an **unofficial fan mod**, not made or endorsed by the game's makers. It contains none of the game's files, changes
 none of them, and removing it puts everything back.
 
 ## What it adds
@@ -218,6 +219,8 @@ You are recognised by `qcmp-player-id.txt` next to it; keep that file if you mov
 - Logs are in `QCMP\logs` (the last 30 starts).
 
 ## Under the hood
+
+The files and folders of the mod are called QCMP, the short name it has had from the start.
 
 `version.dll` is loaded by the game and loads `QCMP\qcmp.dll`, C# compiled to native code, which hooks the game's own
 methods. [docs/DEVELOPING.md](docs/DEVELOPING.md) says how to build and test it, [NOTES.md](NOTES.md) how the game and the

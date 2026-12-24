@@ -25,7 +25,7 @@ internal static unsafe class Program
 {
     private const string AppId = "5152560";
     private const string ExeName = "Quadrillion_Carrots.exe";
-    private const string Title = "Quadrillion Carrots multiplayer mod";
+    private const string Title = "Quadrillion Carrots Together";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\QCMP";
     private const string Manifest = @"QCMP\install-manifest.json";
     private const string DevManifest = @"QCMP\deploy-manifest.json"; // python harness/qc.py deploy
@@ -118,17 +118,17 @@ internal static unsafe class Program
         {
             if (uninstall)
             {
-                if (Ask($"Remove the multiplayer mod from\n{dir}?\n\nThe game and your saves are not touched.", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+                if (Ask($"Remove {Title} from\n{dir}?\n\nThe game and your saves are not touched.", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
                     return Cancelled();
             }
             else if (installed)
             {
-                var r = Ask($"The multiplayer mod is already installed in\n{dir}\n\nYes: install version {Version} (your settings are kept)\nNo: uninstall it\nCancel: do nothing",
+                var r = Ask($"{Title} is already installed in\n{dir}\n\nYes: install version {Version} (your settings are kept)\nNo: uninstall it\nCancel: do nothing",
                     MB_YESNOCANCEL | MB_ICONQUESTION);
                 if (r == IDCANCEL) return Cancelled();
                 uninstall = r == IDNO;
             }
-            else if (Ask($"Install the multiplayer mod {Version} into\n{dir}?\n\nNothing of the game itself is changed; the setup can remove the mod again.",
+            else if (Ask($"Install {Title} {Version} into\n{dir}?\n\nNothing of the game itself is changed; the setup can remove the mod again.",
                          MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
                 return Cancelled();
         }
@@ -215,8 +215,8 @@ internal static unsafe class Program
         if (!_noRegistry) Register(dir, setupCopy);
         Log("installed " + Version);
         if (!_silent)
-            Ask($"The multiplayer mod {Version} is installed.\n\nStart Quadrillion Carrots through Steam: the Multiplayer panel is in the top-right " +
-                "corner of the main menu and of the pause menu (Esc).\n\nTo remove it, run this setup again or use Windows' Installed apps.",
+            Ask($"{Title} {Version} is installed.\n\nStart Quadrillion Carrots through Steam: press " +
+                "Multiplayer in the main menu or in the pause menu (Esc).\n\nTo remove it, run this setup again or use Windows' Installed apps.",
                 MB_OK | MB_ICONINFORMATION);
         return 0;
     }
@@ -265,7 +265,7 @@ internal static unsafe class Program
         if (!_noRegistry) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         Log("uninstalled" + (kept ? "; kept player data in QCMP" : ""));
         if (!_silent)
-            Ask("The multiplayer mod is removed." + (kept
+            Ask(Title + " is removed." + (kept
                     ? "\n\nThe QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id, the mods you put in QCMP\\mods); delete it if you don't need it."
                     : ""), MB_OK | MB_ICONINFORMATION);
         return 0;
@@ -432,7 +432,7 @@ internal static unsafe class Program
         using var k = Registry.CurrentUser.CreateSubKey(UninstallKey);
         k.SetValue("DisplayName", Title);
         k.SetValue("DisplayVersion", Version);
-        k.SetValue("Publisher", "QCMP");
+        k.SetValue("Publisher", "ImRyuma");
         k.SetValue("InstallLocation", dir);
         k.SetValue("DisplayIcon", Path.Combine(dir, ExeName));
         k.SetValue("UninstallString", $"\"{setup}\" /uninstall");

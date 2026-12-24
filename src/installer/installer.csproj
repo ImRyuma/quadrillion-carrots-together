@@ -15,8 +15,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <OptimizationPreference>Size</OptimizationPreference>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Product>Quadrillion Carrots multiplayer mod</Product>
-    <Description>Quadrillion Carrots multiplayer mod setup</Description>
+    <Product>Quadrillion Carrots Together</Product>
+    <Description>Quadrillion Carrots Together setup</Description>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\build\version.dll" LogicalName="version.dll" />

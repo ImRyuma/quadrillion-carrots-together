@@ -1,5 +1,8 @@
-Quadrillion Carrots multiplayer mod (QCMP)
-==========================================
+Quadrillion Carrots Together (QCMP)
+===================================
+
+Play Quadrillion Carrots with your friends: multiplayer, characters and mods.
+An unofficial fan mod: you need your own copy of the game.
 
 Everyone who plays together needs the mod, in the same version. The version is on the Multiplayer screen, under Play,
 in Windows' Installed apps, and in the setup.
@@ -44,7 +47,7 @@ Your single-player save stays where the game keeps it.
 
 Licenses
 --------
-QCMP is free software under the MIT license: https://github.com/XEDGit/Quadrillion-Carrots-MP-mod
+Quadrillion Carrots Together is free software under the MIT license: https://github.com/ImRyuma/quadrillion-carrots-together
 Copyright (c) 2026 Lorenzo (XEDGit), Copyright (c) 2026 ImRyuma.
 
 qcmp.dll contains the .NET runtime (MIT license, Copyright (c) .NET Foundation and Contributors,

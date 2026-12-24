@@ -215,7 +215,7 @@ internal static unsafe partial class Menu
         if (net != null && !net.IsHost && net.Connected && net.HostVersion != Mod.Version)
             status += $"\nThe host has mod version {(net.HostVersion.Length > 0 ? net.HostVersion : "older than 1.0")}, you have {Mod.Version}.";
         foreach (var (label, action) in items) AddButton(label, action);
-        return $"{status}\n<size=75%><alpha=#99>Multiplayer mod {Mod.Version}";
+        return $"{status}\n<size=75%><alpha=#99>Quadrillion Carrots Together {Mod.Version}";
     }
 
     /// <summary>Test hook and the address box's click: start typing the host's address.</summary>

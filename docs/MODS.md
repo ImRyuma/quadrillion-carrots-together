@@ -1,6 +1,6 @@
 # Making mods
 
-The multiplayer mod has a small mod loader. This page is for people who want to make a mod for it; [Using mods](#using-mods)
+Quadrillion Carrots Together ("the multiplayer mod" on this page) has a small mod loader. This page is for people who want to make a mod for it; [Using mods](#using-mods)
 is what players need to know.
 
 - [What a mod can be](#what-a-mod-can-be)
@@ -335,7 +335,7 @@ Every update of the game can move, rename or remove what a mod uses.
 
 ## Sharing and proposing a mod
 
-To have a mod listed for other players, open an issue on this project's GitHub page called "Mod: YourMod" with:
+To have a mod listed for other players, open an issue on [this project's GitHub page](https://github.com/ImRyuma/quadrillion-carrots-together/issues) called "Mod: YourMod" with:
 
 - [ ] a link to the download, and the version of the game and of the multiplayer mod you tried it with;
 - [ ] what it does, in a sentence or two, and a picture if there is something to see;
