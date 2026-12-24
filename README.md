@@ -4,7 +4,7 @@
 17 farm animals pulling carrots together, through Steam or by IP address. It also adds emotes, difficulty settings and a
 loader for mods.
 
-![Eight players in one world: cats, rabbits, wolves and lynxes, each with its own look](docs/images/characters.jpg)
+![Eight players in one world: cats, rabbits, wolves and lynxes, each with its own look and a tool in hand](docs/images/characters.jpg)
 
 > **Support the people who made the game first.** Quadrillion Carrots was made by
 > [TryMyGames](https://store.steampowered.com/curator/46875251) and published by
