@@ -1,6 +1,6 @@
 // The smallest useful mod: logs a line, then counts frames.
 #include <stdio.h>
-#include "../qcmod.h"
+#include "qcmod.h"
 
 static const QcModApi *g_api;
 static unsigned g_frames;

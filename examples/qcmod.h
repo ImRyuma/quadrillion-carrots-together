@@ -2,7 +2,8 @@
 //
 //     int qcmod_init(const QcModApi *api);     // return 0, or any other number if the mod can't work
 //
-// It is called once, on the game's main thread, when the game starts. The api pointer stays valid.
+// It is called once, on the game's main thread: when the game starts, or in the main menu when the player turns the mod
+// on there. The api pointer stays valid.
 // Except for log, call these functions on the main thread only: from qcmod_init, on_frame callbacks and hooks.
 // Strings are UTF-8 (mod_dir is UTF-16, for the Windows file functions).
 #ifndef QCMOD_H

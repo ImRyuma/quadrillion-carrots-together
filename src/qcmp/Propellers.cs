@@ -174,6 +174,7 @@ internal static unsafe partial class Sync
             float now = Unity.RealTime;
             if (now < _propAskUntil) return 0;
             _propAskUntil = now + 2f;
+            if (_placePending != 0 && _placeField == fid) SendPlaced(); // before asking for it again
             Send(EvPropTakeAsk, w => { w.Write(fid); w.Write(MyId); });
             PropTakesAsked++;
             Log.Info($"propeller of field {fid}: asking the host to pick it up");
@@ -249,19 +250,7 @@ internal static unsafe partial class Sync
     private static void PropellerTick()
     {
         if (!_propInit || _net == null) return;
-        if (_placePending != 0 && Unity.RealTime >= _placeAt)
-        {
-            var p = Il2Cpp.Target(_placePending);
-            int f = _placeField;
-            Il2Cpp.Free(_placePending); _placePending = 0;
-            if (p != 0 && Unity.Alive(p) && *(byte*)(p + _propCarriedOff) == 0 && *(byte*)(p + _propInstalledOff) == 0)
-            {
-                var pos = Unity.GetPosition(Unity.ComponentTransform(p));
-                Send(EvPropPlaced, w => { w.Write(f); w.Write(MyId); w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); });
-                PropPlacesSent++;
-                Log.Info($"propeller of field {f}: put down here");
-            }
-        }
+        if (_placePending != 0 && Unity.RealTime >= _placeAt) SendPlaced();
         var carried = CarriedPropeller();
         if (!_propSeeded)
         {
@@ -297,6 +286,21 @@ internal static unsafe partial class Sync
         Il2Cpp.Free(_myPropHandle);
         _myPropHandle = carried != 0 ? Il2Cpp.Pin(carried) : 0;
         _myPropField = FieldOfPropeller(carried);
+    }
+
+    /// <summary>Tells the others where the one that was just put down ended up.</summary>
+    private static void SendPlaced()
+    {
+        var p = Il2Cpp.Target(_placePending);
+        int f = _placeField;
+        Il2Cpp.Free(_placePending); _placePending = 0;
+        if (p != 0 && Unity.Alive(p) && *(byte*)(p + _propCarriedOff) == 0 && *(byte*)(p + _propInstalledOff) == 0)
+        {
+            var pos = Unity.GetPosition(Unity.ComponentTransform(p));
+            Send(EvPropPlaced, w => { w.Write(f); w.Write(MyId); w.Write(pos.X); w.Write(pos.Y); w.Write(pos.Z); });
+            PropPlacesSent++;
+            Log.Info($"propeller of field {f}: put down here");
+        }
     }
 
     // ---------------------------------------------------------------- events
@@ -343,6 +347,7 @@ internal static unsafe partial class Sync
                 if (by == MyId)
                 {
                     var p = FieldPropeller(fid);
+                    if (p != 0 && CarriedPropeller() == p) { _propAskUntil = 0; return true; } // asked twice, given twice
                     var inv = Inventory();
                     bool ok = false;
                     if (p != 0 && inv != 0)

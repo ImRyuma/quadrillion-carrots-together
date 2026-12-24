@@ -57,6 +57,20 @@ internal static unsafe partial class Sync
         _menuContinue = Il2Cpp.Method(_menuScreenClass, "OnContinueButton", 0);
         _captureWorldOrig = Hooks.Install(Il2Cpp.Method(world, "CaptureWorldSave", 2),
             (nint)(delegate* unmanaged<nint, nint, nint, nint, void>)&CaptureWorldSaveHook, "WorldService.CaptureWorldSave");
+        _loadWorldOrig = Hooks.Install(Il2Cpp.Method(world, "LoadAsync", 3),
+            (nint)(delegate* unmanaged<nint, nint, int, nint, nint, nint, nint>)&LoadWorldHook, "WorldService.LoadAsync");
+    }
+
+    private static nint _loadWorldOrig;
+    private static bool _loadsHosts; // client: the last world that was loaded comes from the file the host sent
+
+    /// <summary>A world is loaded. Of two presses in the menu the game takes the first: a player's New Game can win from our Continue.
+    /// The task it returns is larger than a register, so where it goes comes first.</summary>
+    [UnmanagedCallersOnly]
+    private static nint LoadWorldHook(nint result, nint self, int mode, nint cancel, nint progress, nint method)
+    {
+        _loadsHosts = mode == 0 && _join == JoinState.Loading; // 0 = WorldLoadMode.Default: the saved world
+        return ((delegate* unmanaged<nint, nint, int, nint, nint, nint, nint>)_loadWorldOrig)(result, self, mode, cancel, progress, method);
     }
 
     private static long NowMs => Environment.TickCount64;
@@ -170,7 +184,7 @@ internal static unsafe partial class Sync
         }
         if (scene == "Menu") _resync = false;
         // A world of their own, started while the host's was still on its way: back out of it.
-        else if (Mod.AutoJoin && inGameplay && !_resync && _net!.Connected && WorldReady() && (_join == JoinState.Loading ? _continueAtFrame != 0 : JoinStatus is "idle" or "requested" or "receiving"))
+        else if (Mod.AutoJoin && inGameplay && !_resync && _net!.Connected && WorldReady() && (_join == JoinState.Loading ? _continueAtFrame != 0 || !_loadsHosts : JoinStatus is "idle" or "requested" or "receiving"))
         {
             Log.Info($"join: in another world than the host's ({JoinStatus}): leaving it");
             Chat.Notice("This isn't the host's world: going back to load it.");

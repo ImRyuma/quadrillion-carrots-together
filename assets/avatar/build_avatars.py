@@ -3,7 +3,7 @@ Original work, made from scratch by this script.
 
     blender -b --factory-startup -P assets/avatar/build_avatars.py
 
-writes assets/avatar/avatars.blend (a collection per model, an object per pivot) and src/qcmp/avatars.bin (what the mod
+writes assets/avatar/avatars.blend (not in the repository; a collection per model, an object per pivot) and src/qcmp/avatars.bin (what the mod
 embeds). render_avatars.py draws them in the mod's own poses; harness/avatarcheck checks the data without the game.
 Why they look so: STYLE.md.
 

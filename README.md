@@ -1,52 +1,87 @@
-# Quadrillion Carrots multiplayer mod (QCMP)
+# Quadrillion Carrots Multiplayer
 
-Two or more players share one world: everyone sees each other, the coin wallet is shared, carrots pulled by
-anyone disappear for everyone, and field progress counts for the whole group. Players can chat. Play together through
-Steam or by IP address.
+**Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends.** One world, one wallet, up to
+17 farm animals pulling carrots together, through Steam or by IP address. It also adds emotes, difficulty settings and a
+loader for mods.
 
-The current version is in the `VERSION` file; `CHANGELOG.md` lists every version and its changes.
+![Eight players in one world: cats, rabbits, wolves and lynxes, each with its own look](docs/images/characters.jpg)
 
-This is an unofficial fan mod, not made or endorsed by the game's developers. It contains no game files: you need
-your own copy of Quadrillion Carrots (Steam, Windows). It installs next to the game without changing any game file,
-and removing it puts everything back.
+> **Support the people who made the game first.** Quadrillion Carrots was made by
+> [TryMyGames](https://store.steampowered.com/curator/46875251) and published by
+> [Own It Interactive](https://store.steampowered.com/curator/46583127). Making that game took far more work than this
+> mod did, and deserves far more support. If you like playing it with friends, buy it, review it, tell people about it,
+> and get your friends their own copies.
+
+> **This mod was made with AI.** Its code, its 3D characters and its texts were written by an AI (Claude), directed and
+> tried out by a person, on top of [XEDGit's multiplayer mod](https://github.com/XEDGit/Quadrillion-Carrots-MP-mod).
+
+This is an unofficial fan mod, not made or endorsed by the game's makers. It contains none of the game's files, changes
+none of them, and removing it puts everything back.
+
+## What it adds
+
+| | |
+|---|---|
+| **Multiplayer** | Join a friend's world through Steam, even in the middle of a game, or by IP address. Coins, carrots, gates, tools, robots and mandragoras are the same for everyone ([the whole list](#what-is-shared)) |
+| **Characters** | Cat, rabbit, wolf or lynx, male or female, with hair, clothes, coats, colours and accessories to choose from |
+| **Your own body** | You see your own paws on the tools and your clothes when you look down, alone too |
+| **Emotes and interactions** | A wheel to wave, dance, clap, laugh, sit, look sad or give a thumbs up; with a friend, high fives, hugs, pats and giving carrots |
+| **Difficulty** | Easy, Normal and Hard, or your own mix of six settings |
+| **Mods** | A loader with its own tab: put zips in a folder, turn them on and off. Pictures, models and sounds can be replaced without programming |
+| **Chat** and names above the players | Each can be turned off |
+
+![The emote wheel](docs/images/wheel.jpg)
+
+![A hug, a high five and a pat](docs/images/interactions.jpg)
+
+Everything is in the game itself: a **Multiplayer** button in the main menu and the pause menu opens a screen that works
+like the game's own Settings.
+
+| | |
+|---|---|
+| ![The button in the main menu](docs/images/menu.jpg) | ![The Character tab](docs/images/tab-character.jpg) |
+| ![The Difficulty tab](docs/images/tab-difficulty.jpg) | ![The Mods tab](docs/images/tab-mods.jpg) |
+
+## The characters
+
+![The eight characters](docs/images/portraits.jpg)
+
+| Character | Hairstyles | Outfits | Coats | Accessories | Which accessories |
+|---|:-:|:-:|:-:|:-:|---|
+| Cat (male) | 4 | 3 | 4 | 6 | Straw hat, flat cap, knitted hat, round glasses, bell collar, sleepy mouse |
+| Cat (female) | 4 | 3 | 4 | 6 | Headscarf, straw hat, daisy crown, round glasses, bell collar, sleepy mouse |
+| Rabbit (male) | 4 | 3 | 4 | 5 | Flat cap, straw hat, round glasses, carrot for later, clover wreath |
+| Rabbit (female) | 4 | 3 | 4 | 5 | Daisy crown, headscarf, round glasses, carrot for later, clover wreath |
+| Wolf (male) | 4 | 3 | 4 | 5 | Knitted hat, flat cap, round glasses, sheep's clothing, moon pendant |
+| Wolf (female) | 4 | 3 | 4 | 5 | Straw hat, knitted hat, daisy crown, sheep's clothing, moon pendant |
+| Lynx (male) | 4 | 3 | 4 | 5 | Knitted hat, flat cap, round glasses, feather band, binoculars |
+| Lynx (female) | 4 | 3 | 4 | 5 | Knitted hat, headscarf, daisy crown, feather band, binoculars |
+| **All together** | **32** | **24** | **16** | **42** | 14 different ones |
+
+Hair and accessories can also be left off. Everyone chooses the colours too: 12 for the hair, 9 for the coat, 13 for the
+clothes, 13 for their trimmings and 7 for the eyes. That makes more than 380 million different looks, and
+**Surprise me** picks one of them.
+
+![The same characters, dressed differently](docs/images/dressed.jpg)
+
+Choose yours on the **Character** tab. The figure beside it shows the result, and the others see it at once, also in the
+middle of a game.
 
 ## Install
 
-**Download:** [latest release](https://github.com/XEDGit/Quadrillion-Carrots-MP-mod/releases/latest)
-(`QCMP-Setup.exe`, or `QCMP-mod.zip` to install by hand).
+You need Windows and your own copy of the game on Steam. This version is for game build 27552034 (20 December 2026);
+after a game update that it doesn't know, the mod says so and stays off until there is a new version.
 
-**Players:** run `QCMP-Setup.exe`. It finds the game through Steam (or asks for the folder), installs the mod, and
-shows up in Windows' Installed apps for uninstalling. Running it again updates the mod (settings are kept) or removes
-it. Windows may warn about an unknown publisher (the setup isn't signed): More info > Run anyway. Silent use:
-`QCMP-Setup.exe /S [/D=<game folder>]`, `QCMP-Setup.exe /uninstall /S`.
+1. Download `QCMP-Setup.exe` from the [latest release](../../releases/latest).
+2. Run it. It finds the game through Steam, or asks for the folder. Windows may warn about an unknown publisher, as the
+   setup isn't signed: More info > Run anyway.
+3. Start the game through Steam as usual, and press **Multiplayer** in the main menu.
 
-Or by hand: unzip `QCMP-mod.zip` into the game folder (Steam: right-click the game > Manage > Browse local files),
-so `version.dll` sits next to `Quadrillion_Carrots.exe` with the `QCMP` folder beside it. Everyone needs the same
-version. To uninstall, delete `version.dll` and the `QCMP` folder. `QCMP-INSTALL.txt` in the zip says the same.
+Everyone who plays together needs the same version. Running the setup again updates the mod (your settings are kept) or
+removes it; it is in Windows' Installed apps too.
 
-**Developers:**
-
-Building needs Windows, Python 3.10+, the [.NET 10 SDK](https://dotnet.microsoft.com/download) (on PATH, or
-unpacked in `tools/dotnet`) and Visual Studio or the Build Tools with the "Desktop development with C++" workload.
-The game is expected in Steam's default folder; set `QC_GAME_DIR` if it's elsewhere.
-
-How it works: `version.dll` (src/proxy, C) is a proxy the game loads from its own folder. It loads `QCMP\qcmp.dll`
-(src/qcmp, C# compiled to native code with NativeAOT), which finds the game's classes through the IL2CPP runtime API
-and hooks game methods with [MinHook](https://github.com/TsudaKageyu/minhook) (third_party/minhook). The setup
-(src/installer) embeds both. `harness/` drives two copies of the game through a local control port to test it.
-
-1. Build (`python harness/qc.py build`) or take `build/version.dll` and `build/QCMP/qcmp.dll`.
-2. `python harness/qc.py deploy` copies them into the game folder (it backs up anything it replaces and
-   `python harness/qc.py undeploy` puts everything back). By hand: put `version.dll` next to
-   `Quadrillion_Carrots.exe` and `qcmp.dll` + `qcmp.ini` into a `QCMP` folder beside it.
-3. `python harness/qc.py build` also makes `build/QCMP-Setup.exe` (src/installer);
-   `python harness/qc.py package` makes `build/QCMP-mod.zip` for players. Deploying over a settings file from
-   before Steam multiplayer (it had `role = off`) upgrades it and keeps the old one as `qcmp.ini.old`.
-4. Releasing: change `VERSION` (MAJOR.MINOR.PATCH), add a `CHANGELOG.md` entry, build, test, package, commit and
-   tag `v<version>`. Pushing the tag to GitHub builds the setup and the zip there and publishes them as a Release
-   with that version's changelog (`.github/workflows/release.yml`). The mod, the setup and Windows' Installed apps all take the version from that file. Bump
-   `Net.ProtocolVersion` whenever the network messages change: a host then turns away older mods and tells them
-   which version it has.
+By hand: unzip `QCMP-mod.zip` into the game folder (Steam: right-click the game > Manage > Browse local files), so that
+`version.dll` sits next to `Quadrillion_Carrots.exe` with the `QCMP` folder beside it. To uninstall, delete those two.
 
 ## Play
 
@@ -59,8 +94,8 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
   and **Invite friends** to open
   Steam's invite window. Your friends join the world you're in, even mid-game. **Stop hosting** ends it.
 - **Join:** accept the Steam invite (it works even if the game is closed), use "Join game" on the host in your
-  Steam friends list, or press **Join <name>** in the panel for a friend who's hosting. If you're playing your
-  own world, the panel takes you back to the main menu first (the game saves as usual).
+  Steam friends list, or press **Join <name>** in the screen for a friend who's hosting. If you're playing your
+  own world, the screen takes you back to the main menu first (the game saves as usual).
 - Everything goes through Steam's relay network: no port forwarding, and nobody sees anyone's IP address.
 - **Chat:** press **Enter**, type, **Enter** sends (**Esc** cancels). Lines show at the bottom left for a few
   seconds, along with who joined or left. While the line is open the game ignores the keyboard and mouse.
@@ -75,14 +110,14 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
 
 ### By IP address (LAN, VPN, port forwarding)
 
-- **Host:** press **Host a game**, then **Host by IP address**. The panel shows the UDP port (1234, `port` in
+- **Host:** press **Host a game**, then **Host by IP address**. The screen shows the UDP port (1234, `port` in
   `qcmp.ini`) and this PC's addresses on your network or VPN (Radmin, Hamachi, ZeroTier, Tailscale...).
 - **Join:** in the main menu press **Join by IP address**, click the box, type the host's address (`host` or
   `host:port`) and press **Enter**. The last address is remembered.
 - Over the internet friends type the host's public IP, and the host's router must forward that UDP port to the
   host's PC. Windows may ask to let the game through the firewall the first time.
 
-The same works from settings alone, without the panel:
+The same works from settings alone, without the screen:
 
 - **Host:** set `role = host` in `QCMP\qcmp.ini`, start the game, Continue or start a New Game.
 - **Friends:** set `role = client` and `host = <host's IP>`, start the game and wait on the main menu: the
@@ -90,12 +125,6 @@ The same works from settings alone, without the panel:
   The client copy of the world lives in `QCMP\client-save`, so a friend's own save is never touched.
 - Over the internet the host forwards UDP port 1234 (or uses a VPN such as Tailscale/ZeroTier).
 - `role = off` (or the `QCMP_DISABLE` environment variable) turns the mod off.
-
-## Your character
-
-Everyone is an animal in farm clothes. The **Character** tab of the Multiplayer screen changes yours: which animal, its
-coat, hair, clothes and accessory, and all their colours, or **Surprise me** for anything at all. A figure beside it
-shows the result, and the other players see it at once, also in the middle of a game. `look` in `qcmp.ini` keeps it.
 
 ## Options
 
@@ -125,7 +154,7 @@ where you can also type values in between (with a point: `1.5`).
 | `emotes` | 0 or 1 | 1 | Emotes and interactions. At 0 there is no wheel, and nobody can pat or hug you or give you carrots |
 | `own_body` | 0 or 1 | 1 | Your own animal in first person: its paws on the tools, its body when you look down |
 
-- In multiplayer the **host's** gameplay options count for everyone. Friends see them in their panel but can't change
+- In multiplayer the **host's** gameplay options count for everyone. Friends see them in their screen but can't change
   them, and get their own back when they leave. The last five settings are each player's own.
 - **The coins are real:** what you earn, save or lose through the multipliers goes into the host's saved world and stays
   there, also after you turn the options off. Copy your save first if that matters to you.
@@ -133,30 +162,15 @@ where you can also type values in between (with a point: `1.5`).
 
 ## Mods
 
-The **Mods** page of the Multiplayer panel lists the .zip files in `QCMP\mods` (its **Open mods folder** button opens
-it). Turn a mod on or off there, in the main menu: it works at once, except that a mod with code needs a restart to go off. Only turn on mods you trust: a mod with code can do anything on your PC.
-A mod can also just replace the game's pictures, models and sounds, which takes no programming.
-[docs/MODS.md](docs/MODS.md) says how to make both kinds; BepInEx and MelonLoader mods don't work.
+Put zips in `QCMP\mods` (the **Mods** tab opens the folder) and turn them on in the main menu. Everyone in a game needs the
+same mods as the host: whoever has others is told which ones are missing, turned off, extra or different. Mods are never
+downloaded or sent to anyone. **Only turn on mods you trust**: one with code can do anything on your PC. BepInEx and
+MelonLoader mods don't work.
 
-Everyone in a game needs the same mods as the host. Whoever has others is turned away, and the panel says which ones
-are missing, turned off, different or not on the host. Mods are never downloaded or sent to anyone.
+**Want to make one?** [docs/MODS.md](docs/MODS.md) explains everything, from a first mod in five minutes without any code
+to hooking the game's own methods, and how to have yours listed here.
 
-## When something goes wrong
-
-- **Lost connection:** after 15 seconds without hearing from each other (`timeout` in `qcmp.ini`), the game
-  keeps running for everyone. A friend whose connection dropped keeps playing and reconnects by itself as soon as
-  the host answers again; then it goes back to the main menu for a moment and reloads the host's world, so both
-  worlds match again (whatever the friend did while cut off is undone).
-- **The host quits or crashes:** with Steam, friends are told the host stopped hosting and can keep playing that
-  world on their own until they go back to the main menu (then their own save comes back). Over UDP, friends wait
-  for the host to come back and then rejoin by themselves.
-- **Coins:** the host's wallet is the reference; small differences (rounding with huge amounts, a lost message)
-  are corrected within a couple of seconds.
-- **Settings mistakes** (unknown role, a UDP port that's taken, a host name that doesn't exist) never stop the
-  game: it runs as single player and the Multiplayer panel says what's wrong.
-- Logs are in `QCMP\logs` (the last 30 starts).
-
-## What is shared today
+## What is shared
 
 | Shared | Not yet |
 | --- | --- |
@@ -175,6 +189,7 @@ are missing, turned off, different or not on the host. Mods are never downloaded
 | Personal inventories (see below) | |
 | Carrot boxes: spawning, carrying (the carrier moves it for everyone), selling (only by whoever holds it) | |
 | Robots: bought once for everyone; the host runs them and everyone sees them work | |
+| | What the December 2026 expansion adds: the island's boss, falling rafts, balloon bridges, challenges |
 | Mandragoras near the host: the host runs them; anyone can hit, kill and catch one, the catcher keeps it | Mandragoras far from the host (only the host's surroundings have creatures) |
 
 ## Your own inventory
@@ -187,24 +202,45 @@ with an empty inventory. Your copy is also kept on your PC (`qcmp-inventory` in 
 quits or crashes before saving your latest pickups, you get them back the next time you join (the newer copy wins).
 You are recognised by `qcmp-player-id.txt` next to it; keep that file if you move to another PC.
 
-## Testing
+## When something goes wrong
 
-`python harness/qc.py test steam` checks the Multiplayer panel and Steam lobby hosting with one copy (joining
-needs a second Steam account, so that part is tested with a friend). `python harness/qc.py test all` launches two copies of the game side by side and checks presence, the
-shared wallet, carrot digging, real mouse pulling, join-in-progress, gates/chests/upgrades, the other world objects (`test interactables`),
-per-player inventories (rejoin, host quitting) and buying tools/upgrades and taking field keys,
-flying carrots (`test flight`), carrot boxes (`test boxes`, `test boxjoin`), robots (`test robots`) and mandragoras (`test creatures`). Logs and screenshots go to `runs/`.
-`test reconnect` crashes and restarts the host, freezes the client and stops hosting; `test safety` checks bad
-settings and the mod switched off; `test install` deploys and undeploys into a scratch folder and checks the zip; `test setup` installs, updates and
-uninstalls with QCMP-Setup.exe in a scratch folder.
-`test chat` sends chat both ways, types into the real game window (typing doesn't move the player, Esc doesn't
-open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
-`test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing
-changes while they're off.
-`test emotes` checks emotes, interactions and giving carrots, also when a connection drops halfway.
-`dotnet run -c Release --project harness/emotecheck` checks their messages and thousands of cut-off gifts without the game.
-`test avatar` checks the other player's figure (walk, crouch, jump, pulling, held tools) and saves screenshots of each pose.
+- **Lost connection:** after 15 seconds without hearing from each other (`timeout` in `qcmp.ini`), the game
+  keeps running for everyone. A friend whose connection dropped keeps playing and reconnects by itself as soon as
+  the host answers again; then it goes back to the main menu for a moment and reloads the host's world, so both
+  worlds match again (whatever the friend did while cut off is undone).
+- **The host quits or crashes:** with Steam, friends are told the host stopped hosting and can keep playing that
+  world on their own until they go back to the main menu (then their own save comes back). Over UDP, friends wait
+  for the host to come back and then rejoin by themselves.
+- **Coins:** the host's wallet is the reference; small differences (rounding with huge amounts, a lost message)
+  are corrected within a couple of seconds.
+- **Settings mistakes** (unknown role, a UDP port that's taken, a host name that doesn't exist) never stop the
+  game: it runs as single player and the Multiplayer screen says what's wrong.
+- Logs are in `QCMP\logs` (the last 30 starts).
 
-## License
+## Under the hood
 
-MIT (see `LICENSE`). MinHook in `third_party/minhook` is under its own BSD 2-Clause license.
+`version.dll` is loaded by the game and loads `QCMP\qcmp.dll`, C# compiled to native code, which hooks the game's own
+methods. [docs/DEVELOPING.md](docs/DEVELOPING.md) says how to build and test it, [NOTES.md](NOTES.md) how the game and the
+mod work inside, and [CHANGELOG.md](CHANGELOG.md) what changed in every version.
+
+## Thanks
+
+- **TryMyGames**, for the game.
+- **[XEDGit](https://github.com/XEDGit)** (Lorenzo), whose
+  [multiplayer mod](https://github.com/XEDGit/Quadrillion-Carrots-MP-mod) this one is built on, and everyone who worked on
+  it.
+- **[Rovart](https://github.com/Rovart)**, whose fix made it work with the current build of the game.
+- [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu, and [.NET](https://github.com/dotnet/runtime).
+
+## Licence
+
+[MIT](LICENSE): do what you like with it, but keep the copyright notices. MinHook, in `third_party/minhook`, is under its own
+BSD 2-Clause licence. The game, its name and its pictures belong to their owners.
+
+## You need the game
+
+This mod does nothing on its own. **You have to buy Quadrillion Carrots to use it**, and so does everyone you play with:
+
+**[Quadrillion Carrots on Steam](https://store.steampowered.com/app/5152560/)**
+
+It is the best way to support the people who made it.

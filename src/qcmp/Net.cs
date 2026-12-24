@@ -371,7 +371,7 @@ internal sealed class Net : IDisposable
                     HostVersion = hostVersion;
                     if (hostVersion != Mod.Version) Log.Warn($"net: the host has QCMP {hostVersion}, we have {Mod.Version}");
                 }
-                RejectedBy = "";
+                RejectedBy = ModMismatch = "";
                 if (MyId == id) { _lastStateFromHostMs = NowMs; break; } // repeated Welcome
                 bool reconnect = HostSession != 0;
                 bool newSession = reconnect && session != HostSession;
@@ -404,6 +404,7 @@ internal sealed class Net : IDisposable
                 }
                 if (RejectedBy != hostVersion) Log.Warn($"net: the host has QCMP {hostVersion}, we have {Mod.Version}: it won't let us in");
                 RejectedBy = hostVersion;
+                ModMismatch = "";
                 break;
             }
             case MsgType.Reset when !IsHost:

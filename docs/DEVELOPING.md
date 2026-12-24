@@ -1,0 +1,44 @@
+# Building and testing
+
+Building needs Windows, Python 3.10+, the [.NET 10 SDK](https://dotnet.microsoft.com/download) (on PATH, or
+unpacked in `tools/dotnet`) and Visual Studio or the Build Tools with the "Desktop development with C++" workload.
+The game is expected in Steam's default folder; set `QC_GAME_DIR` if it's elsewhere.
+
+How it works: `version.dll` (src/proxy, C) is a proxy the game loads from its own folder. It loads `QCMP\qcmp.dll`
+(src/qcmp, C# compiled to native code with NativeAOT), which finds the game's classes through the IL2CPP runtime API
+and hooks game methods with [MinHook](https://github.com/TsudaKageyu/minhook) (third_party/minhook). The setup
+(src/installer) embeds both. `harness/` drives two copies of the game through a local control port to test it.
+
+1. Build (`python harness/qc.py build`) or take `build/version.dll` and `build/QCMP/qcmp.dll`.
+2. `python harness/qc.py deploy` copies them into the game folder (it backs up anything it replaces and
+   `python harness/qc.py undeploy` puts everything back). By hand: put `version.dll` next to
+   `Quadrillion_Carrots.exe` and `qcmp.dll` + `qcmp.ini` into a `QCMP` folder beside it.
+3. `python harness/qc.py build` also makes `build/QCMP-Setup.exe` (src/installer);
+   `python harness/qc.py package` makes `build/QCMP-mod.zip` for players. Deploying over a settings file from
+   before Steam multiplayer (it had `role = off`) upgrades it and keeps the old one as `qcmp.ini.old`.
+4. Releasing: change `VERSION` (MAJOR.MINOR.PATCH), add a `CHANGELOG.md` entry, build, test, package, commit and
+   tag `v<version>`. Pushing the tag to GitHub builds the setup and the zip there and publishes them as a Release
+   with that version's changelog (`.github/workflows/release.yml`). The mod, the setup and Windows' Installed apps all take the version from that file. Bump
+   `Net.ProtocolVersion` whenever the network messages change: a host then turns away older mods and tells them
+   which version it has.
+
+## Testing
+
+`python harness/qc.py test steam` checks the Multiplayer screen and Steam lobby hosting with one copy (joining
+needs a second Steam account, so that part is tested with a friend). `python harness/qc.py test all` launches two copies of the game side by side and checks presence, the
+shared wallet, carrot digging, real mouse pulling, join-in-progress, gates/chests/upgrades, the other world objects (`test interactables`),
+per-player inventories (rejoin, host quitting) and buying tools/upgrades and taking field keys,
+flying carrots (`test flight`), carrot boxes (`test boxes`, `test boxjoin`), robots (`test robots`) and mandragoras (`test creatures`). Logs and screenshots go to `runs/`.
+`test reconnect` crashes and restarts the host, freezes the client and stops hosting; `test safety` checks bad
+settings and the mod switched off; `test install` deploys and undeploys into a scratch folder and checks the zip; `test setup` installs, updates and
+uninstalls with QCMP-Setup.exe in a scratch folder.
+`test chat` sends chat both ways, types into the real game window (typing doesn't move the player, Esc doesn't
+open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
+`test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing
+changes while they're off.
+`test emotes` checks emotes, interactions and giving carrots, also when a connection drops halfway.
+`dotnet run -c Release --project harness/emotecheck` checks their messages and thousands of cut-off gifts without the game.
+`test avatar` checks the other player's figure (walk, crouch, jump, pulling, held tools) and saves screenshots of each pose.
+`test worlds` has the host change worlds under a friend and a friend start one of their own while waiting, `test handover`
+has players leave with a robot and a box in their hands, and `test alone` goes on without the host.
+`harness\modcheck\check.cmd <dotnet.exe>` checks the mod loader without the game.

@@ -344,7 +344,7 @@ internal static unsafe class Content
         foreach (var o in All(klass))
         {
             if (_ours.Contains(o) || _seen.Contains(o)) continue;
-            var name = Name(o);
+            var name = Name(o).Replace('|', '_'); // no file can be called that
             var file = $"{folder}/{name}";
             if (!files.TryGetValue(name, out var item) || _failed.Contains(file)) continue;
             if (_pinned.Add(o)) Il2Cpp.Pin(o);
@@ -577,7 +577,7 @@ internal static unsafe class Content
                 w.WriteStringValue(g.Count() > 1 ? $"{g.Key}\t({g.Count()} of them)" : g.Key);
             w.WriteEndArray();
         }
-        List("textures", All(_texture).Select(t => (name: Name(t), t)).Where(x => x.name.Length > 0).Select(x => $"{x.name}\t{Get(x.t, "width")}x{Get(x.t, "height")}"));
+        List("textures", All(_texture).Select(t => (name: Name(t), t)).Where(x => x.name.Length > 0).Select(x => $"{x.name.Replace('|', '_')}\t{Get(x.t, "width")}x{Get(x.t, "height")}"));
         var meshes = All(_mesh);
         var moving = All(_skinned).Select(r => Il2Cpp.Invoke(_skinnedGet, r)).ToHashSet();
         var used = All(_filter).Select(f => Il2Cpp.Invoke(_filterGet, f)).ToHashSet();

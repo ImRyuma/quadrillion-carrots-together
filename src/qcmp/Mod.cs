@@ -66,6 +66,15 @@ public static unsafe class Mod
 
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int MessageBoxW(nint window, string text, string title, uint type);
 
+    /// <summary>The game runs without us: nothing sends its saves elsewhere, so it must be able to write them where it always does.
+    /// Not with save_dir set: that is there to keep a copy of the game away from the player's own.</summary>
+    private static void NormalSaves()
+    {
+        if (_cfg.SaveDirSet || _getSystemPathOrig != 0) return;
+        try { Saves.Guard("", false); }
+        catch (Exception e) { Log.Error("save guard", e); }
+    }
+
     private static nint _runtimeInvokeOrig;
     private static int _mainInitState; // 0 = waiting, 1 = done
 
@@ -86,6 +95,7 @@ public static unsafe class Mod
             {
                 // The scrambled names may stand for anything else now, also in what writes the saves: touch nothing.
                 Log.Error($"this is another build of the game ({build:x8}) than the one this version of the mod is for ({made:x8}): the mod stays off");
+                NormalSaves();
                 MessageBoxW(0, "Quadrillion Carrots was updated, and this version of the multiplayer mod is for another version of the game.\n\n" +
                     "The game runs without the mod until you install a newer version of it.", "Multiplayer mod", 0x50040); // information, in front
                 return;
@@ -98,6 +108,7 @@ public static unsafe class Mod
         catch (Exception e)
         {
             Log.Error("boot failed", e);
+            NormalSaves();
         }
     }
 
@@ -174,6 +185,7 @@ public static unsafe class Mod
         catch (Exception e)
         {
             Log.Error("boot failed", e);
+            NormalSaves();
         }
     }
 

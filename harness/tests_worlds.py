@@ -75,6 +75,44 @@ def test_worlds(keep: bool = False) -> bool:
     return bool(ok)
 
 
+def test_race(keep: bool = False) -> bool:
+    """A friend who presses New Game while the host's world is on its way to them ends up in the host's world."""
+    ok = True
+    try:
+        hp, h = _start_host(fresh=True)
+        me = h.call("state")["player"]["pos"]
+        h.call("add_key", amount=30)
+        gate = sorted(h.call("list", kind="gate")["items"], key=lambda g: _dist(g["pos"], me))[0]["id"]
+        h.call("interact", kind="gate", id=gate)  # a new world has it closed
+        opened = lambda ctl: next(g for g in ctl.call("list", kind="gate")["items"] if g["id"] == gate)
+        time.sleep(1)
+        _log(f"the host's gate: {opened(h)}")
+        cp, c = _start_client()
+        pressed = 0
+        for delay in (0.2, 0.5):  # on its way, and about to be loaded
+            c.call("tune", auto_join=False)
+            _to_menu(c, "client")
+            c.call("tune", auto_join=True)
+            time.sleep(delay)
+            was = c.call("state")["net"]["join"]["status"]
+            r = c.call("new_game")
+            pressed += "error" not in r
+            _log(f"New Game {delay} s later, {was}: {r.get('error', 'pressed')}")
+            time.sleep(4)
+            c.wait_for(_joined, "client in the host's world", timeout=90)
+            time.sleep(1)
+            ok &= _check(opened(c).get("unlocked") == opened(h).get("unlocked"), "it is the host's world")
+        ok &= _check(pressed == 2, f"New Game was pressed in time {pressed} times")
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e!r}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return bool(ok)
+
+
 def test_handover(keep: bool = False) -> bool:
     """Boxes and robots in the hands of a player who goes away, and a robot lifted by two at once."""
     ok = True

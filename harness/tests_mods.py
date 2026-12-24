@@ -1,5 +1,5 @@
 """The Mods page and the same-mods check in the real game: a mod turned on in the main menu runs at once, a
-player without it is turned away with the reason and gets in by turning it on, and nobody changes mods in a game. Needs examples/hello/build.cmd's zip."""
+player without it is turned away with the reason and gets in by turning it on, and nobody changes mods in a game. Needs examples/build.cmd's zip."""
 
 import shutil
 import time
@@ -14,7 +14,7 @@ def test_mods(keep: bool = False) -> bool:
     src = qc.ROOT / "build" / "examples" / "HelloCarrots.zip"
     folder = qc.GAME_DIR / "QCMP" / "mods"
     if not src.exists():
-        _log(f"FAIL: build {src} first (examples/hello/build.cmd)")
+        _log(f"FAIL: build {src} first (examples/build.cmd)")
         return False
     if folder.exists() and any(p.name != ".cache" for p in folder.iterdir()):
         _log(f"FAIL: {folder} isn't empty; this test doesn't touch your own mods")

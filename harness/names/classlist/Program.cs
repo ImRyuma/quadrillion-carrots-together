@@ -17,8 +17,8 @@ unsafe static class X{
   var gm=(delegate* unmanaged<nint,nint*,nint>)P("il2cpp_class_get_methods"); var mn=(delegate* unmanaged<nint,nint>)P("il2cpp_method_get_name"); var pc=(delegate* unmanaged<nint,uint>)P("il2cpp_method_get_param_count"); var mp=(delegate* unmanaged<nint,uint,nint>)P("il2cpp_method_get_param"); var rt=(delegate* unmanaged<nint,nint>)P("il2cpp_method_get_return_type");
   string N(nint k){var d=decl(k); if(d!=0) return N(d)+"/"+S(cn(k)); var ns=S(cns(k)); return ns==""?S(cn(k)):ns+"."+S(cn(k));}
   using var w=new StreamWriter(a[1]);
-  for(nuint i=0;i<c;i++){var im=img(asms[i]); if(!S(iname(im)).StartsWith("Assembly-CSharp.")) continue;
-   for(nuint j=0;j<cc(im);j++){var k=gc(im,j); var u=par(k); w.WriteLine($"class Assembly-CSharp|{N(k)} : {(u==0?"":S(cn(u)))}"); nint it=0,x;
+  for(nuint i=0;i<c;i++){var im=img(asms[i]); if(!S(iname(im)).StartsWith((a.Length>2?a[2]:"Assembly-CSharp")+".")) continue;
+   for(nuint j=0;j<cc(im);j++){var k=gc(im,j); var u=par(k); w.WriteLine($"class {(a.Length>2?a[2]:"Assembly-CSharp")}|{N(k)} : {(u==0?"":S(cn(u)))}"); nint it=0,x;
     while((x=gf(k,&it))!=0) w.WriteLine($"  field {S(tn(ft(x)))} {S(fn(x))}"); it=0;
     while((x=gm(k,&it))!=0){var ps=new string[pc(x)]; for(uint q=0;q<ps.Length;q++) ps[q]=S(tn(mp(x,q))); w.WriteLine($"  method {S(tn(rt(x)))} {S(mn(x))}({string.Join(", ",ps)})");}
    }}

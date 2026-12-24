@@ -4,7 +4,7 @@ rem Its scratch folder is in TEMP because plain Windows calls in a mod stop at 2
 setlocal
 set "ROOT=%~dp0..\.."
 set "OUT=%ROOT%\build\modcheck"
-call "%ROOT%\examples\hello\build.cmd" || exit /b 1
+call "%ROOT%\examples\build.cmd" hello HelloCarrots || exit /b 1
 set "PATH=%PATH%;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
 for /f "usebackq delims=" %%i in (`vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
