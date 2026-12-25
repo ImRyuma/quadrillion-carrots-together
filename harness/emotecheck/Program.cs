@@ -132,6 +132,12 @@ byte[] Msg(int kind, params object[] parts)
           && e.Own.Get(ModEmote.Part.LeftFoot, 1.7f, 2) == (0.2f, 0, 0) && e.Own.Get(ModEmote.Part.Tail, 1, 2) == null, "between the keys, around the end of a loop, and held at the ends without one");
     Lang.Use("fr"); var french = e.Name; Lang.Use("fr-CA"); french += e.Name; Lang.Use("de"); french += e.Name; Lang.Use("en");
     Check(french == "ToupieToupieSpin", "a mod's own translation, else its own words");
+    string In(string code, string json) { Lang.Use(code); var m = Emo("a", json); var read = $"{m.Name}/{m.Text("text")}"; Lang.Use("en"); return read; }
+    Check(new[] { "en", "fr", "ja", "pt-BR" }.All(c => In(c, """{"name":"Nod","text":"You nod."}""") == "Nod/You nod." && In(c, """{"languages":{"fr":{"name":"Oui","text":"Vous."}}}""") == "Oui/Vous."),
+          "only one language: everyone reads it, wherever it is written");
+    const string three = """{"languages":{"fr":{"name":"Oui","text":"Vous."},"en":{"name":"Nod"},"de":{"name":"Ja"}}}""";
+    Check(In("fr", three) == "Oui/Vous." && In("de", three) == "Ja/" && In("ja", three) == "Nod/" && In("en", three) == "Nod/", "several: one's own, else English, and never two mixed");
+    Check(Why("""{"languages":{"fr":{"hint":"b"}}}""").Contains("no \"name\""), "refused: no name in any language");
 
     foreach (var x in examples) x.Key = "Example/" + x.File;
     Check(ModEmotes.Use(examples) == 0 && ModEmotes.Ids.Count() == examples.Length, "each has a number of its own");

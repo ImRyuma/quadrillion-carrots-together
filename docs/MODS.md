@@ -169,7 +169,7 @@ again, with its sound. Change the file, zip, **Refresh** and turn the mod on aga
 | `text` | what you read when it plays. `{0}` is the other player's name | the emote's name |
 | `text_other` | what the other player reads; `{0}` is your name | `text` |
 | `question` | for `"ask"`: what they are asked, with `{0}` for your name. "press B" is added | your name and the emote's |
-| `languages` | the texts in other languages | everyone reads the ones above |
+| `languages` | the texts in other languages | everyone reads the ones above, whatever the language of their game |
 
 The texts can be up to 120 characters. In `languages`, use the codes of the game: `de es fr it ja ko pl pt ru tr uk zh`.
 
@@ -177,6 +177,9 @@ The texts can be up to 120 characters. In `languages`, use the codes of the game
       "fr": { "name": "Révérence", "text": "Vous faites la révérence." },
       "de": { "name": "Verbeugung" }
     }
+
+One language is enough: write your texts once, in the language you like, and they are shown as they are in all 13. With
+translations, players whose language isn't there read the texts outside `languages`, or else the English ones.
 
 ### Keys
 

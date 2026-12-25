@@ -59,13 +59,14 @@ internal sealed class ModEmote
     public string SoundFile = "";
     public ContentFiles.Sound? Sound;
     public float SoundAt, Volume = 1;
-    private readonly Dictionary<string, Dictionary<string, string>> _texts = new(); // language ("" = the mod's own) -> what -> text
+    private readonly Dictionary<string, Dictionary<string, string>> _texts = new(); // language ("" = those outside "languages") -> what -> text
+    private string _main = ""; // the language for players whose own isn't there
 
-    /// <summary>One of Texts in the player's language, else in the mod's own ("" if it has none).</summary>
+    /// <summary>One of Texts in the player's language, else in the emote's main one ("" if it has none).</summary>
     public string Text(string what)
     {
         string code = Lang.Code.ToLowerInvariant();
-        foreach (var language in (string[])[code, code.Split('-')[0], ""])
+        foreach (var language in (string[])[code, code.Split('-')[0], _main])
             if (_texts.TryGetValue(language, out var texts) && texts.TryGetValue(what, out var text)) return text;
         return "";
     }
@@ -93,7 +94,8 @@ internal sealed class ModEmote
     private void Fill(JsonElement root)
     {
         Own = Take(root, whole: true);
-        if (!_texts.TryGetValue("", out var own) || !own.ContainsKey("name")) throw Bad("it has no \"name\"");
+        // Only one language, wherever it is written, is for everyone.
+        _main = new[] { "", "en" }.Concat(_texts.Keys).FirstOrDefault(l => _texts.TryGetValue(l, out var t) && t.ContainsKey("name")) ?? throw Bad("it has no \"name\"");
         if (Loop && With != Meet.Alone) throw Bad("\"loop\" is only for \"with\": \"nobody\"");
         if (Loop && Repeat > 1) throw Bad("\"loop\" and \"repeat\" don't go together");
         if (Seconds > MaxSeconds) throw Bad($"it is longer than {MaxSeconds} seconds");
