@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "його DLL має бути в корені архіву або в plugins",
  "its DLL is larger than 64 MB": "його DLL більша за 64 МБ",
  "no manifest.json": "немає manifest.json",
- "no DLL, and nothing in textures, models or sounds": "немає DLL, а в textures, models і sounds порожньо",
+ "no DLL, and nothing in textures, models, sounds or emotes": "немає DLL, а в textures, models, sounds і emotes порожньо",
  "{0} is too large": "{0}: файл завеликий",
  "bad name in manifest.json (letters, digits and _ only)": "неправильне ім’я в manifest.json (лише літери, цифри та _)",
  "bad version_number in manifest.json (like 1.0.0)": "неправильний version_number у manifest.json (має бути як 1.0.0)",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "Мод із кодом може робити на вашому комп’ютері що завгодно: вмикайте лише ті моди, яким довіряєте.",
  "{0} crashed the game while loading, so it's off.": "{0}: гра вилетіла під час завантаження, тому мод вимкнено.",
  "Restart the game to apply.": "Перезапустіть гру, щоб застосувати зміни.",
- "{0} has no code, only pictures, models or sounds.": "{0} не містить коду, лише зображення, моделі або звуки.",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0} не містить коду, лише зображення, моделі, звуки або емоції.",
  "More mods ({0}/{1})": "Ще моди ({0}/{1})",
  "Open mods folder": "Відкрити папку модів",
  "Refresh": "Оновити",
@@ -370,5 +370,9 @@
  "Tawny": "Палевий",
  "Pale": "Світлий",
  "Snow": "Сніжний",
- "Golden": "Золотистий"
+ "Golden": "Золотистий",
+ "Page {0} of {1}": "Сторінка {0} з {1}",
+ "Mouse wheel: next page": "Коліщатко миші: наступна сторінка",
+ "{0}: press {1}": "{0}: натисніть {1}",
+ "Try an emote": "Переглянути емоцію"
 }

@@ -1180,5 +1180,6 @@ from tests_menu import *  # noqa: E402,F401,F403  the Multiplayer screen with re
 from tests_difficulty import *  # noqa: E402,F401,F403  what Easy and Hard change
 from tests_ownbody import *  # noqa: E402,F401,F403  the player's own animal in first person
 from tests_content import *  # noqa: E402,F401,F403  pictures, models and sounds from mods
+from tests_modemotes import *  # noqa: E402,F401,F403  emotes, sounds and messages of mods, with a second player
 from tests_mods import *  # noqa: E402,F401,F403  the Mods page, same-mods check
 from tests_worlds import *  # noqa: E402,F401,F403  worlds that change under a session, players who go away

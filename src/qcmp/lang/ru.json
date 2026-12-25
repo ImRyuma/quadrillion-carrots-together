@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "его DLL должна лежать в корне архива или в plugins",
  "its DLL is larger than 64 MB": "его DLL больше 64 МБ",
  "no manifest.json": "нет manifest.json",
- "no DLL, and nothing in textures, models or sounds": "нет DLL, а в textures, models и sounds пусто",
+ "no DLL, and nothing in textures, models, sounds or emotes": "нет DLL, а в textures, models, sounds и emotes пусто",
  "{0} is too large": "{0}: файл слишком большой",
  "bad name in manifest.json (letters, digits and _ only)": "неверное имя в manifest.json (только буквы, цифры и _)",
  "bad version_number in manifest.json (like 1.0.0)": "неверный version_number в manifest.json (нужно как 1.0.0)",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "Мод с кодом может делать на вашем компьютере что угодно: включайте только те моды, которым доверяете.",
  "{0} crashed the game while loading, so it's off.": "{0}: игра вылетела во время загрузки, поэтому мод выключен.",
  "Restart the game to apply.": "Перезапустите игру, чтобы применить изменения.",
- "{0} has no code, only pictures, models or sounds.": "{0} не содержит кода, только картинки, модели или звуки.",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0} не содержит кода, только картинки, модели, звуки или эмоции.",
  "More mods ({0}/{1})": "Ещё моды ({0}/{1})",
  "Open mods folder": "Открыть папку модов",
  "Refresh": "Обновить",
@@ -370,5 +370,9 @@
  "Tawny": "Палевый",
  "Pale": "Светлый",
  "Snow": "Снежный",
- "Golden": "Золотистый"
+ "Golden": "Золотистый",
+ "Page {0} of {1}": "Страница {0} из {1}",
+ "Mouse wheel: next page": "Колесо мыши: следующая страница",
+ "{0}: press {1}": "{0}: нажмите {1}",
+ "Try an emote": "Посмотреть эмоцию"
 }

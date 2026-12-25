@@ -15,6 +15,8 @@ internal static unsafe partial class Menu
     private static byte _previewId;
     private static float _previewTime;
     private static bool _previewBroken;
+    private static byte _trying;     // the emote that the figure plays, again and again
+    private static float _tryAgain;
 
     /// <summary>Every frame.</summary>
     public static void PreviewTick()
@@ -27,6 +29,7 @@ internal static unsafe partial class Menu
             if (!show)
             {
                 if (_preview == null) return;
+                TryEmote(Emote.None);
                 _preview.Destroy();
                 _preview = null;
                 if (Unity.Alive(camera)) Unity.SetActive(camera, false);
@@ -50,12 +53,29 @@ internal static unsafe partial class Menu
             _previewTime = now;
             _preview.Yaw = (_preview.Yaw + 25 * dt) % 360;
             _preview.Update(dt);
+            if (_preview.Emote != 0) _tryAgain = now + 0.8f;
+            else if (_trying != 0 && now > _tryAgain) PlayTried();
         }
         catch (Exception e)
         {
             _previewBroken = true;
             Log.Error("character preview (left out)", e);
         }
+    }
+
+    /// <summary>Has the figure play an emote until another is chosen, or none.</summary>
+    private static void TryEmote(byte emote)
+    {
+        if (emote == _trying) return;
+        _trying = emote;
+        PlayTried();
+    }
+
+    private static void PlayTried()
+    {
+        _preview?.PlayEmote(_trying);
+        ModSounds.Emote(ModSounds.Preview, _trying);
+        if (_trying != 0 && _preview != null) _preview.Yaw = 180;
     }
 
     /// <summary>Makes room for the picture on the tab and puts the camera up.</summary>

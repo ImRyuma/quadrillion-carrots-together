@@ -27,7 +27,7 @@ internal static unsafe partial class Menu
         try
         {
             long now = Environment.TickCount64;
-            bool show = Session.Net != null && Mod.InGameplay && !_visible; // not over the pause menu
+            bool show = (Session.Net != null || Mods.Notices) && Mod.InGameplay && !_visible; // not over the pause menu
             var visible = show ? VisibleLines(now) : new List<Chat.Line>();
             var emotes = show ? Emotes.BoxText() : "";
             if (emotes != _emoteText) { _emoteText = emotes; _chatRevision = -1; }

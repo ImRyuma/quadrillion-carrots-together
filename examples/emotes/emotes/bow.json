@@ -1,0 +1,16 @@
+{
+  "name": "Bow",
+  "hint": "A deep, polite bow",
+  "text": "You bow.",
+  "seconds": 2.4,
+  "eyes": "happy",
+  "keys": [
+    { "at": 0.0, "body": [0, 0, 0],  "head": [0, 0, 0],  "right_paw": [0.35, 0.6, 0.2],   "left_paw": [-0.4, 0.5, -0.05] },
+    { "at": 0.7, "body": [42, 0, 0], "head": [14, 0, 0], "right_paw": [0.02, 0.72, 0.4],  "left_paw": [-0.45, 0.7, -0.3] },
+    { "at": 1.6, "body": [42, 0, 0], "head": [14, 0, 0], "right_paw": [0.02, 0.72, 0.4],  "left_paw": [-0.45, 0.7, -0.3] },
+    { "at": 2.3, "body": [0, 0, 0],  "head": [0, 0, 0],  "right_paw": [0.35, 0.6, 0.2],   "left_paw": [-0.4, 0.5, -0.05] }
+  ],
+  "languages": {
+    "fr": { "name": "Révérence", "hint": "Un salut bien bas", "text": "Vous faites la révérence." }
+  }
+}

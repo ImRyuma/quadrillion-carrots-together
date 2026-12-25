@@ -25,7 +25,7 @@ none of them, and removing it puts everything back.
 | **Multiplayer** | Join a friend's world through Steam, even in the middle of a game, or by IP address. Coins, carrots, gates, tools, robots, mandragoras and the island's boss are the same for everyone ([the whole list](#what-is-shared)) |
 | **Characters** | Cat, rabbit, wolf or lynx, male or female, with hair, clothes, coats, colours and accessories to choose from |
 | **Your own body** | You see your own paws on the tools and your clothes when you look down, alone too |
-| **Emotes and interactions** | A wheel to wave, dance, clap, laugh, sit, look sad or give a thumbs up; with a friend, high fives, hugs, pats and giving carrots |
+| **Emotes and interactions** | A wheel to wave, dance, clap, laugh, sit, look sad or give a thumbs up; with a friend, high fives, hugs, pats and giving carrots. Mods add more |
 | **The boss, together** | The island's boss goes for every player, and each player after the first multiplies its health by 1.5 |
 | **Difficulty** | Easy, Normal and Hard, or your own mix of six settings |
 | **Mods** | A loader with its own tab: put zips in a folder, turn them on and off. Pictures, models and sounds can be replaced without programming |
@@ -109,7 +109,8 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
 - **Emotes:** press **B** for the emote wheel, point and click (or hold **B**, point and let go): wave, thumbs up, clap,
   laugh, dance, sit or sad. With another player in front of you, also high five, pat, hug (they press **B** to agree to a
   high five or hug) and give them up to 10 of your carrots. What they have no room for stays with you. Change the key in
-  the game's Settings, at the bottom of the Controls tab.
+  the game's Settings, at the bottom of the Controls tab. With emotes from mods the wheel gets more pages: turn them with
+  the mouse wheel. **Try an emote** on the Character tab shows each one on your animal.
 - **Versions:** everyone needs the same mod version (on the Play tab). Joining a host with another version
   says which version the host has.
 - While you play in a friend's world, saves go to `QCMP\client-save`; your own save is untouched and comes back
@@ -174,8 +175,9 @@ same mods as the host: whoever has others is told which ones are missing, turned
 downloaded or sent to anyone. **Only turn on mods you trust**: one with code can do anything on your PC. BepInEx and
 MelonLoader mods don't work.
 
-**Want to make one?** [docs/MODS.md](docs/MODS.md) explains everything, from a first mod in five minutes without any code
-to hooking the game's own methods, and how to have yours listed here.
+**Want to make one?** Pictures, models, sounds and emotes take no code; with code a mod can do anything, and talk to
+itself in your friends' games. [docs/MODS.md](docs/MODS.md) explains it all, from a first mod in five minutes to hooking the
+game's own methods, and how to have yours listed here.
 
 ## What is shared
 

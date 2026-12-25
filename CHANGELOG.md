@@ -16,6 +16,10 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   for this loader (docs/MODS.md); BepInEx mods don't work. A new or changed mod is always off until you turn it on.
 - New: mods can replace the game's pictures, models and sounds with ordinary PNG, OBJ and WAV files, without any code
   (docs/MODS.md).
+- New: mods can add emotes with a text file: movement, sound, what the players read, alone or with another player. The wheel
+  makes as many pages as they need, and **Try an emote** on the Character tab shows each one.
+- New: mods with code can send messages to the same mod in the others' games, and use the chat, keys, sounds, emotes,
+  the players' names and positions, and a folder of their own (docs/MODS.md, version 2 of the API).
 - New: the host only lets in players who run the same mods. Anyone else is told which ones are missing, turned off,
   different or too many.
 

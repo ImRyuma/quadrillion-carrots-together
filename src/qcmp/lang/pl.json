@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "jego DLL musi być w katalogu głównym archiwum albo w plugins",
  "its DLL is larger than 64 MB": "jego DLL jest większy niż 64 MB",
  "no manifest.json": "brak manifest.json",
- "no DLL, and nothing in textures, models or sounds": "brak DLL, a w textures, models i sounds nic nie ma",
+ "no DLL, and nothing in textures, models, sounds or emotes": "brak DLL, a w textures, models, sounds i emotes nic nie ma",
  "{0} is too large": "{0}: plik jest za duży",
  "bad name in manifest.json (letters, digits and _ only)": "zła nazwa w manifest.json (tylko litery, cyfry i _)",
  "bad version_number in manifest.json (like 1.0.0)": "zły version_number w manifest.json (ma być np. 1.0.0)",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "Mod z kodem może zrobić na twoim komputerze wszystko: włączaj tylko mody, którym ufasz.",
  "{0} crashed the game while loading, so it's off.": "{0}: gra uległa awarii podczas wczytywania, więc mod jest wyłączony.",
  "Restart the game to apply.": "Uruchom grę ponownie, aby zastosować zmiany.",
- "{0} has no code, only pictures, models or sounds.": "{0} nie zawiera kodu, tylko obrazy, modele lub dźwięki.",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0} nie zawiera kodu, tylko obrazy, modele, dźwięki lub emotki.",
  "More mods ({0}/{1})": "Więcej modów ({0}/{1})",
  "Open mods folder": "Otwórz folder modów",
  "Refresh": "Odśwież",
@@ -370,5 +370,9 @@
  "Tawny": "Płowy",
  "Pale": "Jasny",
  "Snow": "Śnieżny",
- "Golden": "Złocisty"
+ "Golden": "Złocisty",
+ "Page {0} of {1}": "Strona {0} z {1}",
+ "Mouse wheel: next page": "Kółko myszy: następna strona",
+ "{0}: press {1}": "{0}: naciśnij {1}",
+ "Try an emote": "Wypróbuj emotkę"
 }

@@ -21,40 +21,67 @@ internal static unsafe partial class Mods
         public delegate* unmanaged<nint, nint, nint*, int> CreateHook;
         public delegate* unmanaged<nint, int> OnFrame;
         public delegate* unmanaged<int> IsHost, IsConnected;
+        // version 2 (ModsTalk.cs)
+        public nint DataDir;
+        public delegate* unmanaged<int> InWorld;
+        public delegate* unmanaged<nint> Language;
+        public delegate* unmanaged<int> MyId;
+        public delegate* unmanaged<int*, int, int> Players;
+        public delegate* unmanaged<int, byte*, int, int> PlayerName;
+        public delegate* unmanaged<int, float*, float*, int> PlayerPosition;
+        public delegate* unmanaged<int, nint> PlayerObject;
+        public delegate* unmanaged<nint, nint, int> OnPlayer;
+        public delegate* unmanaged<nint, int, byte*, int, int> Send;
+        public delegate* unmanaged<nint, nint, int> OnMessage;
+        public delegate* unmanaged<nint, nint, int> ShowText, OnChat;
+        public delegate* unmanaged<nint, nint, int, int> PlayEmote;
+        public delegate* unmanaged<nint, nint, int> OnEmote;
+        public delegate* unmanaged<nint, int, nint, int> OnKey;
+        public delegate* unmanaged<nint, nint, byte*, int, int> ReadFile;
+        public delegate* unmanaged<nint, nint, float, float*, int> PlaySound;
     }
 
-    private const int Ok = 0, BadArgument = 1, HookTaken = 2, HookFailed = 3, WrongThread = 4;
+    private const int Ok = 0, BadArgument = 1, HookTaken = 2, HookFailed = 3, WrongThread = 4, NotNow = 5, TooMuch = 6;
+
+    private enum Hear { Frame, Player, Message, Chat, Emote, Key }
+    private sealed record Callback(string Who, Hear On, nint Code, int Key = 0);
 
     private static int _mainThread;
     [ThreadStatic] private static string? _current; // the mod being called, for the log
-    private static readonly List<(string who, nint callback)> _frames = new();
+    private static readonly List<Callback> _callbacks = new();
     private static readonly List<nint> _newHooks = new(); // made by the mod that is loading
 
     private static string Who => _current ?? "mod";
 
     /// <summary>The mod may keep the pointer, so this is never freed.</summary>
-    private static QcModApi* NewApi(string dir)
+    private static QcModApi* NewApi(string dir, Zip mod)
     {
+        // Next to the zips, so that it stays when the mod gets a new version.
+        var data = Path.Combine(_dir, "data", mod.Name);
+        Directory.CreateDirectory(data);
         var api = (QcModApi*)NativeMemory.Alloc((nuint)sizeof(QcModApi));
         *api = new QcModApi
         {
-            Size = (uint)sizeof(QcModApi), Version = 1, ModDir = Marshal.StringToHGlobalUni(dir),
+            Size = (uint)sizeof(QcModApi), Version = 2, ModDir = Marshal.StringToHGlobalUni(dir),
             Log = &ApiLog, FindClass = &ApiFindClass, FindMethod = &ApiFindMethod, FieldOffset = &ApiFieldOffset,
             MethodPointer = &ApiMethodPointer, CreateHook = &ApiCreateHook, OnFrame = &ApiOnFrame,
             IsHost = &ApiIsHost, IsConnected = &ApiIsConnected,
+            DataDir = Marshal.StringToHGlobalUni(data), InWorld = &ApiInWorld, Language = &ApiLanguage,
+            MyId = &ApiMyId, Players = &ApiPlayers, PlayerName = &ApiPlayerName, PlayerPosition = &ApiPlayerPosition, PlayerObject = &ApiPlayerObject,
+            OnPlayer = &ApiOnPlayer, Send = &ApiSend, OnMessage = &ApiOnMessage, ShowText = &ApiShowText, OnChat = &ApiOnChat,
+            PlayEmote = &ApiPlayEmote, OnEmote = &ApiOnEmote, OnKey = &ApiOnKey, ReadFile = &ApiReadFile, PlaySound = &ApiPlaySound,
         };
+        _apis[(nint)api] = mod;
         return api;
     }
 
     /// <summary>Main thread, once per frame.</summary>
     public static void Tick()
     {
-        for (int i = 0; i < _frames.Count; i++)
-        {
-            _current = _frames[i].who;
-            ((delegate* unmanaged<void>)_frames[i].callback)();
-        }
-        _current = null;
+        if (_callbacks.Count == 0) return;
+        PlayersTick();
+        KeysTick();
+        Each(Hear.Frame, _ => true, f => ((delegate* unmanaged<void>)f)());
     }
 
     private static string Str(nint utf8) => Marshal.PtrToStringUTF8(utf8) ?? "";
@@ -113,7 +140,7 @@ internal static unsafe partial class Mods
     {
         if (callback == 0) return BadArgument;
         if (Environment.CurrentManagedThreadId != _mainThread) return WrongThread;
-        _frames.Add((Who, callback));
+        _callbacks.Add(new(Who, Hear.Frame, callback));
         return Ok;
     }
 

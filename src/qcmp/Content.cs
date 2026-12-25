@@ -403,6 +403,16 @@ internal static unsafe class Content
 
     private struct Span { public void* Begin; public int Length; } // UnityEngine.Bindings.ManagedSpanWrapper
 
+    /// <summary>A sound that replaces none of the game's; Unity keeps it until it's destroyed.</summary>
+    public static nint OwnClip(string name, ContentFiles.Sound s)
+    {
+        var clip = MakeClip(name, s);
+        Il2Cpp.Pin(clip);
+        _ours.Add(clip);
+        Unload(clip, false);
+        return clip;
+    }
+
     /// <summary>The game was built without AudioClip.Create and SetData, but the engine still has what they call.</summary>
     private static nint MakeClip(string name, ContentFiles.Sound s)
     {

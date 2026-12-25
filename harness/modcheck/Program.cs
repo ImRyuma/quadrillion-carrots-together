@@ -105,6 +105,32 @@ unsafe static class Check
                 Page();
                 Console.WriteLine($"items {left}, still on {Has("[ON]")}");
                 break;
+            case "emotes":
+                Console.WriteLine($"emotes: {string.Join(", ", ModEmotes.Ids.Select(i => $"{i} {ModEmotes.Get(i)!.Key} {ModEmotes.Get(i)!.Sound != null}"))}");
+                break;
+            case "talk":
+                var net = Session.Net!;
+                Mods.Tick();
+                Console.WriteLine($"to 1: {net.Out.Count(m => m.to == 1)}, to 2: {net.Out.Count(m => m.to == 2)}, first {Convert.ToHexString(net.Out[0].data)}");
+                net.Out.Clear();
+                Mods.Receive(1, [92, 7, 255, 0, .. Text("all")]);  // whoever it says it is from: 1
+                Mods.Receive(1, [92, 1, 2, 0, .. Text("private")]); // for 2: passed on, not read
+                Mods.Receive(2, [92, 2, 0, 0]);
+                foreach (var m in new byte[][] { [92], [92, 1, 0], [92, 1, 0, 9, 1], [92, 1, 77, 0, 1] }) Mods.Receive(1, m);
+                Console.WriteLine($"passed on: {string.Join(" ", net.Out.Select(m => $"{m.to}<{m.data[1]}:{Encoding.UTF8.GetString(m.data[4..])}"))}");
+                net.Out.Clear();
+                for (int i = 0; i < 5000; i++) Mods.Receive(1, [92, 1, 2, 0]);
+                Console.WriteLine($"of 5000 in one moment: {net.Out.Count}");
+                Console.WriteLine($"chat: {Mods.ChatTaken(1, "hello")} {Mods.ChatTaken(0, "/fly")}");
+                Mods.EmotePlayed(1, 1, 255);
+                Mods.EmotePlayed(1, 10, 2);
+                foreach (var (key, down, free) in new[] { (71, true, false), (71, false, true), (71, true, true), (71, true, true), (72, true, true), (71, false, false) }) Mods.Key(key, down, free);
+                net.Peers.Remove(2);
+                Mods.Tick();
+                net.IsHost = false;
+                Mods.Receive(1, [92, 0, 255, 0, .. Text("not from the host")]);
+                Mods.Receive(0, [92, 1, 255, 0, .. Text("by the host")]);
+                break;
             case "frames":
                 for (int i = 0; i < 1200; i++) Mods.Tick();
                 break;
@@ -214,11 +240,21 @@ unsafe static class Check
 
         // ---- API, failure, crash, duplicates
         Fresh("api");
-        Zip("Test.zip", ("manifest.json", [0xEF, 0xBB, 0xBF, .. Text(Manifest("Test", "1.2.0"))]), ("plugins\\Test\\Test.dll", _dll), ("icon.png", [1]));
+        Zip("Test.zip", ("manifest.json", [0xEF, 0xBB, 0xBF, .. Text(Manifest("Test", "1.2.0"))]), ("plugins\\Test\\Test.dll", _dll), ("icon.png", [1]),
+            ("files\\hello.txt", Text("hello")), ("files/a.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
         Run("enable-all");
         t = Run("frames").text;
         Is(t.Contains("LOADED Test DISABLED 0"), "every API function (BOM manifest, backslash names): " + t.ReplaceLineEndings(" | "));
         Is(Logs().Contains("[Test] testmod frame"), "frame callback");
+        t = Run("talk").text;
+        Is(t.Contains("to 1: 100, to 2: 99, first 5C000100") && Logs().Contains("sent 99 more") && !Logs().Contains("send is wrong"), "messages: to one, to all, no more than 100 a second: " + t.ReplaceLineEndings(" | "));
+        Is(t.Contains("passed on: 2<1:all 2<1:private") && t.Contains("of 5000 in one moment: 1"), "the host passes them on, with who really sent them, and not without end");
+        var said = Logs();
+        int came = said.IndexOf("[Test] player 2 came", StringComparison.Ordinal);
+        Is(said.Contains("[Test] player 1 came") && came > 0 && said.IndexOf("[Test] player 2 left", StringComparison.Ordinal) > came, "who comes and goes");
+        Is(said.Contains("message from 1: all") && said.Contains("message from 2: ") && !said.Contains("private") && !said.Contains("message from 7") && !said.Contains("not from the host") && said.Contains("message from 1: by the host"), "a mod only gets what is for it");
+        Is(t.Contains("chat: False True") && said.Contains("chat 1 hello") && said.Contains("chat 0 /fly"), "chat, and a command that isn't sent");
+        Is(said.Contains("emote 1 wave -1") && said.Contains("emote 1 hug 2") && said.Split("key 71 down").Length == 2 && said.Split("key 71 up").Length == 2 && !said.Contains("key 72"), "emotes, and a key once however long it's held");
         Zip("A-Test.zip", ("manifest.json", Text(Manifest("test", "9.0.0"))), ("a.dll", _dll));
         t = Run("list").text;
         Is(t.Contains("A-Test.zip: another zip here is the same mod") && t.Contains("LOADED Test "), "duplicate name: the one that's on stays");
@@ -298,8 +334,18 @@ unsafe static class Check
         Run("enable-all");
         t = Run("list").text;
         Is(t.Contains("LOADED Paint,Second ") && t.Contains("another mod already replaces A"), "two mods for the same picture: the first one counts, and the page says so");
+        fresh("emotes");
+        string bow = """{"name":"Bow","sound":"b.wav"}""";
+        Zip("B.zip", ("manifest.json", Text(Manifest("B"))), ("emotes/b.json", Text(bow)), ("emotes/a.json", Text("""{"name":"Ask","with":"ask"}""")), ("emotes/b.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
+        Zip("0.zip", ("manifest.json", Text(Manifest("A"))), ("Emotes/z.json", Text("""{"name":"Z"}""")));
+        Run("enable-all");
+        t = Run("emotes").text;
+        Is(t.Contains("emotes: 13 A/z False, 14 B/a False, 16 B/b True") && t.Contains("LOADED A,B "), "emotes: numbered by mod, then by file: " + t.ReplaceLineEndings(" | "));
         foreach (var (what, file, data, why) in new (string, string, byte[], string)[]
         {
+            ("an emote that isn't one", "emotes/a.json", Text("{}"), "emotes/a.json: it has no \"name\""),
+            ("an emote without its sound", "emotes/a.json", Text(bow), "there is no emotes/b.wav"),
+            ("another type in emotes", "emotes/a.mp3", Text("ID3"), "only .json files"),
             ("no picture", "textures/A.png", Text("hello"), "not a PNG or JPEG"),
             ("a huge picture", "textures/A.png", Png(100000, 100000), "4096 pixels"),
             ("another type", "sounds/A.ogg", Text("OggS"), ".wav sounds can be used"),
@@ -427,6 +473,31 @@ namespace Qcmp
         public static nint MethodPointer(nint method) => Code;
     }
     internal enum MsgType : byte { Event = 6 } // for Reliable.cs
-    internal sealed class Net { public bool IsHost => true; public bool Connected => true; public void ModsChanged() { } }
+    internal struct Vec3(float x, float y, float z) { public float X = x, Y = y, Z = z; }
+    internal sealed class Peer(string name) { public string Name = name; }
+    internal sealed class Net
+    {
+        public bool IsHost = true;
+        public bool Connected => true;
+        public byte MyId => 0;
+        public string MyName => "Me";
+        public readonly Dictionary<byte, Peer> Peers = new() { [1] = new("Zo\u00e9"), [2] = new("Two") };
+        public readonly List<(byte to, byte[] data)> Out = [];
+        public void ModsChanged() { }
+        public void SendEvent(byte[] payload) => Out.Add((0, payload));
+        public void SendEventTo(byte peer, byte[] payload) => Out.Add((peer, payload));
+    }
+    internal static class Mod { public static bool InGameplay => true; public static nint PlayerObject(int id) => 0; }
+    internal static class Chat { public static string Clean(string s) => s; public static void Notice(string s) { } }
+    internal static class Emote
+    {
+        public const byte None = 0, Nobody = 255;
+        public static bool Alone(byte e) => e < 8;
+        public static byte ByKey(string key) => key switch { "wave" => 1, "hug" => 10, _ => 0 };
+        public static string KeyOf(byte e) => e == 1 ? "wave" : "hug";
+    }
+    internal sealed class Node { public void Do(byte emote, byte other = 255) { } public string NameOf(byte id) => id == 1 ? "Z\u00e9\u00e9" : "Two"; }
+    internal static class Emotes { public static Node Node = new(); public static (Vec3, float)? Place(int id) => id == 1 ? (new Vec3(1, 2, 3), 90) : null; }
+    internal static class ModSounds { public const int Code = -2; public static bool Play(string name, ContentFiles.Sound s, float volume, bool loop, Vec3? at, int owner) => true; }
     internal static class Session { public static Net? Net = new(); }
 }

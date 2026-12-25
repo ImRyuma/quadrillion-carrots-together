@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "DLL dosyası en üstte veya plugins içinde olmalı",
  "its DLL is larger than 64 MB": "DLL dosyası 64 MB'tan büyük",
  "no manifest.json": "manifest.json yok",
- "no DLL, and nothing in textures, models or sounds": "DLL yok; textures, models veya sounds içinde de bir şey yok",
+ "no DLL, and nothing in textures, models, sounds or emotes": "DLL yok; textures, models, sounds veya emotes içinde de bir şey yok",
  "{0} is too large": "{0} çok büyük",
  "bad name in manifest.json (letters, digits and _ only)": "manifest.json içindeki ad geçersiz (yalnızca harf, rakam ve _)",
  "bad version_number in manifest.json (like 1.0.0)": "manifest.json içindeki version_number geçersiz (1.0.0 gibi olmalı)",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "Kod içeren bir mod bilgisayarında her şeyi yapabilir: yalnızca güvendiğin modları aç.",
  "{0} crashed the game while loading, so it's off.": "{0} yüklenirken oyunu çökertti, bu yüzden kapatıldı.",
  "Restart the game to apply.": "Uygulamak için oyunu yeniden başlat.",
- "{0} has no code, only pictures, models or sounds.": "{0} kod içermiyor; yalnızca resim, model veya ses içeriyor.",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0} kod içermiyor; yalnızca resim, model, ses veya ifade içeriyor.",
  "More mods ({0}/{1})": "Diğer modlar ({0}/{1})",
  "Open mods folder": "Mod klasörünü aç",
  "Refresh": "Yenile",
@@ -370,5 +370,9 @@
  "Tawny": "Devetüyü",
  "Pale": "Açık renk",
  "Snow": "Kar",
- "Golden": "Altın sarısı"
+ "Golden": "Altın sarısı",
+ "Page {0} of {1}": "Sayfa {0}/{1}",
+ "Mouse wheel: next page": "Fare tekerleği: sonraki sayfa",
+ "{0}: press {1}": "{0}: {1} tuşuna bas",
+ "Try an emote": "Bir ifade dene"
 }

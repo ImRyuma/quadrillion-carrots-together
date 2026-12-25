@@ -24,6 +24,9 @@ internal static class ContentFiles
         public readonly Dictionary<string, byte[]> Textures = new();
         public readonly Dictionary<string, Model> Models = new();
         public readonly Dictionary<string, Sound> Sounds = new();
+        /// <summary>These replace nothing of the game's: ModEmotes has them.</summary>
+        public readonly List<ModEmote> Emotes = new();
+        /// <summary>Of what takes the place of something.</summary>
         public int Count => Textures.Count + Models.Count + Sounds.Count;
 
         /// <summary>Adds another mod's, except what is here already: returns those names.</summary>
@@ -38,30 +41,39 @@ internal static class ContentFiles
             Add(Textures, from.Textures);
             Add(Models, from.Models);
             Add(Sounds, from.Sounds);
+            Emotes.AddRange(from.Emotes);
             return taken;
         }
     }
 
     public sealed class BadFile(string message) : Exception(message);
 
-    /// <summary>What kind of content a zip entry is, and the name of the asset it replaces.</summary>
+    /// <summary>What kind of content a zip entry is, and the name of the asset it replaces or of the emote it adds.</summary>
     public static (string folder, string name)? Kind(string path)
     {
         var parts = path.Split('/');
         if (parts.Length != 2) return null;
         string folder = parts[0].ToLowerInvariant(), name = Path.GetFileNameWithoutExtension(parts[1]), type = Path.GetExtension(parts[1]).ToLowerInvariant();
-        return name.Length > 0 && (folder, type) is ("textures", ".png" or ".jpg" or ".jpeg") or ("models", ".obj") or ("sounds", ".wav") ? (folder, name) : null;
+        return name.Length > 0 && (folder, type) is ("textures", ".png" or ".jpg" or ".jpeg") or ("models", ".obj") or ("sounds", ".wav") or ("emotes", ".json") ? (folder, name) : null;
     }
 
     /// <summary>Everything a zip brings. Throws BadFile if one of its files can't be used.</summary>
     public static Pack Read(ZipArchive zip, Func<ZipArchiveEntry, long, byte[]> read)
     {
         var pack = new Pack();
+        var emoteSounds = new Dictionary<string, Sound>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in zip.Entries)
         {
             var path = e.FullName.Replace('\\', '/');
             if (Kind(path) is not var (folder, name))
             {
+                if (path.StartsWith("emotes/", StringComparison.OrdinalIgnoreCase) && e.Name.Length > 0)
+                {
+                    if (path.Count(c => c == '/') > 1 || !path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) throw new BadFile($"{path}: emotes has only .json files and their .wav sounds, no folders");
+                    try { emoteSounds[e.Name] = Wav(read(e, MaxFile)); }
+                    catch (BadFile x) { throw new BadFile($"{path}: {x.Message}"); }
+                    continue;
+                }
                 if (path.StartsWith("models/", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".mtl", StringComparison.OrdinalIgnoreCase)) continue; // comes with every OBJ
                 if (e.Name.Length > 0 && path.Split('/') is [var f, _] && f.ToLowerInvariant() is "textures" or "models" or "sounds")
                     throw new BadFile($"{path}: only .png and .jpg textures, .obj models and .wav sounds can be used");
@@ -74,13 +86,24 @@ internal static class ContentFiles
                 {
                     "textures" => pack.Textures.TryAdd(name, Picture(data)),
                     "models" => pack.Models.TryAdd(name, Obj(data)),
+                    "emotes" => AddEmote(ModEmote.Read(name, data)),
                     _ => pack.Sounds.TryAdd(name, Wav(data)),
                 };
                 if (!added) throw new BadFile("there are two of it");
             }
             catch (BadFile x) { throw new BadFile($"{folder}/{e.Name}: {x.Message}"); }
         }
+        foreach (var e in pack.Emotes)
+            if (e.SoundFile.Length > 0 && !emoteSounds.TryGetValue(e.SoundFile, out e.Sound)) throw new BadFile($"emotes/{e.File}.json: there is no emotes/{e.SoundFile}");
+        pack.Emotes.Sort((a, b) => string.CompareOrdinal(a.File, b.File)); // for everyone the same, however the zip was made
         return pack;
+
+        bool AddEmote(ModEmote e)
+        {
+            if (pack.Emotes.Any(other => other.File.Equals(e.File, StringComparison.OrdinalIgnoreCase))) return false;
+            pack.Emotes.Add(e);
+            return true;
+        }
     }
 
     /// <summary>Unity decodes it; its size is checked first, as a small file can hold a picture that fills the memory.</summary>

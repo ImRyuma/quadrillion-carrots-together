@@ -1,0 +1,17 @@
+{
+  "name": "Cheer",
+  "hint": "Goes on until you move",
+  "text": "You cheer.",
+  "loop": true,
+  "seconds": 0.8,
+  "eyes": "happy",
+  "sound": "cheer.wav",
+  "volume": 0.5,
+  "keys": [
+    { "at": 0.0, "move": [0, 0, 0],    "head": [0, 0, 5],  "left_foot": 0,   "right_foot": 0,   "left_paw": [-0.5, 1.0, 0.1],   "right_paw": [0.5, 1.0, 0.1] },
+    { "at": 0.4, "move": [0, 0.12, 0], "head": [-5, 0, -5], "left_foot": 0.1, "right_foot": 0.1, "left_paw": [-0.4, 1.35, 0.05], "right_paw": [0.4, 1.35, 0.05] }
+  ],
+  "languages": {
+    "fr": { "name": "Hourra", "hint": "Jusqu'à ce que vous bougiez", "text": "Vous sautez de joie." }
+  }
+}

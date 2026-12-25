@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "DLL은 최상위 폴더나 plugins에 있어야 합니다",
  "its DLL is larger than 64 MB": "DLL이 64 MB보다 큽니다",
  "no manifest.json": "manifest.json이 없습니다",
- "no DLL, and nothing in textures, models or sounds": "DLL이 없고 textures, models, sounds에도 아무것도 없습니다",
+ "no DLL, and nothing in textures, models, sounds or emotes": "DLL이 없고 textures, models, sounds, emotes에도 아무것도 없습니다",
  "{0} is too large": "너무 큰 파일: {0}",
  "bad name in manifest.json (letters, digits and _ only)": "manifest.json의 name이 잘못되었습니다 (영문자, 숫자, _만 가능)",
  "bad version_number in manifest.json (like 1.0.0)": "manifest.json의 version_number가 잘못되었습니다 (예: 1.0.0)",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "코드가 포함된 모드는 PC에서 무엇이든 할 수 있습니다. 신뢰하는 모드만 켜세요.",
  "{0} crashed the game while loading, so it's off.": "불러오는 중 게임이 비정상 종료되어 {0}을(를) 껐습니다.",
  "Restart the game to apply.": "적용하려면 게임을 다시 시작하세요.",
- "{0} has no code, only pictures, models or sounds.": "{0}: 코드 없이 이미지, 모델, 사운드만 들어 있습니다.",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0}: 코드 없이 이미지, 모델, 사운드, 감정 표현만 들어 있습니다.",
  "More mods ({0}/{1})": "다른 모드 ({0}/{1})",
  "Open mods folder": "모드 폴더 열기",
  "Refresh": "새로 고침",
@@ -370,5 +370,9 @@
  "Tawny": "황갈색",
  "Pale": "옅은 색",
  "Snow": "새하얀색",
- "Golden": "황금색"
+ "Golden": "황금색",
+ "Page {0} of {1}": "{0}/{1} 페이지",
+ "Mouse wheel: next page": "마우스 휠: 다음 페이지",
+ "{0}: press {1}": "{0}: {1} 누르기",
+ "Try an emote": "감정 표현 미리 보기"
 }

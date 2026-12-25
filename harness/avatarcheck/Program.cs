@@ -87,7 +87,7 @@ for (int id = 0; id < data.Animals.Length; id++)
 
 // ---------------- emotes
 
-for (byte e = 1; e <= AvatarPose.LastEmote; e++)
+for (byte e = 1; e <= AvatarPose.Patted; e++)
 {
     // No jumps: at 60 frames a second no joint turns more than 25 degrees in a frame, no body moves more than 5 cm.
     float worst = 0, step = 0, end = AvatarPose.Loops(e) ? 8f : AvatarPose.Seconds(e);

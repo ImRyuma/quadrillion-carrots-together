@@ -109,7 +109,7 @@ internal static unsafe partial class Sync
     {
         _net = net;
         net.OnEvent = OnEvent;
-        net.ShouldRelay = p => !NotRelayed(p) && p[0] is not (Tweaks.EvTweaks or EmoteNode.Event); // these only ever come from the host itself
+        net.ShouldRelay = p => !NotRelayed(p) && p[0] is not (Tweaks.EvTweaks or EmoteNode.Event or Mods.Event); // these only ever come from the host itself
         net.OnStream = OnStream;
         net.OnReconnected = OnHostReconnected;
         Emotes.Start(net);

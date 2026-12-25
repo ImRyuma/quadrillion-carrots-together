@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "su DLL debe estar en la raíz o en plugins",
  "its DLL is larger than 64 MB": "su DLL ocupa más de 64 MB",
  "no manifest.json": "falta manifest.json",
- "no DLL, and nothing in textures, models or sounds": "no hay ninguna DLL ni nada en textures, models o sounds",
+ "no DLL, and nothing in textures, models, sounds or emotes": "no hay ninguna DLL ni nada en textures, models, sounds o emotes",
  "{0} is too large": "{0} es demasiado grande",
  "bad name in manifest.json (letters, digits and _ only)": "nombre no válido en manifest.json (solo letras, cifras y _)",
  "bad version_number in manifest.json (like 1.0.0)": "version_number no válido en manifest.json (ejemplo: 1.0.0)",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "Un mod con código puede hacer cualquier cosa en tu PC: activa solo los mods en los que confíes.",
  "{0} crashed the game while loading, so it's off.": "{0} ha provocado un cierre inesperado del juego al cargar, así que se ha desactivado.",
  "Restart the game to apply.": "Reinicia el juego para aplicar los cambios.",
- "{0} has no code, only pictures, models or sounds.": "{0} no tiene código, solo imágenes, modelos o sonidos.",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0} no tiene código, solo imágenes, modelos, sonidos o gestos.",
  "More mods ({0}/{1})": "Más mods ({0}/{1})",
  "Open mods folder": "Abrir carpeta de mods",
  "Refresh": "Actualizar",
@@ -370,5 +370,9 @@
  "Tawny": "Leonado",
  "Pale": "Claro",
  "Snow": "Nieve",
- "Golden": "Dorado"
+ "Golden": "Dorado",
+ "Page {0} of {1}": "Página {0} de {1}",
+ "Mouse wheel: next page": "Rueda del ratón: página siguiente",
+ "{0}: press {1}": "{0}: pulsa {1}",
+ "Try an emote": "Probar un gesto"
 }

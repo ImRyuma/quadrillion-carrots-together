@@ -1,0 +1,7 @@
+{
+  "name": "HornExample",
+  "version_number": "1.0.0",
+  "website_url": "https://github.com/ImRyuma/quadrillion-carrots-together",
+  "description": "Press G to honk: everyone near you hears it. /honks in the chat says who honked how often.",
+  "dependencies": []
+}

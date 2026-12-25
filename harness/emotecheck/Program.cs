@@ -105,6 +105,77 @@ byte[] Msg(int kind, params object[] parts)
     Check(h.Total == 20, "300000 random messages to the host: no exception, its carrots untouched");
 }
 
+// ---------------------------------------------------------------- emotes of mods
+
+{
+    ModEmote Emo(string file, string json) => ModEmote.Read(file, Encoding.UTF8.GetBytes(json));
+    string Why(string json) { try { Emo("x", json); return ""; } catch (ContentFiles.BadFile e) { return e.Message; } }
+    var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    var examples = Directory.GetFiles(Path.Combine(root, "examples/emotes/emotes"), "*.json").Order(StringComparer.Ordinal).Select(f => Emo(Path.GetFileNameWithoutExtension(f), File.ReadAllText(f))).ToArray();
+    Check(examples.Length >= 4 && Enum.GetValues<ModEmote.Meet>().All(m => examples.Any(e => e.With == m)) && examples.Any(e => e.Loop), $"the {examples.Length} examples can be read and have every kind");
+
+    foreach (var (json, why) in new[]
+    {
+        ("[]", "{ } expected"), ("{", "JSON"), ("{}", "no \"name\""), ("""{"name":""}""", "1 to 24"), ("""{"name":"a","nme":"b"}""", "\"nme\" isn't"),
+        ("""{"name":"a","with":"all"}""", "one of \"nobody\""), ("""{"name":"a","with":"ask","loop":true}""", "\"loop\" is only"), ("""{"name":"a","seconds":31}""", "from 0.2 to 30"),
+        ("""{"name":"a","seconds":10,"repeat":4}""", "longer than"), ("""{"name":"a","keys":[{"head":[0,0,0]}]}""", "key 1 has no \"at\""),
+        ("""{"name":"a","keys":[{"at":1},{"at":1}]}""", "key 2: \"at\" must"), ("""{"name":"a","keys":[{"at":0,"hed":[0,0,0]}]}""", "isn't a part"),
+        ("""{"name":"a","keys":[{"at":0,"head":[0,0]}]}""", "three numbers"), ("""{"name":"a","keys":[{"at":0,"head":[0,0,1e30]}]}""", "from -720"), ("""{"name":"a","keys":[{"at":0,"move":[0,3,0]}]}""", "from -2"),
+        ("""{"name":"a","seconds":1,"keys":[{"at":2,"head":[0,0,0]}]}""", "after the end"), ("""{"name":"a","other":{}}""", "\"other\" needs"), ("""{"name":"a","with":"ask","other":{"name":"b"}}""", "isn't something"),
+        ("""{"name":"a","keys":[{"at":0,"left_arm":[0,0,0]},{"at":1,"left_paw":[0,0,0]}]}""", "both its arm"), ("""{"name":"a","languages":{"fr":{"nom":"b"}}}""", "isn't a text"), ("""{"name":"a","sound":3}""", "1 to 120"),
+    })
+        Check(Why(json).Contains(why), $"refused: {json}: {Why(json)}");
+
+    var e = Emo("spin", """{"name":"Spin","seconds":2,"loop":true,"keys":[{"at":0.5,"head":[0,10,0],"left_foot":0.2},{"at":1.5,"head":[0,30,0]}],"languages":{"fr":{"name":"Toupie"}}}""");
+    float Head(float t, float loop) => e.Own.Get(ModEmote.Part.Head, t, loop)!.Value.Y;
+    Check(Head(0.5f, 2) == 10 && Head(1, 2) == 20 && Head(1.5f, 2) == 30 && Head(0, 2) == 20 && Head(2, 2) == 20 && Head(0, 0) == 10 && Head(2, 0) == 30
+          && e.Own.Get(ModEmote.Part.LeftFoot, 1.7f, 2) == (0.2f, 0, 0) && e.Own.Get(ModEmote.Part.Tail, 1, 2) == null, "between the keys, around the end of a loop, and held at the ends without one");
+    Lang.Use("fr"); var french = e.Name; Lang.Use("fr-CA"); french += e.Name; Lang.Use("de"); french += e.Name; Lang.Use("en");
+    Check(french == "ToupieToupieSpin", "a mod's own translation, else its own words");
+
+    foreach (var x in examples) x.Key = "Example/" + x.File;
+    Check(ModEmotes.Use(examples) == 0 && ModEmotes.Ids.Count() == examples.Length, "each has a number of its own");
+    byte Id(ModEmote.Meet m, bool loop = false) => ModEmotes.Ids.First(i => ModEmotes.Get(i)!.With == m && ModEmotes.Get(i)!.Loop == loop);
+    byte alone = Id(ModEmote.Meet.Alone), loops = Id(ModEmote.Meet.Alone, true), touch = Id(ModEmote.Meet.Touch), ask = Id(ModEmote.Meet.Ask);
+    Check(Emote.ByKey(Emote.KeyOf(touch)) == touch && Emote.ByKey("wave") == Emote.Wave && Emote.ByKey("") == 0 && Emote.ByKey("x/y") == 0, "found by its name, MOD/FILE");
+
+    var s = new Sim(7);
+    var (h, a, b, c) = (s.All[0], s.All[1], s.All[2], s.All[3]);
+    s.Settle();
+    void Fresh() { s.Now += 2000; s.Clear(); foreach (var p in s.All) p.Heard.Clear(); }
+    a.Node.Do(alone); s.Settle();
+    Check(s.All.All(p => p.Shown.SequenceEqual([(1, alone)]) && p.Heard.SequenceEqual([(1, Emote.KeyOf(alone), 255)])) && a.Flashed.Count == 1 && b.Flashed.Count == 0, "alone: everyone sees it");
+    a.Node.Do(loops); s.Settle();
+    Check(c.Node.Looping.GetValueOrDefault((byte)1) == loops, "one that goes on"); a.Node.Do(0); s.Settle();
+    Fresh(); a.Node.Do(touch, 2); s.Settle();
+    Check(s.All.All(p => p.Shown.SequenceEqual([(1, touch), (2, (byte)(touch + 1))])) && a.Said.Count == 1 && b.Said.Count == 1 && a.Said[0] != b.Said[0] && a.Said[0].Contains("P2") && b.Said[0].Contains("P1") && c.Said.Count == 0, $"touch: {a.Said[0]} / {b.Said[0]}");
+    Fresh(); a.Node.Do(ask, 2); s.Settle();
+    Check(b.Node.Question is var (qf, qe, _) && qf == 1 && qe == ask && s.All.All(p => p.Shown.Count == 0), "ask: the other is asked first");
+    b.Node.Accept(); s.Settle();
+    Check(s.All.All(p => p.Shown.SequenceEqual([(1, ask), (2, (byte)(ask + 1))])) && b.Node.Question == null, "accepted: it plays for both");
+    Fresh();
+    foreach (var m in new[] { Msg(1, touch + 1, 255), Msg(1, ask + 1, 2), Msg(1, 254, 255) }) h.Node.Receive(1, m);
+    b.Node.Receive(0, Msg(20, 1, touch + 1, 255)); s.Settle();
+    Check(s.All.All(p => p.Shown.Count == 0), "the other player's part, and numbers without an emote, can't be asked for");
+
+    Check(ModEmotes.Use(Enumerable.Repeat(examples.First(x => x.With == ModEmote.Meet.Ask), 200)) == 200 - 121 && ModEmotes.Ids.Max() == 253, "more than there are numbers: the rest is left out");
+    ModEmotes.Use([]);
+
+    // Damaged files may only ever be refused.
+    var rnd = new Random(3);
+    var good = examples.Select(x => File.ReadAllBytes(Path.Combine(root, $"examples/emotes/emotes/{x.File}.json"))).ToArray();
+    string? wrong = null;
+    for (int i = 0; i < 100_000 && wrong == null; i++)
+    {
+        var d = (byte[])good[i % good.Length].Clone();
+        for (int k = rnd.Next(4); k >= 0; k--) d[rnd.Next(d.Length)] = rnd.Next(2) == 0 ? (byte)rnd.Next(256) : (byte)"0123456789-.e,:[]{}\""[rnd.Next(20)];
+        try { var x = ModEmote.Read("x", d); for (float t = 0; t < x.Seconds; t += 0.3f) foreach (var p in Enum.GetValues<ModEmote.Part>()) if (x.Own.Get(p, t, x.Length) is var (v, _, _) && !float.IsFinite(v)) wrong = "not a number"; }
+        catch (ContentFiles.BadFile) { }
+        catch (Exception x) { wrong = $"{x.GetType().Name} for {Encoding.UTF8.GetString(d)}"; }
+    }
+    Check(wrong == null, $"100000 damaged emotes: read or refused {wrong}");
+}
+
 // ---------------------------------------------------------------- giving carrots, one case at a time
 
 void Case(string what, Action<Sim> act, params int[] totals)
@@ -256,6 +327,8 @@ sealed class Player(Sim sim, byte id) : IEmoteGame
     }
 
     public void Show(byte player, byte emote) => Shown.Add((player, emote));
+    public readonly List<(int, string, int)> Heard = [];
+    public void Played(byte player, byte emote, byte other) => Heard.Add((player, Emote.KeyOf(emote), other));
     public string Name(byte player) => "P" + player;
     public void Say(string text) => Said.Add(text);
     public void Flash(string text) => Flashed.Add(text);

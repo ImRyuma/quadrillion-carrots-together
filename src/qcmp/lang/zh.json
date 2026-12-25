@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "DLL 必须位于顶层或 plugins 中",
  "its DLL is larger than 64 MB": "其 DLL 大于 64 MB",
  "no manifest.json": "没有 manifest.json",
- "no DLL, and nothing in textures, models or sounds": "没有 DLL，textures、models 和 sounds 中也没有内容",
+ "no DLL, and nothing in textures, models, sounds or emotes": "没有 DLL，textures、models、sounds 和 emotes 中也没有内容",
  "{0} is too large": "{0} 太大",
  "bad name in manifest.json (letters, digits and _ only)": "manifest.json 中的 name 无效（只能使用字母、数字和 _）",
  "bad version_number in manifest.json (like 1.0.0)": "manifest.json 中的 version_number 无效（应类似 1.0.0）",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "含有代码的模组可以在你的电脑上执行任何操作，请只开启你信任的模组。",
  "{0} crashed the game while loading, so it's off.": "加载 {0} 时游戏崩溃，因此已将其关闭。",
  "Restart the game to apply.": "重启游戏后生效。",
- "{0} has no code, only pictures, models or sounds.": "{0} 不含代码，只有图片、模型或声音。",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0} 不含代码，只有图片、模型、声音或表情动作。",
  "More mods ({0}/{1})": "更多模组（{0}/{1}）",
  "Open mods folder": "打开模组文件夹",
  "Refresh": "刷新",
@@ -370,5 +370,9 @@
  "Tawny": "黄褐色",
  "Pale": "浅色",
  "Snow": "雪色",
- "Golden": "金黄色"
+ "Golden": "金黄色",
+ "Page {0} of {1}": "第 {0}/{1} 页",
+ "Mouse wheel: next page": "鼠标滚轮：下一页",
+ "{0}: press {1}": "{0}：按 {1}",
+ "Try an emote": "试试表情动作"
 }

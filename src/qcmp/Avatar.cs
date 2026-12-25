@@ -210,6 +210,7 @@ internal sealed unsafe partial class RemoteAvatar
         return t;
     }
 
+    public nint Object => Il2Cpp.Target(_rootHandle);
     public bool Alive => Unity.Alive(Il2Cpp.Target(_rootHandle));
 
     public void Destroy()
@@ -455,7 +456,7 @@ internal sealed unsafe partial class RemoteAvatar
     public void PlayEmote(byte id)
     {
         if (id == 0) StopEmote();
-        else if (id <= AvatarPose.LastEmote) SwitchEmote(id);
+        else if (AvatarPose.Known(id)) SwitchEmote(id);
     }
 
     public void StopEmote()

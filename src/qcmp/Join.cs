@@ -414,6 +414,9 @@ internal static unsafe partial class Sync
             case (Ev)Tweaks.EvTweaks:
                 Tweaks.Receive(origin, r);
                 return true;
+            case (Ev)Mods.Event:
+                Mods.Receive(origin, payload);
+                return true;
             case (Ev)EmoteNode.Event:
                 Emotes.Node.Receive(origin, payload);
                 return true;

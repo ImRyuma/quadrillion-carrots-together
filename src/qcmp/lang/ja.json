@@ -125,7 +125,7 @@
  "its DLL must be at the top or in plugins": "DLLは一番上の階層かpluginsに置く必要があります",
  "its DLL is larger than 64 MB": "DLLが64 MBを超えています",
  "no manifest.json": "manifest.jsonがありません",
- "no DLL, and nothing in textures, models or sounds": "DLLがなく、textures、models、soundsにも何もありません",
+ "no DLL, and nothing in textures, models, sounds or emotes": "DLLがなく、textures、models、sounds、emotesにも何もありません",
  "{0} is too large": "{0}が大きすぎます",
  "bad name in manifest.json (letters, digits and _ only)": "manifest.jsonのnameが正しくありません（使えるのは英数字と_のみ）",
  "bad version_number in manifest.json (like 1.0.0)": "manifest.jsonのversion_numberが正しくありません（例：1.0.0）",
@@ -138,7 +138,7 @@
  "A mod with code can do anything on your PC: only turn on mods you trust.": "コードを含むMODは、PC上で何でもできてしまいます。信頼できるMODだけをオンにしてください。",
  "{0} crashed the game while loading, so it's off.": "{0}の読み込み中にゲームがクラッシュしたため、オフにしました。",
  "Restart the game to apply.": "適用するにはゲームを再起動してください。",
- "{0} has no code, only pictures, models or sounds.": "{0}にコードは含まれていません。画像、モデル、サウンドのみです。",
+ "{0} has no code, only pictures, models, sounds or emotes.": "{0}にコードは含まれていません。画像、モデル、サウンド、エモートのみです。",
  "More mods ({0}/{1})": "ほかのMOD（{0}/{1}）",
  "Open mods folder": "MODフォルダーを開く",
  "Refresh": "再読み込み",
@@ -370,5 +370,9 @@
  "Tawny": "黄褐色",
  "Pale": "ペールベージュ",
  "Snow": "雪色",
- "Golden": "ゴールド"
+ "Golden": "ゴールド",
+ "Page {0} of {1}": "{0}/{1}ページ",
+ "Mouse wheel: next page": "ホイール：次のページ",
+ "{0}: press {1}": "{0}：{1}を押す",
+ "Try an emote": "エモートを試す"
 }

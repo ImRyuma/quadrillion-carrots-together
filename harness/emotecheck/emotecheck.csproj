@@ -4,10 +4,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/qcmp/EmoteNode.cs" />
+    <Compile Include="../../src/qcmp/ModEmotes.cs" />
+    <Compile Include="../../src/qcmp/ContentFiles.cs" />
     <Compile Include="../../src/qcmp/Lang.cs" />
     <Using Include="Qcmp.Lang" Static="true" />
   </ItemGroup>

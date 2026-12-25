@@ -24,7 +24,7 @@ def _maker():
 
 def test_content(keep: bool = False) -> bool:
     folder = qc.GAME_DIR / "QCMP" / "mods"
-    if folder.exists() and any(p.name != ".cache" for p in folder.iterdir()):
+    if folder.exists() and any(p.name not in (".cache", "data") for p in folder.iterdir()):
         _log(f"FAIL: {folder} isn't empty; this test doesn't touch your own mods")
         return False
     folder.mkdir(parents=True, exist_ok=True)

@@ -34,6 +34,7 @@ internal static unsafe class Chat
         text = Clean(text);
         var net = Session.Net;
         if (text.Length == 0 || net == null || !net.Connected || !Tweaks.ChatOn) return false;
+        if (Mods.ChatTaken(net.MyId, text)) return true;
         var ms = new MemoryStream(text.Length * 2 + 32);
         using (var w = new BinaryWriter(ms, Encoding.UTF8))
         {
@@ -55,6 +56,7 @@ internal static unsafe class Chat
         var text = Clean(r.ReadString());
         if (text.Length == 0) return;
         if (who.Length == 0) who = Trf($"Player {origin}");
+        if (Mods.ChatTaken(origin, text)) return;
         Add(who, text, false, origin);
         Log.Info($"chat: {who}: {text}");
     }
@@ -157,7 +159,7 @@ internal static unsafe class Chat
 
     private static bool FieldChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or ':' or '-' or '[' or ']';
 
-    private static volatile bool _open, _canOpen;
+    private static volatile bool _open, _canOpen, _walking; // _walking: also without a session
     private static string _draft = "";
     private static int _closeOnKeyUp;    // the Enter/Esc that closed the line: swallow its key-up too
     private static bool _devicesOff;
@@ -181,6 +183,7 @@ internal static unsafe class Chat
             _canOpen = free && Tweaks.ChatOn;
             Emotes.SetFree(free && !_open);
             Emotes.PointTick(_hwnd, Mod.InGameplay && !panelOpen); // also when the session has just ended
+            _walking = Mod.InGameplay && !panelOpen && !_open && CursorLocked();
             if (_canOpen && !_hinted) { _hinted = true; Notice(Tr("Press Enter to chat.")); }
             if (_open && !_field && !inWorld) Close(); // left the world, or a menu came up
             if (_open && _field && !panelOpen) Close(); // the panel went away under the address box
@@ -315,8 +318,9 @@ internal static unsafe class Chat
         if (!_open)
         {
             if (_closeOnKeyUp != 0 && msg == WM_KEYUP && key == _closeOnKeyUp) { _closeOnKeyUp = 0; return true; }
-            if (key != _closeOnKeyUp && Emotes.Key(msg, key) || Emotes.Mouse(msg)) return true;
+            if (key != _closeOnKeyUp && Emotes.Key(msg, key) || Emotes.Mouse(msg, key)) return true;
             if (msg == WM_KEYDOWN && key == VK_RETURN && _canOpen) { Open(); return true; }
+            if (msg is WM_KEYDOWN or WM_KEYUP) Mods.Key(key, msg == WM_KEYDOWN, _walking);
             if (msg == WM_CHAR && _closeOnKeyUp != 0) return true; // the Enter/Esc that closed it, as a character
             return false;
         }

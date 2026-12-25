@@ -7,6 +7,7 @@ is what players need to know.
 - [Using mods](#using-mods)
 - [Your first mod, without code](#your-first-mod-without-code)
 - [Pictures, models and sounds](#pictures-models-and-sounds)
+- [Emotes](#emotes)
 - [Your first mod with code](#your-first-mod-with-code)
 - [Changing the game: MoonJump step by step](#changing-the-game-moonjump-step-by-step)
 - [The API](#the-api)
@@ -25,8 +26,8 @@ A mod is one `.zip` in the game's `QCMP\mods` folder. There are two kinds, and a
 
 | | Content mod | Code mod |
 |---|---|---|
-| What it does | puts your pictures, models and sounds in the place of the game's | anything: new rules, new behaviour, new menus |
-| What you need | an image editor, Blender or a sound editor | a compiler for native 64-bit Windows DLLs (C, C++, Rust, C# with NativeAOT) |
+| What it does | puts your pictures, models and sounds in the place of the game's; adds emotes to the wheel | anything: new rules, new behaviour, new menus, messages between the players |
+| What you need | an image editor, Blender, a sound editor or just a text editor | a compiler for native 64-bit Windows DLLs (C, C++, Rust, C# with NativeAOT) |
 | Turning it on and off | at once | on at once, off with a restart of the game |
 
 **BepInEx and MelonLoader mods don't work here**, and neither does any other ordinary .NET DLL: this loader is native
@@ -122,6 +123,96 @@ into the game, so a name listed there isn't always wrong.
 If two mods replace the same thing, the one whose name comes first in the alphabet counts, for everyone in the game, and
 the tab says so on the other.
 
+## Emotes
+
+An emote is a text file: `emotes/NAME.json` in your zip. It says how the body moves, what is heard and what the players
+read. No code, no Blender. The wheel takes in every emote of every mod that is on, and makes more pages by itself when
+there are more than 12: there is nothing to register. Everyone in the game has the same mods, so everyone sees them.
+
+`python examples/emotes/make.py` makes `build\examples\EmotesExample.zip` with four of them: a bow, a cheer that goes on, a
+boop on the nose and a fist bump. The files are in [examples/emotes/emotes](../examples/emotes/emotes); copying one is the
+fastest way to start. The smallest there can be:
+
+    {
+      "name": "Nod",
+      "seconds": 1.2,
+      "keys": [
+        { "at": 0.0, "head": [0, 0, 0] },
+        { "at": 0.3, "head": [20, 0, 0] },
+        { "at": 0.6, "head": [0, 0, 0] },
+        { "at": 0.9, "head": [20, 0, 0] },
+        { "at": 1.2, "head": [0, 0, 0] }
+      ]
+    }
+
+**Try it alone.** In the main menu, **Multiplayer**, **Character** tab: **Try an emote** has the figure play one again and
+again, with its sound. Change the file, zip, **Refresh** and turn the mod on again: no restart, no second player.
+
+### What is in the file
+
+| | | If you leave it out |
+|---|---|---|
+| `name` | on the wheel, up to 24 characters | it has to be there |
+| `hint` | in the middle of the wheel while the mouse is on it: what it does, how to use it | nothing |
+| `with` | `"nobody"`; `"touch"`: a player in front of you, at once, like a pat; `"ask"`: the same, but they have to press the emote key first, like a hug | `"nobody"` |
+| `seconds` | how long it takes once, 0.2 to 30 | 2 |
+| `repeat` | how many times in a row; at most 30 seconds in all | 1 |
+| `loop` | `true`: it goes on until the player moves. Only with `"nobody"` | `false` |
+| `keys` | the movement, see below | nothing moves |
+| `eyes` | `"open"`, `"happy"` or `"sad"` | `"open"` |
+| `feet` | `"ground"`: they stay on it, whatever the body does. `"free"`: the legs go with the body, to sit, jump or roll | `"ground"` |
+| `skirt` | how long skirts and coats stay, 0.5 to 1: less if the legs would come through | 1 |
+| `other` | what the other player does meanwhile: its own `keys`, `eyes`, `feet` and `skirt` | the same as you |
+| `sound` | a `.wav` next to the file, in `emotes` | silence |
+| `sound_at` | when it starts, in seconds | 0 |
+| `volume` | 0 to 1 | 1 |
+| `text` | what you read when it plays. `{0}` is the other player's name | the emote's name |
+| `text_other` | what the other player reads; `{0}` is your name | `text` |
+| `question` | for `"ask"`: what they are asked, with `{0}` for your name. "press B" is added | your name and the emote's |
+| `languages` | the texts in other languages | everyone reads the ones above |
+
+The texts can be up to 120 characters. In `languages`, use the codes of the game: `de es fr it ja ko pl pt ru tr uk zh`.
+
+    "languages": {
+      "fr": { "name": "Révérence", "text": "Vous faites la révérence." },
+      "de": { "name": "Verbeugung" }
+    }
+
+### Keys
+
+A key says where parts of the body are at one moment, `at`, in seconds. In between they move there smoothly.
+
+- **Every part has its own way.** A key only counts for the parts it names, and a part that no key names goes on as usual:
+  breathing, looking, swaying its tail.
+- Before its first key and after its last one, a part stays where that key puts it. In a loop it goes from the last key
+  back to the first in the time that is left, so don't put the first key again at the end.
+- The change from what the player did before, and back, takes 0.2 seconds and comes by itself.
+
+| Part | Numbers |
+|---|---|
+| `move` | the whole body, in metres: right, up, forward. Up to 2 |
+| `body` | leans and turns from the hips, in degrees |
+| `head`, `tail`, `left_ear`, `right_ear` | degrees, from how they are on the body |
+| `left_paw`, `right_paw` | where the paw goes, in metres: right, up from the ground, forward, for a body that stands straight. The easy way to move an arm |
+| `left_arm`, `right_arm` | the same arm in degrees, if you'd rather. Use the arm or the paw in a file, not both |
+| `left_leg`, `right_leg` | degrees, from hanging straight down |
+| `left_foot`, `right_foot` | one number: how high above the ground, 0 to 1 metre. The knee bends by itself |
+
+Degrees are `[x, y, z]`: x bows forward (a leg or an arm goes back), y turns to the right, z tips over to the left. More
+than 360 is fine: `"body": [0, 720, 0]` with `"feet": "free"` spins twice. To jump, `move` up and give both feet the same
+height, as `cheer.json` does.
+
+Some measures: the figure is 1.2 m tall to the top of its head before it is made as big as the player. Hips at 0.44,
+shoulders 0.19 to each side at 0.84, an arm 0.42 long, the chin at about 0.9. A paw in front of the belly is
+`[0.1, 0.65, 0.4]`, one held up beside the head `[0.45, 1.15, 0.1]` (higher, the head is in the way). Two players who do
+something together stand up to 2.5 m apart, but plan for 1.2 on this scale: a high five meets at 0.6 forward.
+
+What you needn't care about: arms and tail don't go through the body, the clothes or the hat, for any of the animals;
+that is worked out for each one. The head only goes back 7 degrees, for the same reason.
+
+**Rules.** Players can turn emotes off, a player can start three in a second at most, and one that needs another player
+only works close by. They hold for yours as well. All mods together can have 242 emotes; one with another player counts for two.
+
 ## Your first mod with code
 
 You need Visual Studio, or its free Build Tools, with "Desktop development with C++". Get this repository, then:
@@ -150,6 +241,11 @@ scene, or in the main menu when the player turns the mod on there. So don't coun
 there; wait for them in a frame callback or a hook. Return 0, or another number if the mod can't work: its hooks and
 callbacks are switched off and the tab shows the number. The DLL is never unloaded, and one that failed isn't tried again
 until the next start.
+
+**Something for two players.** `examples\build.cmd horn HornExample` makes a mod that uses most of the rest of the API: G
+honks, the others hear it from where you stand and read who it was, `/honks` in the chat says how often you did, and the
+number is still there tomorrow. It has 60 lines, in [examples/horn/horn.c](../examples/horn/horn.c). What you put in
+folders called `files`, `textures`, `models`, `sounds` and `emotes` next to your code goes into the zip with it.
 
 ## Changing the game: MoonJump step by step
 
@@ -212,7 +308,7 @@ methods that get and set them, not the fields.
 
 | | |
 |---|---|
-| `size`, `version` | the size of the struct in this loader, and 1. New functions are only ever added at the end: check `size` before using one that is newer than version 1 |
+| `size`, `version` | the size of the struct in this loader, and 2. New functions are only ever added at the end: say no in `qcmod_init` if `version` is lower than what you need |
 | `mod_dir` | the folder the DLL was extracted to, UTF-16. It goes away when the zip changes |
 | `log(msg)` | a line in `QCMP\logs`, with your mod's name. UTF-8. The only one allowed on any thread |
 | `find_class(image, namespace, name)` | a class, or NULL. `image` is the assembly: `"Assembly-CSharp"`, `"UnityEngine.CoreModule"`, `"ECM2"`... Not for a class inside another one |
@@ -223,7 +319,33 @@ methods that get and set them, not the fields.
 | `on_frame(callback)` | calls `void callback(void)` once per frame, in the menus too |
 | `is_host()`, `is_connected()` | hosting a multiplayer game; in one, as host or client |
 
-A lookup that fails is written to the log. `create_hook` and `on_frame` return:
+Since version 2. Where a function takes `api` first, give it the pointer that `qcmod_init` got: that is how the loader knows
+which mod is calling, from a hook too.
+
+| The game | |
+|---|---|
+| `data_dir` | `QCMP\mods\data\YourMod`, UTF-16: a folder for what your mod writes. It is there, and stays when the zip changes |
+| `in_world()` | 1 while the player walks around in a world, alone or with others |
+| `language()` | the game's language: `"en"`, `"fr"`, `"pt-BR"`... |
+| `on_key(api, key, callback)` | a key of the keyboard goes down (1) or up (0), as a Windows virtual-key code. Only while the player walks around: not in menus, not while typing. The game still gets the key, so choose one it doesn't use |
+| `read_file(api, path, buffer, size)` | any file in your zip. Returns its size, or -1; copies it if it fits. Call it with NULL first to know how much room it takes |
+| `play_sound(api, path, volume, position)` | a `.wav` of your zip, at a place in the world or, with NULL, everywhere. It follows the game's volume settings. Keep it out of the `sounds` folder, which replaces the game's |
+| `show_text(api, text)` | a line at the bottom left, for this player only. Not shown to players who turned the chat off |
+
+| The other players | |
+|---|---|
+| `my_id()`, `players(ids, max)` | players are numbers, 0 is the host. `my_id` is -1 without a multiplayer game |
+| `player_name(id, buffer, size)` | UTF-8, cut to fit |
+| `player_position(id, position, yaw)` | three floats, and degrees. Your own id works too, 0 when you play alone |
+| `player_object(id)` | the player's GameObject: for another one the figure you see, to hang something on, with parts called `Body`, `Head`, `ArmL`, `Grip`...; for yourself the game's own player. It can be made anew at any time: ask each time |
+| `on_player(api, callback)` | somebody came (1) or left (0); also for everyone who is there when you join |
+| `send(api, to, data, size)` | to the same mod in another player's game, or with -1 in everyone's. See [Mods in multiplayer](#mods-in-multiplayer) |
+| `on_message(api, callback)` | what the others sent |
+| `on_chat(api, callback)` | every line of chat, your own before it is sent. Return 1 and nobody sees it: that makes commands |
+| `play_emote(api, name, other)` | as if the player had chosen it on the wheel, with the same rules. `"wave"`, `"high_five"`..., or `"EmotesExample/bow"` for a mod's |
+| `on_emote(api, callback)` | somebody's emote starts, with whom: a hug that heals, a dance that opens a door |
+
+A lookup that fails is written to the log. The others return:
 
 | | |
 |---|---|
@@ -232,6 +354,8 @@ A lookup that fails is written to the log. `create_hook` and `on_frame` return:
 | `QCMOD_HOOK_TAKEN` (2) | the multiplayer mod, or another mod, has this method already. There is one hook per method: find another one near it |
 | `QCMOD_HOOK_FAILED` (3) | the log says why |
 | `QCMOD_WRONG_THREAD` (4) | only on the main thread |
+| `QCMOD_NOT_NOW` (5) | nobody is connected, that player isn't there, or there is no world |
+| `QCMOD_TOO_MUCH` (6) | too many messages: at most 100 and 256 KB a second |
 
 ## Rules for code
 
@@ -244,7 +368,7 @@ A lookup that fails is written to the log. `create_hook` and `on_frame` return:
 - **Every frame counts.** `on_frame` and hooks in `Update` methods run while everyone waits. Look classes and methods up
   once, in `qcmod_init`.
 - **Link the C runtime statically** (`/MT`; build.cmd does). Other DLLs are only looked for in Windows' System32 folder.
-- **One DLL per mod.** Nothing else in the zip is extracted: put data in the DLL.
+- **One DLL per mod.** Nothing else in the zip is extracted: get your own files with `read_file`.
 - **Saves.** What you change in a world is saved with it. Say so in your description if turning the mod off doesn't undo
   it.
 
@@ -280,7 +404,8 @@ of each.
     manifest.json                 at the top, required
     YourMod.dll                   at the top or in plugins/, at most one
     textures/  models/  sounds/   content, if any
-    README.md  icon.png  ...      allowed, not used
+    emotes/                       emotes and their sounds, if any
+    README.md  icon.png  ...      anything else: only your own code uses it (read_file)
 
 `manifest.json` has Thunderstore's fields:
 
@@ -307,21 +432,40 @@ by themselves as soon as it matches. So give everyone the very same zip: zipping
 This is a check that games fit together, not a protection against cheating: a changed client can say anything.
 
 **What your mod changes isn't sent to the others**, unless it is something that is shared already: coins, carrots, gates,
-tools and upgrades, robots, boxes, mandragoras ([What is shared](../README.md#what-is-shared)). There are no network
-functions for mods. That leaves three kinds that work well with friends:
+tools and upgrades, robots, boxes, mandragoras ([What is shared](../README.md#what-is-shared)). These work well with friends
+without any more effort:
 
 - what everyone sees for themselves: pictures, sounds, menus, your own movement (MoonJump);
 - the same rule in everyone's game, as everyone has the mod: a price, a speed;
 - what only one game should do: ask `is_host()`, and do it there. The host runs the robots and mandragoras, and keeps
   the wallet and the save.
 
+For the rest there are **messages**: `send` hands some bytes to the same mod in another player's game, whose `on_message`
+gets them, once and in the order they were sent. What the bytes mean is up to you; as everyone has the same DLL, a C struct
+will do. The way to keep games equal is the multiplayer mod's own: a player asks the host, the host decides, does it and
+tells everyone.
+
+    typedef struct { uint8_t kind; float x, y, z; } Msg;
+
+    static void on_message(int from, const void *data, int size) {
+        Msg m;
+        if (size != sizeof m) return;
+        memcpy(&m, data, sizeof m); // it may lie anywhere in memory
+        ...
+    }
+
+- **Check what arrives**: sizes, numbers, whether that player may do this. It comes from another PC, and the name in
+  `from` is the only thing the loader vouches for.
+- Somebody can join later. `on_player` on the host is the moment to send them how things are.
+- Small and seldom is best: they share the way with the game itself. For something that changes all the time, ten a
+  second is plenty.
+
 Try it with two copies of the game: `python harness/qc.py launch host` and `python harness/qc.py launch client`.
 
 ## Settings of your own
 
-There is no settings page for mods. If yours needs settings, it makes them itself: a file is enough for most. Keep it
-outside `mod_dir`, which goes away with every new version; next to the zips, `QCMP\mods\YourMod.ini`, is a good place
-(`mod_dir` is `QCMP\mods\.cache\<hash>`, so that is two folders up).
+There is no settings page for mods. If yours needs settings, it makes them itself: a file is enough for most, or a command
+in the chat (`on_chat`). `data_dir` is the place for the file; `mod_dir` goes away with every new version.
 
 ## Game updates
 
@@ -358,8 +502,10 @@ or `[YourMod]`.
 |---|---|
 | no manifest.json | it isn't at the top of the zip: you zipped the folder instead of what's in it |
 | manifest.json can't be read... | a comma too many or too few, or no `name` or `version_number` |
-| no DLL, and nothing in textures, models or sounds | the files are in other folders, or one folder too deep |
+| no DLL, and nothing in textures, models, sounds or emotes | the files are in other folders, or one folder too deep |
 | only .png and .jpg textures, .obj models... | that file is of another kind |
+| emotes/x.json: key 3: ... | what is wrong in that emote, and in which of its keys, counted from 1 |
+| emotes/x.json: not readable as JSON, line 7 | a comma or a bracket too many or too few, there or just before |
 | another zip here is the same mod | delete the old one |
 | another mod already replaces ... | the two can't both have it; the name first in the alphabet does |
 | the file has changed, so it's off again | on purpose: turn it on again |
@@ -374,4 +520,5 @@ A mod that works alone but not together with another: look for `create_hook: ...
 method.
 
 To check changes to the loader itself: `harness\modcheck\check.cmd <dotnet.exe>` tries it without the game,
-`python harness/qc.py test content` and `test mods` with it.
+`python harness/qc.py test content`, `test mods` and `test modemotes` with it. `dotnet run -c Release --project
+harness/emotecheck` checks emotes, yours too if you put them in `examples/emotes/emotes`.

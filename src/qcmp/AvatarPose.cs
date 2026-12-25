@@ -107,18 +107,19 @@ internal struct AvatarPose
     // ---------------------------------------------------------------- emotes
 
     public const byte Wave = 1, Dance = 2, Clap = 3, Laugh = 4, Sit = 5, Sad = 6, ThumbsUp = 7, HighFive = 8, Pat = 9, Hug = 10, Give = 11, Patted = 12;
-    public const byte LastEmote = Patted;
 
-    public static bool Loops(byte emote) => emote is Dance or Sit or Sad;
+    public static bool Known(byte emote) => emote <= Patted || ModEmotes.Play(emote) != null;
+
+    public static bool Loops(byte emote) => emote is Dance or Sit or Sad || ModEmotes.Play(emote) is { Emote.Loop: true };
 
     /// <summary>How long an emote that plays once lasts, in seconds.</summary>
     public static float Seconds(byte emote) => emote switch
     {
-        Wave => 2f, Clap => 1.9f, Laugh => 2.2f, ThumbsUp => 1.8f, HighFive => 1.3f, Give => 1.8f, _ => 2.4f,
+        Wave => 2f, Clap => 1.9f, Laugh => 2.2f, ThumbsUp => 1.8f, HighFive => 1.3f, Give => 1.8f, _ => ModEmotes.Play(emote)?.Emote.Seconds ?? 2.4f,
     };
 
     /// <summary>Which eyes to show: 0 open, 1 shut with joy, 2 shut with sorrow.</summary>
-    public static int Eyes(byte emote) => emote switch { 0 or Wave or Sit or Give or Pat => 0, Sad => 2, _ => 1 };
+    public static int Eyes(byte emote) => emote switch { 0 or Wave or Sit or Give or Pat => 0, Sad => 2, _ => ModEmotes.Play(emote)?.Moves.Eyes ?? 1 };
 
     /// <summary>0 before a, 1 after b, smooth between.</summary>
     private static float Ease(float t, float a, float b)
@@ -275,6 +276,10 @@ internal struct AvatarPose
                 p.Reach(false, new Vec3(0.085f, Mix(0.62f, 0.80f, offer), 0.40f));
                 p.Reach(true, new Vec3(-0.085f, Mix(0.62f, 0.80f, offer), 0.40f));
                 break;
+
+            default:
+                if (ModEmotes.Play(emote) is var (mod, moves)) p.Put(moves, mod.Repeat > 1 ? MathF.Min(t, mod.Seconds - 0.001f) % mod.Length : mod.Loop ? t % mod.Length : t, mod.Loop || mod.Repeat > 1 ? mod.Length : 0);
+                break;
         }
         if (figure)
         {
@@ -282,6 +287,44 @@ internal struct AvatarPose
             (p.At, p.LegL, p.LegR) = (At, LegL, LegR);
         }
         return p;
+    }
+
+    /// <summary>A mod's emote: the parts it has keys for go where they say, the others stay as they are. The body leans
+    /// from the hips; the legs undo that, so that the feet stay, or go with it (feet: free).</summary>
+    private void Put(ModEmote.Moves m, float t, float loop)
+    {
+        var (was, wasL, wasR) = (Body, LegL, LegR);
+        void Part(ModEmote.Part part, ref Vec3 joint) { if (m.Get(part, t, loop) is var (x, y, z)) joint = new Vec3(x, y, z); }
+        Part(ModEmote.Part.Move, ref At);
+        Part(ModEmote.Part.Body, ref Body);
+        Part(ModEmote.Part.Head, ref Head);
+        Part(ModEmote.Part.Tail, ref Tail);
+        Part(ModEmote.Part.LeftLeg, ref LegL);
+        Part(ModEmote.Part.RightLeg, ref LegR);
+        Part(ModEmote.Part.LeftArm, ref ArmL);
+        Part(ModEmote.Part.RightArm, ref ArmR);
+        Part(ModEmote.Part.LeftEar, ref EarL);
+        Part(ModEmote.Part.RightEar, ref EarR);
+        if (m.Get(ModEmote.Part.LeftFoot, t, loop) is var (left, _, _)) FootL = left;
+        if (m.Get(ModEmote.Part.RightFoot, t, loop) is var (right, _, _)) FootR = right;
+        if (m.Get(ModEmote.Part.LeftPaw, t, loop) is var (lx, ly, lz)) Reach(true, new Vec3(lx, ly, lz));
+        if (m.Get(ModEmote.Part.RightPaw, t, loop) is var (rx, ry, rz)) Reach(false, new Vec3(rx, ry, rz));
+        if (m.Tracks[(int)ModEmote.Part.Body] != null)
+        {
+            var body = Body;
+            var hip = Turn(Unity.Euler(Body.X, Body.Y, Body.Z), new Vec3(0, Hip.Y, 0));
+            At = m.Tracks[(int)ModEmote.Part.Move] == null ? new Vec3(0, 0, 0) : At;
+            At = new Vec3(At.X - hip.X, At.Y + Hip.Y - hip.Y, At.Z - hip.Z);
+            Vec3 Leg(ModEmote.Part part, Vec3 leg, Vec3 before)
+            {
+                if (m.Tracks[(int)part] == null) leg = new Vec3(before.X + was.X, before.Y + was.Y, before.Z + was.Z); // as they hang
+                return m.FeetFree ? leg : new Vec3(leg.X - body.X, leg.Y - body.Y, leg.Z - body.Z);
+            }
+            LegL = Leg(ModEmote.Part.LeftLeg, LegL, wasL);
+            LegR = Leg(ModEmote.Part.RightLeg, LegR, wasR);
+        }
+        if (m.FeetFree) Stand = 0;
+        Skirt = MathF.Min(Skirt, m.Skirt);
     }
 
     public static AvatarPose Blend(in AvatarPose a, in AvatarPose b, float k) => new()

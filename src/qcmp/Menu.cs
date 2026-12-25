@@ -109,6 +109,8 @@ internal static unsafe partial class Menu
         foreach (var part in Wardrobe.Parts)
             _rows.Add(new(Kind.Choice, Tr(part.Label), part.Choices(own).Select(Tr).ToArray(), part.Get(own), i => Wardrobe.Wear(part.With(Wardrobe.Own, (byte)i))));
         AddButton(Tr("Surprise me"), Wardrobe.WearRandom);
+        byte[] emotes = [Emote.None, .. Emotes.Choices()];
+        _rows.Add(new(Kind.Choice, Tr("Try an emote"), [.. emotes.Select(e => e == Emote.None ? "-" : Emotes.NameOf(e))], Math.Max(0, Array.IndexOf(emotes, _trying)), i => TryEmote(emotes[i])));
         return Saved(Tr("This is how the others see you. They see a change right away."));
     }
 

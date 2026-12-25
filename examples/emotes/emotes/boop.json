@@ -1,0 +1,27 @@
+{
+  "name": "Boop",
+  "hint": "A tap on the nose",
+  "with": "touch",
+  "text": "You boop {0}'s nose.",
+  "text_other": "{0} boops your nose!",
+  "seconds": 1.4,
+  "sound": "boop.wav",
+  "sound_at": 0.45,
+  "keys": [
+    { "at": 0.0,  "move": [0, 0, 0],      "body": [0, 0, 0],   "head": [0, 0, 0],    "right_paw": [0.3, 0.8, 0.3] },
+    { "at": 0.45, "move": [0, 0.08, 0.3], "body": [2, -22, 0], "head": [-3, 24, 10], "right_paw": [0.2, 1.15, 0.45] },
+    { "at": 0.7,  "move": [0, 0.08, 0.3], "body": [2, -22, 0], "head": [-3, 24, 10], "right_paw": [0.2, 1.15, 0.45] },
+    { "at": 1.2,  "move": [0, 0, 0],      "body": [0, 0, 0],   "head": [0, 0, 0],    "right_paw": [0.3, 0.7, 0.2] }
+  ],
+  "other": {
+    "eyes": "happy",
+    "keys": [
+      { "at": 0.4,  "head": [0, 0, 0],   "left_ear": [0, 0, 0],   "right_ear": [0, 0, 0] },
+      { "at": 0.55, "head": [-7, 0, 0],  "left_ear": [-15, 0, 20], "right_ear": [-15, 0, -20] },
+      { "at": 1.2,  "head": [0, 0, 0],   "left_ear": [0, 0, 0],   "right_ear": [0, 0, 0] }
+    ]
+  },
+  "languages": {
+    "fr": { "name": "Pouic", "hint": "Une pichenette sur le nez", "text": "Vous touchez le nez de {0}.", "text_other": "{0} vous touche le nez !" }
+  }
+}

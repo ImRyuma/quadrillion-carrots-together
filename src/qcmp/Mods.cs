@@ -116,10 +116,12 @@ internal static unsafe partial class Mods
         var all = new ContentFiles.Pack();
         foreach (var z in SortedLoaded)
         {
+            foreach (var e in _packs[z.Sha].Emotes) e.Key = $"{z.Name}/{e.File}";
             var taken = all.Merge(_packs[z.Sha]);
             _notes[z.Sha] = taken.Count == 0 ? "" : Trf($"another mod already replaces {string.Join(", ", taken.Take(3)) + (taken.Count > 3 ? "..." : "")}");
             if (taken.Count > 0) Log.Warn($"mods: {z.Name}: {_notes[z.Sha]}");
         }
+        if (ModEmotes.Use(all.Emotes) is > 0 and var left) Log.Warn($"mods: too many emotes: {left} left out");
         _leftovers = !UseContent(all);
     }
 
@@ -143,7 +145,7 @@ internal static unsafe partial class Mods
                 marker.Write(Encoding.UTF8.GetBytes($"{z.Sha} {z.Name} {z.Version}"));
                 marker.Flush(true);
                 Log.Info($"mods: loading {z.Name} {z.Version} ({z.File}, {z.Sha})");
-                Start(hold.Name);
+                Start(hold.Name, z);
             }
             finally { marker.Dispose(); File.Delete(Marker); } // doesn't run if the mod takes the game down
             Loaded.Add(z);
@@ -154,7 +156,7 @@ internal static unsafe partial class Mods
             _failed[z.Sha] = e is ModException ? e.Message : Tr("couldn't be loaded, see the log");
             Log.Error($"mods: {z.Name} {z.Version} not loaded", e);
             // Its DLL stays in memory, but nothing calls it any more.
-            _frames.RemoveAll(f => f.who == z.Name);
+            _callbacks.RemoveAll(c => c.Who == z.Name);
             foreach (var target in _newHooks) Hooks.Api.DisableHook(target);
         }
         _current = null;
@@ -169,7 +171,7 @@ internal static unsafe partial class Mods
         catch (ContentFiles.BadFile e) { throw new ModException(e.Message); }
     }
 
-    private static void Start(string dll)
+    private static void Start(string dll, Zip z)
     {
         uint old;
         SetThreadErrorMode(1, &old); // SEM_FAILCRITICALERRORS: no "Bad Image" message box over the game
@@ -186,7 +188,7 @@ internal static unsafe partial class Mods
             });
         if (!NativeLibrary.TryGetExport(h, "qcmod_init", out var init))
             throw new ModException(Tr("not a mod for this loader (no qcmod_init)"));
-        int rc = ((delegate* unmanaged<QcModApi*, int>)init)(NewApi(Path.GetDirectoryName(dll)!));
+        int rc = ((delegate* unmanaged<QcModApi*, int>)init)(NewApi(Path.GetDirectoryName(dll)!, z));
         if (rc != 0) throw new ModException(Trf($"it reported error {rc}"));
     }
 
@@ -309,7 +311,7 @@ internal static unsafe partial class Mods
             else content |= ContentFiles.Kind(name) != null;
         }
         if (manifest == null) throw new ModException(Tr("no manifest.json"));
-        if (dll == null && !content) throw new ModException(Tr("no DLL, and nothing in textures, models or sounds"));
+        if (dll == null && !content) throw new ModException(Tr("no DLL, and nothing in textures, models, sounds or emotes"));
         return (manifest, dll);
     }
 
@@ -409,7 +411,7 @@ internal static unsafe partial class Mods
             var why = bad ? z.Problem : _failed.GetValueOrDefault(z.Sha, z.Note.Length > 0 ? z.Note : _notes.GetValueOrDefault(z.Sha, ""));
             var title = bad ? Cut(z.File, 24) : $"{Cut(z.Name, 20)} {z.Version}";
             if (why.Length > 0) status.Append($"\n{title}: {why}.");
-            else if (!z.Code) status.Append('\n').Append(Trf($"{title} has no code, only pictures, models or sounds."));
+            else if (!z.Code) status.Append('\n').Append(Trf($"{title} has no code, only pictures, models, sounds or emotes."));
             // An unusable one has nothing to turn on: its button looks at the folder again.
             items.Add(($"{(bad ? "[!]" : On(z) ? "[ON]" : "[OFF]")} {title}", bad ? Refresh : () => Toggle(z)));
         }

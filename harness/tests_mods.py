@@ -16,7 +16,7 @@ def test_mods(keep: bool = False) -> bool:
     if not src.exists():
         _log(f"FAIL: build {src} first (examples/build.cmd)")
         return False
-    if folder.exists() and any(p.name != ".cache" for p in folder.iterdir()):
+    if folder.exists() and any(p.name not in (".cache", "data") for p in folder.iterdir()):
         _log(f"FAIL: {folder} isn't empty; this test doesn't touch your own mods")
         return False
     folder.mkdir(parents=True, exist_ok=True)
@@ -58,7 +58,12 @@ def test_mods(keep: bool = False) -> bool:
         c.call("mp_button", label="Host a game")  # opens the screen
         ok &= _check(c.call("state")["mp"]["panel_open"], "the game's screen manager opened it")
         page("Play", "play")
+        page("Character", "character")
+        buttons = page("Try an emote: -", "try-wave")
+        ok &= _check("Try an emote: Wave" in buttons, "the Character tab's figure plays an emote")
+        page("Try an emote: Wave", "try-next")
         page("Difficulty", "difficulty")
+        ok &= _check("Try an emote: -" in page("Character", "character-again"), "and stops when the tab is left")
         page("Options", "options")
         buttons = page("Mods", "mods-off")
         off = next((b for b in buttons if b.startswith("HelloCarrots") and b.endswith(": off")), None)
@@ -120,5 +125,8 @@ def test_mods(keep: bool = False) -> bool:
             for f in (folder / src.name, second, state):
                 f.unlink(missing_ok=True)
             shutil.rmtree(folder / ".cache", ignore_errors=True)
+            for d in (folder / "data" / "HelloCarrots", folder / "data"):  # made for the mod, which puts nothing there
+                if d.exists() and not any(d.iterdir()):
+                    d.rmdir()
     _log("PASS" if ok else "FAIL")
     return ok

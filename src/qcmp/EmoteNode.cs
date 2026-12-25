@@ -9,11 +9,22 @@ internal static class Emote
         HighFive = 8, Pat = 9, Hug = 10, Give = 11, Patted = 12;
     public const byte Nobody = 255;
 
-    public static bool Alone(byte e) => e is >= Wave and <= ThumbsUp;
+    /// <summary>One that a player can ask the host for, or that the host may tell of: the game's own, or a mod's (ModEmotes).</summary>
+    public static bool Known(byte e) => e <= Give || ModEmotes.Get(e) != null;
+    public static bool Alone(byte e) => e is >= Wave and <= ThumbsUp || ModEmotes.Get(e) is { With: ModEmote.Meet.Alone };
     /// <summary>Goes on until the player moves or does something else.</summary>
-    public static bool Loops(byte e) => e is Dance or Sit or Sad;
+    public static bool Loops(byte e) => e is Dance or Sit or Sad || ModEmotes.Get(e) is { Loop: true };
+    /// <summary>With another player, who needn't agree.</summary>
+    public static bool Touches(byte e) => e == Pat || ModEmotes.Get(e) is { With: ModEmote.Meet.Touch };
     /// <summary>The other player has to agree first.</summary>
-    public static bool NeedsYes(byte e) => e is HighFive or Hug;
+    public static bool NeedsYes(byte e) => e is HighFive or Hug || ModEmotes.Get(e) is { With: ModEmote.Meet.Ask };
+
+    private static readonly string[] Names = ["", "wave", "dance", "clap", "laugh", "sit", "sad", "thumbs_up", "high_five", "pat", "hug", "give"];
+    /// <summary>What mods call it (examples/qcmod.h): "wave", or "MOD/FILE" for a mod's.</summary>
+    public static string KeyOf(byte e) => e < Names.Length ? Names[e] : ModEmotes.Get(e)?.Key ?? "";
+    /// <summary>None if there is no such emote.</summary>
+    public static byte ByKey(string key) =>
+        Array.IndexOf(Names, key) is > 0 and var i ? (byte)i : ModEmotes.Ids.FirstOrDefault(id => ModEmotes.Get(id)!.Key == key);
 }
 
 /// <summary>Carrots on their way between two players, in the inventory of one of them: it is saved and sent together
@@ -139,6 +150,8 @@ internal interface IEmoteGame
     void SaveDeals();
 
     void Show(byte player, byte emote);
+    /// <summary>Someone's emote started, with that other player or Nobody: for the mods.</summary>
+    void Played(byte player, byte emote, byte other);
     string Name(byte player);
     /// <summary>A line about this player and another one.</summary>
     void Say(string text);
@@ -350,8 +363,10 @@ internal sealed class EmoteNode(IEmoteGame game)
         if (other != Emote.Nobody && emote != Emote.Give)
         {
             Loop(other, Emote.None);
-            game.Show(other, emote == Emote.Pat ? Emote.Patted : emote);
+            game.Show(other, emote == Emote.Pat ? Emote.Patted : ModEmotes.OtherPart(emote));
         }
+        if (emote != Emote.None) game.Played(player, emote, other);
+        if (ModEmotes.Get(emote) is { } mod) { Told(mod, player, emote, other); return; }
         if (player == game.MyId && Emote.Alone(emote))
             game.Flash(emote switch
             {
@@ -365,6 +380,17 @@ internal sealed class EmoteNode(IEmoteGame game)
         if (emote == Emote.HighFive) game.Say(Trf($"You and {name} high five."));
         else if (emote == Emote.Hug) game.Say(Trf($"You and {name} hug."));
         else if (emote == Emote.Pat) game.Say(player == game.MyId ? Trf($"You pat {name}'s head.") : Trf($"{name} pats your head."));
+    }
+
+    /// <summary>The line about a mod's emote that this player has a part in.</summary>
+    private void Told(ModEmote mod, byte player, byte emote, byte other)
+    {
+        if (player != game.MyId && other != game.MyId) return;
+        if (other == Emote.Nobody) { game.Flash(mod.Text("text") is { Length: > 0 } text ? text : mod.Name); return; }
+        byte with = player == game.MyId ? other : player;
+        if (Question?.from == with && Question?.emote == emote) Question = null; // both had asked
+        string line = player == game.MyId ? mod.Text("text") : mod.Text("text_other") is { Length: > 0 } own ? own : mod.Text("text");
+        game.Say(line.Length > 0 ? line.Replace("{0}", game.Name(with)) : $"{mod.Name}: {game.Name(with)}");
     }
 
     // ---------------------------------------------------------------- the host
@@ -405,10 +431,10 @@ internal sealed class EmoteNode(IEmoteGame game)
             if (Looping.ContainsKey(from)) PlayAll(from, Emote.None, Emote.Nobody);
             return;
         }
-        if (!game.InWorld(from) || !(Emote.Alone(emote) || emote == Emote.Pat || Emote.NeedsYes(emote)) || TooFast(from)) return;
+        if (!game.InWorld(from) || !(Emote.Alone(emote) || Emote.Touches(emote) || Emote.NeedsYes(emote)) || TooFast(from)) return;
         if (Emote.Alone(emote)) { PlayAll(from, emote, Emote.Nobody); return; }
         if (!CanTouch(from, other)) { To(from, Msg.No, w => w.Write(other)); return; }
-        if (emote == Emote.Pat) { PlayAll(from, emote, other); return; }
+        if (Emote.Touches(emote)) { PlayAll(from, emote, other); return; }
         if (_asked.TryGetValue(other, out var a) && a.other == from && a.emote == emote && game.NowMs <= a.untilMs)
         {
             HostAccept(from, other); // both asked each other
@@ -607,7 +633,7 @@ internal sealed class EmoteNode(IEmoteGame game)
                     case Msg.Play:
                     {
                         byte player = r.ReadByte(), emote = r.ReadByte(), other = r.ReadByte();
-                        if (emote <= Emote.Give && Exists(player) && (Exists(other) || other == Emote.Nobody)) OnPlay(player, emote, other);
+                        if (Emote.Known(emote) && Exists(player) && (Exists(other) || other == Emote.Nobody)) OnPlay(player, emote, other);
                         break;
                     }
                     case Msg.Asked:

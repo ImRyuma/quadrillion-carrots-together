@@ -177,7 +177,7 @@ public static unsafe class Mod
                 catch (Exception e) { Log.Error("own body unavailable", e); }
             }
             else Session.InitSavesOnly(_cfg);
-            Mods.UseContent = Content.Use;
+            Mods.UseContent = files => { ModSounds.Reset(); return Content.Use(files); };
             if (_cfg.Role != "off") Mods.LoadEnabled(_modDir); // before the first Hello, which says which mods run
             _ready = true;
             Log.Info("boot complete");
@@ -281,6 +281,7 @@ public static unsafe class Mod
         _control?.Pump();
         Mods.Tick();
         Content.Tick();
+        ModSounds.Tick();
         if (_cfg.Role != "off")
         {
             Session.Tick(_scene);
@@ -455,6 +456,10 @@ public static unsafe class Mod
             av.UpdateTag(peer.Name, camera);
         }
     }
+
+    /// <summary>For mods: the figure of another player, or this player's own object; 0 if there is none now.</summary>
+    public static nint PlayerObject(int id) => id == (_net?.MyId ?? 0) ? LivePlayer() is not 0 and var p ? Unity.ComponentGameObject(p) : 0
+        : id is >= 0 and < 255 && Avatars.TryGetValue((byte)id, out var av) && av.Alive ? av.Object : 0;
 
     public static void PlayEmote(byte player, byte emote)
     {

@@ -221,7 +221,7 @@ internal sealed class Clipping(AvatarData data)
                 p.EarL = p.EarR = new Vec3(way.X * AvatarSway.EarMost, way.Y * AvatarSway.EarMost, way.Z * AvatarSway.EarMost);
                 all.Add(new("swinging", k * step, 0, p));
             }
-        for (byte e = 1; e <= AvatarPose.LastEmote; e++) all.AddRange(Emote(e, crown, step));
+        for (byte e = 1; e <= AvatarPose.Patted; e++) all.AddRange(Emote(e, crown, step));
         return all;
     }
 
