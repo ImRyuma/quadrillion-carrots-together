@@ -57,7 +57,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   with empty hands once the robot sold it.
 - Fixed: a mandragora dug up by a friend scared the host instead of the friend, or nobody.
 - New: the setup has a window of its own: it shows the version you have and the newest one, downloads that from GitHub,
-  repairs or uninstalls the mod, and lets you choose the game's folder. The same setup is good for every later version.
+  repairs or uninstalls the mod, and lets you choose the game's folder. The same setup is good for every later version. It starts in the language of
+  Windows, with a list to pick another, and has links to the game on Steam and to this page.
 - Fixed: the setup no longer replaces or deletes a `version.dll` that belongs to another mod, and can uninstall when the
   game itself is already gone.
 - Safer: a hostile host or player can no longer overwrite .json files, pass for someone else, break the wallet with an

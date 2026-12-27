@@ -26,7 +26,7 @@ namespace QcmpSetup;
 /// </summary>
 internal static unsafe class Program
 {
-    private const string AppId = "5152560";
+    public const string AppId = "5152560";
     public const string ExeName = "Quadrillion_Carrots.exe";
     public const string Title = "Quadrillion Carrots Together";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\QCMP";

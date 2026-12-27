@@ -387,5 +387,7 @@
  "Installing...": "インストールしています...",
  "Done! Start the game through Steam and press Multiplayer in the main menu.": "完了しました！Steamからゲームを起動し、メインメニューで「マルチプレイ」を押してください。",
  "The game wasn't found. Choose the folder with Quadrillion_Carrots.exe.": "ゲームが見つかりません。Quadrillion_Carrots.exeのあるフォルダーを選んでください。",
- "The download failed. Check your internet connection and try again.": "ダウンロードに失敗しました。インターネット接続を確認して、もう一度お試しください。"
+ "The download failed. Check your internet connection and try again.": "ダウンロードに失敗しました。インターネット接続を確認して、もう一度お試しください。",
+ "Support the creators: get the game on Steam": "制作者を応援する：Steamでゲームを購入",
+ "Unofficial fan mod, not affiliated with or endorsed by the makers of Quadrillion Carrots.": "非公式のファンメイドMODです。Quadrillion Carrotsの制作者とは関係がなく、承認も受けていません。"
 }

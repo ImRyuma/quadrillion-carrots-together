@@ -4,21 +4,32 @@ namespace QcmpSetup;
 
 /// <summary>
 /// The setup's window: what is installed, the newest version, the game folder, and one main button that installs, updates or
-/// repairs. Plain Windows controls (they work with the keyboard and screen readers), painted here; pictures on the right.
+/// repairs. Plain Windows controls (they work with the keyboard and screen readers), painted here; on the right, pictures that glide past.
 /// </summary>
 internal static unsafe class Window
 {
-    private const int Width = 960, Height = 560, Panel = 420, Edge = 40, Pictures = 5; // at 96 dpi
-    private const int Primary = 100, Remove = 101, Change = 102, Status = 110, Folder = 111, Versions = 112, Brand = 113, Name = 114, Tagline = 115, FolderLabel = 116, Latest = 117;
-    private const uint Cream = 0xFFF8E9, Ink = 0x2F3B2A, Muted = 0x5F6B55, Orange = 0xD9620B, OrangeHot = 0xEE7416, Green = 0xD5E5C3, GreenHot = 0xC3DAAB,
+    private const int Width = 960, Height = 628, Panel = 420, Edge = 40, Pictures = 4, FolderTop = 240, Bar = 396; // at 96 dpi
+    private const int Primary = 100, Remove = 101, Change = 102, Status = 110, Folder = 111, Versions = 112, Brand = 113, Name = 114, Tagline = 115, FolderLabel = 116, Latest = 117,
+        Support = 120, Source = 121, Language = 122, Unofficial = 123, Languages = 200; // and one more for each of Spoken
+    private const uint Cream = 0xFFF8E9, Ink = 0x2F3B2A, Muted = 0x5F6B55, InkHot = 0x4A5B43, Orange = 0xD9620B, OrangeHot = 0xEE7416, Green = 0xD5E5C3, GreenHot = 0xC3DAAB,
         Off = 0xE4DFD0, OffInk = 0x7D8274, White = 0xFFFFFF, Red = 0xB3261E, Done = 0x2E7D32; // 0xRRGGBB
     private const uint AppDone = 0x8001;
+    private const string Store = "https://store.steampowered.com/app/" + Program.AppId + "/", Repository = "https://github.com/ImRyuma/quadrillion-carrots-together";
+    private static readonly (string Code, string Name)[] Spoken = // those of ../qcmp/lang
+    [
+        ("en", "English"), ("fr", "Français"), ("de", "Deutsch"), ("es", "Español"), ("it", "Italiano"), ("pt", "Português"), ("pl", "Polski"),
+        ("tr", "Türkçe"), ("ru", "Русский"), ("uk", "Українська"), ("ja", "日本語"), ("ko", "한국어"), ("zh", "简体中文"),
+    ];
 
     private static nint _window, _hot, _panelBrush, _whiteBrush, _panelDc, _gdip;
     private static readonly nint[] Slides = new nint[Pictures];
+    private static nint _view, _veil; // what shows of them, put together before it is painted; how they fade into the left side
     private static readonly Dictionary<int, nint> Controls = new();
+    private static readonly Dictionary<int, int> FontOf = new();
+    private static nint[] _fonts = [];
     private static float _scale = 1;
-    private static int _slide, _tick, _w, _h;
+    private static int _wide, _w, _h; // _wide: of a picture
+    private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     private static bool _animate = true;
 
     private static string? _dir, _installed;
@@ -34,7 +45,7 @@ internal static unsafe class Window
     {
         CoInitializeEx(0, 2);
         _dir = dir != null && File.Exists(Path.Combine(dir, Program.ExeName)) ? dir : null;
-        _scale = GetDpiForSystem() / 96f;
+        _scale = Math.Min(GetDpiForSystem() / 96f, GetSystemMetrics(17) / (float)Height); // all of it above the taskbar
         var start = new GdiplusStartupInput { Version = 1 };
         GdiplusStartup(out _gdip, &start, 0);
         int on = 1;
@@ -64,25 +75,28 @@ internal static unsafe class Window
 
         const uint left = 0x50000080, path = 0x50008280, button = 0x5801000B; // SS_NOPREFIX, also SS_PATHELLIPSIS and centred, BS_OWNERDRAW with a tab stop and disabled until Refresh
         const int x = 36, wide = Panel - 72;
-        nint big = Font(25, 700), bold = Font(15, 600), normal = Font(14, 400), small = Font(13, 400);
-        Add(Brand, "STATIC", "Quadrillion Carrots", left, 104, 32, 300, 34, big);
-        Add(Name, "STATIC", "Together", left, 104, 64, 300, 34, big);
-        Add(Tagline, "STATIC", Tr("Play Quadrillion Carrots with your friends"), left, x, 116, wide, 40, normal);
-        Add(Versions, "STATIC", "", left, x, 160, wide, 22, bold);
-        Add(Latest, "STATIC", "", left, x, 184, wide, 40, normal);
-        Add(FolderLabel, "STATIC", Tr("Game folder"), left, x, 236, wide, 20, small);
-        Add(Folder, "STATIC", "", path, x + 12, 260, wide - 24 - 108, 34, normal);
-        Add(Change, "BUTTON", Tr("Change"), button, x + wide - 100, 260, 100, 34, small);
-        Add(Primary, "BUTTON", "", button, x, 318, wide, 50, bold);
-        Add(Remove, "BUTTON", Tr("Uninstall"), button, x, 378, wide, 38, normal);
-        Add(Status, "STATIC", "", left, x, 446, wide, 104, normal);
-        Refresh();
-        if (_dir == null) Say(Tr("The game wasn't found. Choose the folder with Quadrillion_Carrots.exe."), Red);
+        const int big = 0, bold = 1, normal = 2, small = 3, tiny = 4, link = 5; // of _fonts
+        Add(Brand, "STATIC", left, 104, 32, 300, 34, big);
+        Add(Name, "STATIC", left, 104, 64, 300, 34, big);
+        Add(Tagline, "STATIC", left, x, 112, wide, 36, normal);
+        Add(Versions, "STATIC", left, x, 150, wide, 22, bold);
+        Add(Latest, "STATIC", left, x, 172, wide, 40, normal);
+        Add(FolderLabel, "STATIC", left, x, 218, wide, 20, small);
+        Add(Folder, "STATIC", path, x + 12, FolderTop, wide - 24 - 108, 34, normal);
+        Add(Change, "BUTTON", button, x + wide - 100, FolderTop, 100, 34, small);
+        Add(Primary, "BUTTON", button, x, 290, wide, 50, bold);
+        Add(Remove, "BUTTON", button, x, 350, wide, 36, normal);
+        Add(Status, "STATIC", left, x, 412, wide, 98, normal);
+        Add(Support, "BUTTON", button, x, 514, wide, 36, normal);
+        Add(Unofficial, "STATIC", left, x, 556, wide, 32, tiny);
+        Add(Source, "BUTTON", button, x, 592, 80, 24, link);
+        Add(Language, "BUTTON", button, x + wide - 120, 592, 120, 24, small);
+        Words();
 
         ShowWindow(_window, 5);
         SetForegroundWindow(_window);
         SetFocus(Controls[_dir == null ? Change : Primary]);
-        SetTimer(_window, 1, 40, 0);
+        SetTimer(_window, 1, 16, 0);
         _ = Task.Run(() =>
         {
             var found = Release.Look().GetAwaiter().GetResult();
@@ -97,10 +111,10 @@ internal static unsafe class Window
 
     private static int S(int at96) => (int)MathF.Round(at96 * _scale);
 
-    private static void Add(int id, string kind, string text, uint style, int x, int y, int w, int h, nint font)
+    private static void Add(int id, string kind, uint style, int x, int y, int w, int h, int font)
     {
-        var c = CreateWindowExW(0, kind, text, style, S(x), S(y), S(w), S(h), _window, id, 0, 0);
-        SendMessageW(c, 0x30, font, 1);
+        var c = CreateWindowExW(0, kind, "", style, S(x), S(y), S(w), S(h), _window, id, 0, 0);
+        FontOf[id] = font;
         if (kind == "BUTTON") SetWindowSubclass(c, &ButtonProc, 1, 0);
         Controls[id] = c;
     }
@@ -108,7 +122,7 @@ internal static unsafe class Window
     // Segoe UI has no letters for these, and what Windows picks instead is made of pixels.
     private static string FaceName => Code.Split('-')[0] switch { "ja" => "Yu Gothic UI", "ko" => "Malgun Gothic", "zh" => "Microsoft YaHei UI", _ => "Segoe UI" };
 
-    private static nint Font(int px, int weight) => CreateFontW(-S(px), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, FaceName);
+    private static nint Font(int px, int weight, uint underline = 0) => CreateFontW(-S(px), 0, 0, 0, weight, 0, underline, 0, 1, 0, 0, 5, 0, FaceName);
 
     private static void Post(Action a)
     {
@@ -117,6 +131,47 @@ internal static unsafe class Window
     }
 
     // ---------------------------------------------------------------- what the player sees and does
+
+    /// <summary>Everything in the language it is in now.</summary>
+    private static void Words()
+    {
+        var old = _fonts;
+        _fonts = [Font(25, 700), Font(15, 600), Font(14, 400), Font(13, 400), Font(12, 400), Font(13, 400, 1)];
+        foreach (var (id, c) in Controls) SendMessageW(c, 0x30, _fonts[FontOf[id]], 1);
+        foreach (var font in old) DeleteObject(font);
+        Text(Brand, "Quadrillion Carrots");
+        Text(Name, "Together");
+        Text(Tagline, Tr("Play Quadrillion Carrots with your friends"));
+        Text(FolderLabel, Tr("Game folder"));
+        Text(Change, Tr("Change"));
+        Text(Remove, Tr("Uninstall"));
+        Text(Support, Tr("Support the creators: get the game on Steam"));
+        Text(Unofficial, Tr("Unofficial fan mod, not affiliated with or endorsed by the makers of Quadrillion Carrots."));
+        Text(Source, "GitHub");
+        Text(Language, Spoken[Current].Name + " \u25BE");
+        Refresh();
+        if (_dir == null) Say(Tr("The game wasn't found. Choose the folder with Quadrillion_Carrots.exe."), Red);
+        else Say("");
+    }
+
+    private static int Current => Math.Max(0, Array.FindIndex(Spoken, s => s.Code == Code.Split('-')[0].ToLowerInvariant()));
+
+    /// <summary>The list of languages, over its button; what is picked comes back as a command.</summary>
+    private static void PickLanguage()
+    {
+        var menu = CreatePopupMenu();
+        for (int i = 0; i < Spoken.Length; i++) AppendMenuW(menu, i == Current ? 8u : 0, Languages + i, Spoken[i].Name);
+        Rect r;
+        GetWindowRect(Controls[Language], &r);
+        TrackPopupMenuEx(menu, 0x28, r.Right, r.Top, _window, 0); // its lower right corner there
+        DestroyMenu(menu);
+    }
+
+    private static void Open(string page)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) { Program.Log($"can't open {page}: {e.Message}"); Say(page); } // no browser: at least the address
+    }
 
     private static void Refresh()
     {
@@ -130,6 +185,9 @@ internal static unsafe class Window
         Enable(Primary, !_busy && !_looking && _dir != null);
         Enable(Remove, !_busy && _installed != null);
         Enable(Change, !_busy);
+        Enable(Language, !_busy);
+        Enable(Support, true);
+        Enable(Source, true);
     }
 
     private static void Say(string text, uint color = Muted)
@@ -157,7 +215,17 @@ internal static unsafe class Window
 
     private static void Click(int id)
     {
-        if (_busy || !IsWindowEnabled(Controls[id])) return;
+        if (id == Support) Open(Store);
+        if (id == Source) Open(Repository);
+        if (_busy || id is Support or Source) return;
+        if (id >= Languages)
+        {
+            Use(Spoken[id - Languages].Code);
+            Words();
+            return;
+        }
+        if (!IsWindowEnabled(Controls[id])) return;
+        if (id == Language) { PickLanguage(); return; }
         if (id == Change)
         {
             if (PickFolder() is not string picked) return;
@@ -224,7 +292,7 @@ internal static unsafe class Window
 
     // ---------------------------------------------------------------- painting
 
-    /// <summary>The left side with the logo, and each picture fading into it, once: later painting only copies.</summary>
+    /// <summary>The left side with the logo, and the pictures, once: later painting only copies.</summary>
     private static void MakePictures()
     {
         int panel = S(Panel);
@@ -232,32 +300,26 @@ internal static unsafe class Window
         var all = new Rect { Right = panel, Bottom = _h };
         FillRect(_panelDc, &all, _panelBrush);
         Draw(_panelDc, "logo.png", S(36), S(32), S(56), S(56));
-        Round(_panelDc, S(36), S(260), S(Panel - 72), S(34), S(8), White);
-        int w = _w - panel;
+        Round(_panelDc, S(36), S(FolderTop), S(Panel - 72), S(34), S(8), White);
+        _wide = _h * 1770 / 896; // as they are cut
         for (int i = 0; i < Pictures; i++)
         {
-            Slides[i] = Canvas(w, _h, out var bits);
-            int side = Math.Max(w, _h);
-            Draw(Slides[i], $"{i + 1}.jpg", (w - side) / 2, (_h - side) / 2, side, side);
-            GdiFlush();
-            for (int x = 0, edge = S(Edge); x < edge; x++)
-            {
-                float t = (x + 0.5f) / edge;
-                t = t * t * (3 - 2 * t);
-                for (int y = 0; y < _h; y++)
-                {
-                    uint* p = bits + y * w + x;
-                    uint mix = 0;
-                    for (int shift = 0; shift < 24; shift += 8)
-                    {
-                        float a = Cream >> shift & 255, b = *p >> shift & 255;
-                        mix |= (uint)(a + (b - a) * t) << shift;
-                    }
-                    *p = mix;
-                }
-            }
+            Slides[i] = Canvas(_wide, _h, out _);
+            Draw(Slides[i], $"{i + 1}.jpg", 0, 0, _wide, _h);
+        }
+        _view = Canvas(_w - panel, _h, out _);
+        int edge = S(Edge);
+        _veil = Canvas(edge, _h, out var bits);
+        for (int x = 0; x < edge; x++)
+        {
+            float t = 1 - Smooth((x + 0.5f) / edge);
+            uint veil = (uint)(255 * t) << 24;
+            for (int shift = 0; shift < 24; shift += 8) veil |= (uint)((Cream >> shift & 255) * t) << shift;
+            for (int y = 0; y < _h; y++) bits[y * edge + x] = veil;
         }
     }
+
+    private static float Smooth(float t) => (t = Math.Clamp(t, 0, 1)) * t * (3 - 2 * t);
 
     private static nint Canvas(int w, int h, out uint* bits)
     {
@@ -305,7 +367,8 @@ internal static unsafe class Window
         GdipDeleteGraphics(g);
     }
 
-    private const int Hold = 125, Fade = 25; // of 40 ms
+    // Along a row of players and back along the next: all rows were photographed from the same spot, so at each end only the players change.
+    private const float Glide = 15, Fade = 1.2f; // seconds
 
     private static void Paint(nint dc)
     {
@@ -313,30 +376,30 @@ internal static unsafe class Window
         BitBlt(dc, 0, 0, panel, _h, _panelDc, 0, 0, 0xCC0020);
         if (_progress >= 0)
         {
-            int x = S(36), y = S(430), wide = S(Panel - 72), h = S(6);
+            int x = S(36), y = S(Bar), wide = S(Panel - 72), h = S(6);
             Round(dc, x, y, wide, h, h / 2, Green);
             Round(dc, x, y, Math.Max(h, (int)(wide * _progress)), h, h / 2, Orange);
         }
-        int next = (_slide + 1) % Pictures, alpha = Math.Clamp((_tick - Hold) * 255 / Fade, 0, 255);
-        var mem = Canvas(w, _h, out _); // the two together first: no flicker
-        BitBlt(mem, 0, 0, w, _h, Slides[_slide], 0, 0, 0xCC0020);
-        if (alpha > 0) GdiAlphaBlend(mem, 0, 0, w, _h, Slides[next], 0, 0, w, _h, (uint)alpha << 16);
-        BitBlt(dc, panel, 0, w, _h, mem, 0, 0, 0xCC0020);
-        var bitmap = GetCurrentObject(mem, 7);
-        DeleteDC(mem);
-        DeleteObject(bitmap);
+        double time = Clock.Elapsed.TotalSeconds;
+        int row = (int)(time / Glide), alpha;
+        float t = (float)(time - row * (double)Glide), there = Smooth(t / (Glide - Fade));
+        if (_animate) alpha = (int)(255 * Smooth((t - Glide + Fade) / Fade));
+        else (there, alpha) = (t < Glide / 2 ? 0 : 1, 0); // one end, then the other
+        int from = (int)MathF.Round((_wide - w) * (row % 2 == 0 ? there : 1 - there));
+        BitBlt(_view, 0, 0, w, _h, Slides[row % Pictures], from, 0, 0xCC0020);
+        if (alpha > 0) GdiAlphaBlend(_view, 0, 0, w, _h, Slides[(row + 1) % Pictures], from, 0, w, _h, (uint)alpha << 16);
+        int edge = S(Edge);
+        GdiAlphaBlend(_view, 0, 0, edge, _h, _veil, 0, 0, edge, _h, 0x01FF0000);
+        BitBlt(dc, panel, 0, w, _h, _view, 0, 0, 0xCC0020);
     }
 
     private static void Tick()
     {
-        _tick++;
         if (_progress >= 0)
         {
-            var bar = new Rect { Left = 0, Top = S(426), Right = S(Panel), Bottom = S(440) };
+            var bar = new Rect { Left = 0, Top = S(Bar - 4), Right = S(Panel), Bottom = S(Bar + 10) };
             InvalidateRect(_window, &bar, false);
         }
-        if (_tick <= Hold) return;
-        if (_tick >= Hold + Fade || !_animate) { _slide = (_slide + 1) % Pictures; _tick = 0; }
         var r = new Rect { Left = S(Panel), Right = _w, Bottom = _h };
         InvalidateRect(_window, &r, false);
     }
@@ -351,15 +414,15 @@ internal static unsafe class Window
         if (focus) Round(d->Dc, 0, 0, w, h, S(id == Primary ? 12 : 9), Ink);
         if (focus) Round(d->Dc, ring, ring, w - 2 * ring, h - 2 * ring, S(id == Primary ? 11 : 8), Cream);
         int gap = focus ? 2 * ring : 0;
-        uint fill = off ? Off : id == Primary ? hot ? OrangeHot : Orange : hot ? GreenHot : Green;
+        uint fill = off ? Off : id switch { Primary => hot ? OrangeHot : Orange, Support => hot ? InkHot : Ink, Source => Cream, _ => hot ? GreenHot : Green };
         Round(d->Dc, gap, gap, w - 2 * gap, h - 2 * gap, S(id == Primary ? 10 : 7), fill);
         var text = stackalloc char[256];
         int n = GetWindowTextW(d->Item, text, 256);
         SetBkMode(d->Dc, 1);
-        SetTextColor(d->Dc, Bgr(off ? OffInk : id == Primary ? White : Ink));
+        SetTextColor(d->Dc, Bgr(off ? OffInk : id is Primary or Support ? White : id == Source && hot ? Orange : Ink));
         SelectObject(d->Dc, SendMessageW(d->Item, 0x31, 0, 0));
         var r = d->Rect;
-        DrawTextW(d->Dc, text, n, &r, 0x8825); // centred, one line, no prefix, ends in "..." if too long
+        DrawTextW(d->Dc, text, n, &r, id == Source ? 0x8824u : 0x8825); // centred but for the link, one line, no prefix, ends in "..." if too long
     }
 
     private static uint Bgr(uint rgb) => rgb >> 16 | rgb & 0xFF00 | (rgb & 0xFF) << 16;
@@ -384,13 +447,13 @@ internal static unsafe class Window
                 case 0x138: // the colours of a text
                     int id = GetDlgCtrlID(l);
                     SetBkMode(w, 1);
-                    SetTextColor(w, Bgr(id switch { Status => _statusColor, Name => Orange, Tagline or FolderLabel or Latest => Muted, _ => Ink }));
+                    SetTextColor(w, Bgr(id switch { Status => _statusColor, Name => Orange, Tagline or FolderLabel or Latest or Unofficial => Muted, _ => Ink }));
                     return id == Folder ? _whiteBrush : _panelBrush;
                 case 0x111: // clicked; Enter and Esc come as 1 and 2
                     int what = (int)(w & 0xFFFF);
                     if (what == 1) what = GetFocus() is not 0 and var f && Controls.ContainsValue(f) ? GetDlgCtrlID(f) : Primary;
                     if (what == 2) PostMessageW(window, 0x10, 0, 0);
-                    else if (what is Primary or Remove or Change && w >> 16 == 0) Click(what);
+                    else if (w >> 16 == 0 && (Controls.ContainsKey(what) || what >= Languages && what < Languages + Spoken.Length)) Click(what);
                     return 0;
                 case 0x113: Tick(); return 0;
                 case AppDone:
@@ -456,6 +519,11 @@ internal static unsafe class Window
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint CreateWindowExW(uint ex, string cls, string text, uint style, int x, int y, int w, int h, nint parent, nint menu, nint module, nint data);
     [DllImport("user32")] private static extern bool GetClientRect(nint w, Rect* r);
+    [DllImport("user32")] private static extern bool GetWindowRect(nint w, Rect* r);
+    [DllImport("user32")] private static extern nint CreatePopupMenu();
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool AppendMenuW(nint menu, uint flags, nint id, string text);
+    [DllImport("user32")] private static extern int TrackPopupMenuEx(nint menu, uint flags, int x, int y, nint w, nint limits);
+    [DllImport("user32")] private static extern bool DestroyMenu(nint menu);
     [DllImport("user32")] private static extern bool ShowWindow(nint w, int how);
     [DllImport("user32")] private static extern bool SetForegroundWindow(nint w);
     [DllImport("user32")] private static extern nint SetFocus(nint w);
@@ -487,10 +555,7 @@ internal static unsafe class Window
     [DllImport("gdi32")] private static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32")] private static extern nint CreateDIBSection(nint dc, BitmapInfo* info, uint usage, nint* bits, nint section, uint offset);
     [DllImport("gdi32")] private static extern nint SelectObject(nint dc, nint o);
-    [DllImport("gdi32")] private static extern nint GetCurrentObject(nint dc, uint type);
-    [DllImport("gdi32")] private static extern bool DeleteDC(nint dc);
     [DllImport("gdi32")] private static extern bool DeleteObject(nint o);
-    [DllImport("gdi32")] private static extern bool GdiFlush();
     [DllImport("gdi32")] private static extern bool BitBlt(nint to, int x, int y, int w, int h, nint from, int fx, int fy, uint op);
     [DllImport("gdi32")] private static extern bool GdiAlphaBlend(nint to, int x, int y, int w, int h, nint from, int fx, int fy, int fw, int fh, uint blend);
     [DllImport("gdi32")] private static extern int SetBkMode(nint dc, int mode);

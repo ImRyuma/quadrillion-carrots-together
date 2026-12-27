@@ -27,7 +27,8 @@ for f, r, a in ((u.CreateDesktopW, W.HANDLE, [W.LPCWSTR, C.c_void_p, C.c_void_p,
                 (g.CreateCompatibleDC, W.HDC, [W.HDC]), (g.CreateDIBSection, W.HANDLE, [W.HDC, C.c_void_p, W.UINT, C.POINTER(C.c_void_p), W.HANDLE, W.DWORD]),
                 (g.SelectObject, W.HANDLE, [W.HDC, W.HANDLE])):
     f.restype, f.argtypes = r, a
-PRIMARY, REMOVE, STATUS, INSTALLED = 100, 101, 110, 112
+PRIMARY, REMOVE, CHANGE, STATUS, INSTALLED, SUPPORT, LANGUAGE, UNOFFICIAL, LANGUAGES = 100, 101, 102, 110, 112, 120, 122, 123, 200
+CODES = "en fr de es it pt pl tr ru uk ja ko zh".split()  # as in Window.cs
 
 
 class Startup(C.Structure):
@@ -205,6 +206,23 @@ def main(out: Path) -> int:
         with Setup(*base, f"/releases={NOWHERE}", lang=lang) as s:
             ready(s)
             s.picture(out / f"6-{lang}.png")
+    with Setup(*base, f"/releases={NOWHERE}", lang="") as s:  # in the language of this PC, then in the others by its list
+        ready(s)
+        code = C.create_unicode_buffer(85)
+        k.LCIDToLocaleName(k.GetUserDefaultUILanguage(), code, 85, 0)
+        own = code.value.split("-")[0]
+        own = own if own in CODES else "en"
+        known = {c: {} if c == "en" else json.loads((qc.ROOT / "src" / "qcmp" / "lang" / f"{c}.json").read_text(encoding="utf-8")) for c in CODES}
+        said = lambda c: all(s.text(i) == known[c].get(t, t) for i, t in ((CHANGE, "Change"), (REMOVE, "Uninstall"), (SUPPORT, "Support the creators: get the game on Steam"),
+                             (UNOFFICIAL, "Unofficial fan mod, not affiliated with or endorsed by the makers of Quadrillion Carrots.")))
+        check(said(own), f"starts in this PC's language, {own}")
+        names = set()
+        for i, c in enumerate(CODES):
+            s.click(LANGUAGES + i)
+            s.wait(lambda: said(c), f"everything in {c}", 5)
+            names.add(s.text(LANGUAGE))
+            s.picture(out / f"7-{c}.png")
+        check(len(names) == len(CODES) == len(list((qc.ROOT / "src" / "qcmp" / "lang").glob("*.json"))) + 1, "every language can be picked")
     print("PASS" if not bad else f"{bad} FAILED")
     return bad
 

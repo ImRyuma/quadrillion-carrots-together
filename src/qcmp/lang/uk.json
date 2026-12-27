@@ -387,5 +387,7 @@
  "Installing...": "Встановлення...",
  "Done! Start the game through Steam and press Multiplayer in the main menu.": "Готово! Запустіть гру через Steam і натисніть «Мережева гра» в головному меню.",
  "The game wasn't found. Choose the folder with Quadrillion_Carrots.exe.": "Гру не знайдено. Виберіть папку з файлом Quadrillion_Carrots.exe.",
- "The download failed. Check your internet connection and try again.": "Не вдалося завантажити. Перевірте з'єднання з інтернетом і спробуйте ще раз."
+ "The download failed. Check your internet connection and try again.": "Не вдалося завантажити. Перевірте з'єднання з інтернетом і спробуйте ще раз.",
+ "Support the creators: get the game on Steam": "Підтримайте творців: гра у Steam",
+ "Unofficial fan mod, not affiliated with or endorsed by the makers of Quadrillion Carrots.": "Неофіційний фанатський мод, не пов'язаний із творцями Quadrillion Carrots і не схвалений ними."
 }
