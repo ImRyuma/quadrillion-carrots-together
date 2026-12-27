@@ -75,8 +75,8 @@ internal static class AvatarArm
     /// <summary>How the paw is turned against the shoulder.</summary>
     public static Quat Wrist(float elbow, bool left) => Around(Axis, elbow, left);
 
-    /// <summary>The thumb that is put up: longer than it was made and further out of the fist, or it would hardly be seen.</summary>
-    public static readonly Vec3 ThumbSize = new(1.1f, 1.1f, 1.45f);
+    /// <summary>The thumb that is put up: about as thick as a finger, and out of the fist enough to be seen from afar.</summary>
+    public static readonly Vec3 ThumbSize = new(0.8f, 0.8f, 1.1f);
     public static Vec3 Thumb(float elbow) => Add(Paw(elbow, false), AvatarPose.Turn(Wrist(elbow, false), new Vec3(0, 0, 0.03f)));
 
     /// <summary>The mesh's corners and normals with the arm bent. left: it is made for the left side.</summary>
