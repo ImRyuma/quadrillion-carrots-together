@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-27)
 
 The first version of **Quadrillion Carrots Together**, which counts from 1.0.0 again. It is made on top of XEDGit's
 multiplayer mod 1.1.4, whose versions are listed below.
@@ -23,7 +23,6 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   the players' names and positions, and a folder of their own (docs/MODS.md, version 2 of the API).
 - New: the host only lets in players who run the same mods. Anyone else is told which ones are missing, turned off,
   different or too many.
-
 - New: **Easy, Normal or Hard** in one go, or your own mix of the gameplay options below.
 - New: **Options**, saved in `qcmp.ini`. Gameplay options, off unless you turn them on: coins
   earned, prices (upgrades, robots, sell points), tool damage, mandragora toughness, player speed and robot speed. In
@@ -57,8 +56,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   with empty hands once the robot sold it.
 - Fixed: a mandragora dug up by a friend scared the host instead of the friend, or nobody.
 - New: the setup has a window of its own: it shows the version you have and the newest one, downloads that from GitHub,
-  repairs or uninstalls the mod, and lets you choose the game's folder. The same setup is good for every later version. It starts in the language of
-  Windows, with a list to pick another, and has links to the game on Steam and to this page.
+  repairs or uninstalls the mod, and lets you choose the game's folder. The same setup is good for every later version. It
+  starts in the language of Windows, with a list to pick another, and has links to the game on Steam and to this page.
 - Fixed: the setup no longer replaces or deletes a `version.dll` that belongs to another mod, and can uninstall when the
   game itself is already gone.
 - Safer: a hostile host or player can no longer overwrite .json files, pass for someone else, break the wallet with an

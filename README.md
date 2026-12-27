@@ -17,8 +17,8 @@ adds emotes, difficulty settings and a loader for mods.
 > **This mod was made with AI.** Its code, its 3D characters and its texts were written by an AI (Claude), directed and
 > tried out by a person, on top of [XEDGit's multiplayer mod](https://github.com/XEDGit/Quadrillion-Carrots-MP-mod).
 
-This is an **unofficial fan mod**, not made or endorsed by the game's makers. It contains none of the game's files, changes
-none of them, and removing it puts everything back.
+This is an **unofficial fan mod**, not affiliated with the game's makers. It contains none of the game's files, changes none
+of them, and removing it puts everything back.
 
 ## What it adds
 
@@ -80,7 +80,8 @@ after a game update that it doesn't know, the mod says so and stays off until th
 
 1. Download `QCMP-Setup.exe` from the [latest release](../../releases/latest).
 2. Run it and press **Install**. It finds the game through Steam, and **Change** picks another folder. Windows may warn
-   about an unknown publisher, as the setup isn't signed: More info > Run anyway.
+   about an unknown publisher, as the setup isn't signed: More info > Run anyway. The setup starts in the language of
+   your PC; the button at the bottom right picks another of the 13.
 3. Start the game through Steam as usual, and press **Multiplayer** in the main menu.
 
 ![The setup](docs/images/setup.jpg)
