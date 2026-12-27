@@ -125,7 +125,7 @@ internal struct AvatarPose
         p.View.X = pitch - p.Body.X - p.Head.X;
 
         // The arms swing against the legs, a little later, the elbows more bent the faster it goes and when they come forward.
-        float reach = Mix(24f, 40f, run) * walk * small * m.Way * Math.Clamp(m.Speed / 2.4f, 0, 1), wide = 2f + 1f * breath * still + 6f * run + 4f * m.Land;
+        float reach = Mix(24f, 40f, run) * walk * small * m.Way * Math.Clamp(m.Speed / 2.4f, 0, 1), wide = 2f + 1f * breath * still + 6f * run + 4f * m.Land + 0.7f * pass;
         float back = -3f * still + 10f * run + 14f * up;
         p.ArmL = Unity.Euler(back + reach * late, 10f * run, -wide - 1.5f * shift - 62f * down - 34f * top - 12f * up);
         p.ArmR = Unity.Euler(back - reach * late, -10f * run, wide - 1.5f * shift + 62f * down + 34f * top + 12f * up);
@@ -247,7 +247,7 @@ internal struct AvatarPose
                 p.EarL.X = p.EarR.X = 9f * Sin(t * 2f - 0.15f);
                 foreach (int s in (ReadOnlySpan<int>)[-1, 1])
                 {
-                    var pump = Vec3.Lerp(new Vec3(0.27f * s, 0.64f, 0.27f), new Vec3(0.41f * s, 1.12f, 0.10f), 0.5f + 0.5f * Sin(t - 0.04f) * s);
+                    var pump = Vec3.Lerp(new Vec3(0.27f * s, 0.64f, 0.27f), new Vec3(0.44f * s, 1.05f, 0.24f), 0.5f + 0.5f * Sin(t - 0.04f) * s);
                     var rolling = new Vec3(0.085f * s, 0.74f + 0.065f * MathF.Sin(roll + (s > 0 ? 0 : MathF.PI)), 0.355f + 0.045f * MathF.Cos(roll + (s > 0 ? 0 : MathF.PI)));
                     p.Reach(s < 0, Vec3.Lerp(pump, rolling, twist), 1, Vec3.Lerp(new Vec3(0.75f, -0.65f, -0.1f), new Vec3(1f, -0.5f, -0.2f), twist));
                 }
