@@ -214,7 +214,7 @@ def main(out: Path) -> int:
         own = own if own in CODES else "en"
         known = {c: {} if c == "en" else json.loads((qc.ROOT / "src" / "qcmp" / "lang" / f"{c}.json").read_text(encoding="utf-8")) for c in CODES}
         said = lambda c: all(s.text(i) == known[c].get(t, t) for i, t in ((CHANGE, "Change"), (REMOVE, "Uninstall"), (SUPPORT, "Support the creators: get the game on Steam"),
-                             (UNOFFICIAL, "Unofficial fan mod, not affiliated with or endorsed by the makers of Quadrillion Carrots.")))
+                             (UNOFFICIAL, "Unofficial fan mod, not affiliated with the makers of Quadrillion Carrots.")))
         check(said(own), f"starts in this PC's language, {own}")
         names = set()
         for i, c in enumerate(CODES):

@@ -146,7 +146,7 @@ internal static unsafe class Window
         Text(Change, Tr("Change"));
         Text(Remove, Tr("Uninstall"));
         Text(Support, Tr("Support the creators: get the game on Steam"));
-        Text(Unofficial, Tr("Unofficial fan mod, not affiliated with or endorsed by the makers of Quadrillion Carrots."));
+        Text(Unofficial, Tr("Unofficial fan mod, not affiliated with the makers of Quadrillion Carrots."));
         Text(Source, "GitHub");
         Text(Language, Spoken[Current].Name + " \u25BE");
         Refresh();
