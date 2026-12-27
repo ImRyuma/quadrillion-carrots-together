@@ -1,0 +1,198 @@
+"""The setup's window, driven and photographed on a desktop of its own: nothing shows up on the player's screen.
+
+    python harness/setupshot.py <folder for the pictures>
+"""
+import ctypes as C
+import ctypes.wintypes as W
+import hashlib
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image
+
+import qc
+
+u, g, k = C.WinDLL("user32", use_last_error=True), C.WinDLL("gdi32"), C.WinDLL("kernel32", use_last_error=True)
+for f, r, a in ((u.CreateDesktopW, W.HANDLE, [W.LPCWSTR, C.c_void_p, C.c_void_p, W.DWORD, W.DWORD, C.c_void_p]), (u.SetThreadDesktop, W.BOOL, [W.HANDLE]),
+                (u.GetDlgItem, W.HWND, [W.HWND, C.c_int]), (u.FindWindowExW, W.HWND, [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]), (u.PrintWindow, W.BOOL, [W.HWND, W.HDC, W.UINT]),
+                (u.GetWindowThreadProcessId, W.DWORD, [W.HWND, C.POINTER(W.DWORD)]), (u.SendMessageW, C.c_ssize_t, [W.HWND, W.UINT, C.c_size_t, C.c_void_p]),
+                (u.PostMessageW, W.BOOL, [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]), (u.IsWindowEnabled, W.BOOL, [W.HWND]), (u.GetClientRect, W.BOOL, [W.HWND, C.POINTER(W.RECT)]),
+                (g.CreateCompatibleDC, W.HDC, [W.HDC]), (g.CreateDIBSection, W.HANDLE, [W.HDC, C.c_void_p, W.UINT, C.POINTER(C.c_void_p), W.HANDLE, W.DWORD]),
+                (g.SelectObject, W.HANDLE, [W.HDC, W.HANDLE])):
+    f.restype, f.argtypes = r, a
+PRIMARY, REMOVE, STATUS, INSTALLED = 100, 101, 110, 112
+
+
+class Startup(C.Structure):
+    _fields_ = [("cb", W.DWORD), ("r", W.LPWSTR), ("desktop", W.LPWSTR), ("title", W.LPWSTR), ("n", W.DWORD * 8), ("w", W.WORD * 2), ("r2", C.c_void_p), ("h", W.HANDLE * 3)]
+
+
+class Info(C.Structure):
+    _fields_ = [("process", W.HANDLE), ("thread", W.HANDLE), ("pid", W.DWORD), ("tid", W.DWORD)]
+
+
+class Setup:
+    """One run of the setup; closes with the `with` block."""
+
+    def __init__(self, *args: str, lang: str = "en"):
+        os.environ["QCMP_LANG"] = lang
+        s, self.info = Startup(desktop="qcsetup"), Info()
+        s.cb = C.sizeof(s)
+        cmd = C.create_unicode_buffer(subprocess.list2cmdline([str(qc.SETUP), *args]))
+        if not k.CreateProcessW(None, cmd, None, None, False, 0, None, None, C.byref(s), C.byref(self.info)):
+            raise C.WinError(C.get_last_error())
+        self.window = self.wait(self._find, "its window")
+
+    def _find(self):
+        w, pid = None, W.DWORD()
+        while w := u.FindWindowExW(None, w, "QcmpSetup", None):
+            u.GetWindowThreadProcessId(w, C.byref(pid))
+            if pid.value == self.info.pid:
+                return w
+
+    @staticmethod
+    def wait(what, name: str, timeout: float = 20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if r := what():
+                return r
+            time.sleep(0.05)
+        raise TimeoutError(name)
+
+    def text(self, item: int) -> str:
+        b = C.create_unicode_buffer(2048)
+        u.SendMessageW(u.GetDlgItem(self.window, item), 0x0D, 2048, C.addressof(b))
+        return b.value
+
+    def enabled(self, item: int) -> bool:
+        return bool(u.IsWindowEnabled(u.GetDlgItem(self.window, item)))
+
+    def click(self, item: int) -> None:
+        u.PostMessageW(self.window, 0x111, item, 0)  # as the button tells it; BM_CLICK wants an active window
+
+    def picture(self, path: Path) -> None:
+        r = W.RECT()
+        u.GetClientRect(self.window, C.byref(r))
+        w, h, bits, head = r.right, r.bottom, C.c_void_p(), (C.c_int32 * 11)(40, r.right, -r.bottom, 1 | 32 << 16)
+        dc = g.CreateCompatibleDC(None)
+        g.SelectObject(dc, g.CreateDIBSection(None, head, 0, C.byref(bits), None, 0))
+        u.PrintWindow(self.window, dc, 1)
+        Image.frombuffer("RGB", (w, h), C.string_at(bits, w * h * 4), "raw", "BGRX", 0, 1).save(path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        u.PostMessageW(self.window, 0x10, 0, 0)
+        if k.WaitForSingleObject(self.info.process, 8000):
+            k.TerminateProcess(self.info.process, 9)
+            raise TimeoutError("the setup didn't close")
+
+
+class GitHub:
+    """A stand-in for the releases page: `version`, its zip, and what goes wrong with it."""
+
+    def __init__(self, version: str, zip_: bytes, slow: float = 0, wrong: bool = False):
+        me = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                sha = hashlib.sha256(b"else" if wrong else zip_).hexdigest()
+                body = zip_ if self.path == "/zip" else json.dumps({"tag_name": "v" + version, "assets": [
+                    {"name": "QCMP-mod.zip", "digest": "sha256:" + sha, "browser_download_url": me.url + "/zip"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                step = max(1, len(body) // 20)
+                try:
+                    for i in range(0, len(body), step):
+                        self.wfile.write(body[i:i + step])
+                        if self.path == "/zip" and slow:
+                            time.sleep(slow / 20)
+                except OSError:
+                    pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+NOWHERE = "http://127.0.0.1:9/"  # nothing listens there
+
+
+def main(out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
+    desktop = u.CreateDesktopW("qcsetup", None, None, 0, 0x10000000, None)
+    if not desktop or not u.SetThreadDesktop(desktop):
+        raise C.WinError(C.get_last_error())
+    game = Path(tempfile.mkdtemp(prefix="qcmp-window-")) / "Quadrillion Carrots"
+    game.mkdir()
+    (game / "Quadrillion_Carrots.exe").write_bytes(b"")
+    log = out / "setup-window.log"
+    log.unlink(missing_ok=True)
+    base = [f"/D={game}", "/noregistry", f"/log={log}"]
+    mine, newer, bad = qc.mod_version(), "9.8.7", 0
+    zip_ = qc.PACKAGE.read_bytes()
+    dll = game / "QCMP" / "qcmp.dll"
+
+    def check(ok, what):
+        nonlocal bad
+        bad += not ok
+        print("ok  " if ok else "FAIL", what, flush=True)
+
+    ready = lambda s: s.wait(lambda: s.enabled(PRIMARY), "the main button")
+    done = lambda s: s.wait(lambda: s.enabled(PRIMARY) and "Installing" not in s.text(STATUS) and "Downloading" not in s.text(STATUS) and s.text(STATUS), "the end")
+
+    with Setup(*base, f"/releases={NOWHERE}") as s:
+        ready(s)
+        check(s.text(PRIMARY) == f"Install version {mine}" and not s.enabled(REMOVE), "without internet: offers the version it contains")
+        s.picture(out / "1-install.png")
+        s.click(PRIMARY)
+        done(s)
+        check(s.text(STATUS).startswith("Done!") and dll.exists(), "installs it")
+        check(s.text(PRIMARY) == "Repair" and s.enabled(REMOVE), "then offers to repair or uninstall")
+        s.picture(out / "2-installed.png")
+        dll.write_bytes(b"broken")
+        s.click(PRIMARY)
+        s.wait(lambda: dll.stat().st_size > 1000 and s.enabled(PRIMARY), "the repair")
+        check(True, "repairs a broken file")
+
+    hub = GitHub(newer, zip_, slow=2.5)
+    with Setup(*base, f"/releases={hub.url}/latest", lang="fr") as s:
+        ready(s)
+        check(s.text(PRIMARY) == f"Mettre à jour vers la version {newer}", "finds a newer version on GitHub")
+        s.picture(out / "3-update-fr.png")
+        s.click(PRIMARY)
+        time.sleep(1.5)
+        s.picture(out / "4-downloading-fr.png")
+        s.wait(lambda: s.enabled(PRIMARY), "the update")
+        check(s.text(PRIMARY) == "Réparer" and newer in s.text(INSTALLED), "downloads and installs it")
+
+    hub = GitHub("9.9.9", zip_, wrong=True)
+    with Setup(*base, f"/releases={hub.url}/latest") as s:
+        ready(s)
+        s.click(PRIMARY)
+        done(s)
+        check("download failed" in s.text(STATUS) and newer in s.text(INSTALLED), "refuses a file that doesn't match its checksum")
+        s.picture(out / "5-failed.png")
+
+    for lang in ("ja", "de", "ru"):
+        with Setup(*base, f"/releases={NOWHERE}", lang=lang) as s:
+            ready(s)
+            s.picture(out / f"6-{lang}.png")
+    print("PASS" if not bad else f"{bad} FAILED")
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1])))

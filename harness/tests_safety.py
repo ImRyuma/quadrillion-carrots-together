@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import shutil
 import socket
 import tempfile
@@ -495,6 +496,14 @@ def test_setup(keep: bool = False) -> bool:
         ok &= _check(len(list(tmp.glob("version.dll.*.qcmp-old"))) == 1, "the file in use is moved aside")
         k32.FreeLibrary(ctypes.c_void_p(held))
         ok &= _check(_setup(*base, log=log) == 0 and not list(tmp.glob("*.qcmp-old")), "the next run removes it")
+
+        # Updates from GitHub: a newer version is fetched, a damaged download changes nothing, without internet the setup's own is installed.
+        import setupshot
+        zip_, version = qc.PACKAGE.read_bytes(), lambda: json.loads((tmp / "QCMP" / qc.INSTALL_MANIFEST).read_text())["version"]
+        at = lambda hub: f"/releases={hub.url}/latest"
+        ok &= _check(_setup(*base, "/update", at(setupshot.GitHub("9.8.7", zip_)), log=log) == 0 and version() == "9.8.7", "/update installs the newest release")
+        ok &= _check(_setup(*base, "/update", at(setupshot.GitHub("9.9.9", zip_, wrong=True)), log=log) != 0 and version() == "9.8.7", "a download with another checksum is refused")
+        ok &= _check(_setup(*base, "/update", f"/releases={setupshot.NOWHERE}", log=log) == 0 and version() == qc.mod_version(), "without internet, the version in the setup")
 
         # Player data the mod made while playing stays; everything else goes.
         (tmp / "QCMP" / "client-save" / "Game").mkdir(parents=True)

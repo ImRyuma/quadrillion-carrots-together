@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.IO.Compression;
 using Microsoft.Win32;
 
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -12,9 +13,11 @@ namespace QcmpSetup;
 
 /// <summary>
 /// QCMP-Setup.exe: installs, updates and uninstalls the Quadrillion Carrots multiplayer mod.
-///   QCMP-Setup.exe                      ask, find the game through Steam, install / update / uninstall
+///   QCMP-Setup.exe                      a window (Window.cs) to install, update, repair or uninstall
 ///   QCMP-Setup.exe /uninstall           uninstall (what Windows' "Installed apps" runs)
 ///   /S                                  silent: no questions, no message boxes (exit code 0 = done)
+///   /update                             with /S: install the newest version from GitHub if it's newer than this setup's
+///   /releases=<url>                     where to look for it (tests)
 ///   /D=&lt;game folder&gt;                    the folder with Quadrillion_Carrots.exe (skips the Steam lookup)
 ///   /noregistry                         don't touch the "Installed apps" entry (tests)
 ///   /log=&lt;file&gt;                         write what happened to a file
@@ -24,19 +27,19 @@ namespace QcmpSetup;
 internal static unsafe class Program
 {
     private const string AppId = "5152560";
-    private const string ExeName = "Quadrillion_Carrots.exe";
-    private const string Title = "Quadrillion Carrots Together";
+    public const string ExeName = "Quadrillion_Carrots.exe";
+    public const string Title = "Quadrillion Carrots Together";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\QCMP";
     private const string Manifest = @"QCMP\install-manifest.json";
     private const string DevManifest = @"QCMP\deploy-manifest.json"; // python harness/qc.py deploy
     // Player data the mod keeps in QCMP: never deleted by an uninstall.
     private static readonly string[] PlayerData = ["client-save", "qcmp-inventory", "qcmp-player-id.txt"];
 
-    private static bool _silent, _noRegistry;
+    private static bool _silent, _noRegistry, _update;
     private static readonly StringBuilder LogText = new();
     private static string? _logPath;
 
-    private static string Version =>
+    public static string Version =>
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     [STAThread]
@@ -50,6 +53,8 @@ internal static unsafe class Program
             if (l is "/s" or "-s" or "/silent") _silent = true;
             else if (l is "/uninstall" or "-uninstall" or "/u") uninstall = true;
             else if (l is "/noregistry") _noRegistry = true;
+            else if (l is "/update") _update = true;
+            else if (l.StartsWith("/releases=")) Release.Url = a[10..].Trim('"');
             else if (l.StartsWith("/d=")) dir = a[3..].Trim('"');
             else if (l.StartsWith("/log=")) _logPath = a[5..].Trim('"');
         }
@@ -58,17 +63,9 @@ internal static unsafe class Program
         {
             return Run(uninstall, dir, args);
         }
-        catch (UnauthorizedAccessException e)
-        {
-            return Fail(Trf($"Windows didn't let the setup write to the game folder ({e.Message}).\n\nRight-click QCMP-Setup.exe and choose \"Run as administrator\". If you already did, restart the PC and run the setup before opening the game."));
-        }
-        catch (IOException e)
-        {
-            return Fail(Trf($"A file is in use or can't be written: {e.Message}\n\nClose the game (and Steam's \"Verify files\", if running) and try again."));
-        }
         catch (Exception e)
         {
-            return Fail(Trf($"Something went wrong: {e}"));
+            return Fail(Explain(e));
         }
         finally
         {
@@ -76,33 +73,29 @@ internal static unsafe class Program
         }
     }
 
+    /// <summary>What went wrong, for the player.</summary>
+    public static string Explain(Exception e) => e switch
+    {
+        UnauthorizedAccessException => Trf($"Windows didn't let the setup write to the game folder ({e.Message}).\n\nRight-click QCMP-Setup.exe and choose \"Run as administrator\". If you already did, restart the PC and run the setup before opening the game."),
+        DownloadFailed => Tr("The download failed. Check your internet connection and try again."),
+        IOException => Trf($"A file is in use or can't be written: {e.Message}\n\nClose the game (and Steam's \"Verify files\", if running) and try again."),
+        _ => Trf($"Something went wrong: {e}"),
+    };
+
     private static int Run(bool uninstall, string? dir, string[] args)
     {
         Log($"QCMP setup {Version}, {(uninstall ? "uninstall" : "install")}, args: {string.Join(' ', args)}");
         if (args.Any(a => a.Equals("/find", StringComparison.OrdinalIgnoreCase)))
             return FindGame() is string found ? Done("game: " + found) : Fail("game not found"); // tests: the Steam lookup only
-        dir ??= uninstall ? InstalledDir() ?? FindGame() : FindGame();
-        if (uninstall && dir != null && !Directory.Exists(dir))
-        {
-            if (!_noRegistry) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
-            return Done("the game folder is gone, and the mod with it");
-        }
-        // Without the game, what it leaves behind (Steam only removes its own files) can still be cleaned up.
-        if (dir == null || !File.Exists(Path.Combine(dir, ExeName)) && !(uninstall && File.Exists(Path.Combine(dir, Manifest))))
-        {
-            if (_silent) return Fail(dir == null ? "Quadrillion Carrots not found (pass /D=<game folder>)" : $"no {ExeName} in {dir}");
-            Ask(Tr("The setup couldn't find Quadrillion Carrots through Steam.\n\nPick the game folder (the one with Quadrillion_Carrots.exe). In Steam: right-click the game > Manage > Browse local files."), MB_OK | MB_ICONINFORMATION);
-            dir = PickFolder();
-            if (dir == null) return Cancelled();
-            if (!File.Exists(Path.Combine(dir, ExeName))) return Fail(Trf($"There's no {ExeName} in\n{dir}"));
-        }
-        dir = RealCase(Path.GetFullPath(dir));
-        Log("game folder: " + dir);
+        var self = Environment.ProcessPath!;
+        bool window = !_silent && !uninstall;
+        dir ??= window && InstalledDir() is string there && File.Exists(Path.Combine(there, ExeName)) ? there
+            : uninstall ? InstalledDir() ?? FindGame() : FindGame();
+        if (dir != null && Directory.Exists(dir)) dir = RealCase(Path.GetFullPath(dir));
 
         // Running from the copy inside the game folder (Installed apps > Uninstall): work from a temporary copy,
         // so the QCMP folder can go.
-        var self = Environment.ProcessPath!;
-        if (self.StartsWith(Path.Combine(dir, "QCMP") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (dir != null && self.StartsWith(Path.Combine(dir, "QCMP") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
             var tmp = Path.Combine(Path.GetTempPath(), $"QCMP-Setup-{Guid.NewGuid():N}.exe");
             File.Copy(self, tmp);
@@ -111,45 +104,69 @@ internal static unsafe class Program
             if (_silent) { p.WaitForExit(); return p.ExitCode; }
             return 0;
         }
-        bool cleanupSelf = args.Any(a => a.Equals("/cleanup", StringComparison.OrdinalIgnoreCase));
-
-        bool installed = File.Exists(Path.Combine(dir, Manifest)) || File.Exists(Path.Combine(dir, "QCMP", "qcmp.dll"));
-        if (!_silent)
-        {
-            if (uninstall)
-            {
-                if (Ask(Trf($"Remove {Title} from\n{dir}?\n\nThe game and your saves are not touched."), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
-                    return Cancelled();
-            }
-            else if (installed)
-            {
-                var r = Ask(Trf($"{Title} is already installed in\n{dir}\n\nYes: install version {Version} (your settings are kept)\nNo: uninstall it\nCancel: do nothing"),
-                    MB_YESNOCANCEL | MB_ICONQUESTION);
-                if (r == IDCANCEL) return Cancelled();
-                uninstall = r == IDNO;
-            }
-            else if (Ask(Trf($"Install {Title} {Version} into\n{dir}?\n\nNothing of the game itself is changed; the setup can remove the mod again."),
-                         MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
-                return Cancelled();
-        }
-
-        while (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)).Length > 0)
-        {
-            if (_silent) return Fail("Quadrillion Carrots is running: close it first");
-            if (Ask(Tr("Quadrillion Carrots is running. Close the game, then press Retry."), MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY)
-                return Cancelled();
-        }
-
-        RemoveOldFiles(dir);
-        int rc = uninstall ? Uninstall(dir) : Install(dir, self);
-        if (cleanupSelf) DeleteLater(self);
+        int rc = window ? Window.Show(dir) : uninstall ? RunUninstall(dir) : RunInstall(dir);
+        if (args.Any(a => a.Equals("/cleanup", StringComparison.OrdinalIgnoreCase))) DeleteLater(self);
         return rc;
     }
 
+    private static int RunInstall(string? dir)
+    {
+        if (dir == null || !File.Exists(Path.Combine(dir, ExeName)))
+            return Fail(dir == null ? "Quadrillion Carrots not found (pass /D=<game folder>)" : $"no {ExeName} in {dir}");
+        if (!GameClosed(dir)) return Fail("Quadrillion Carrots is running: close it first");
+        var package = Bundled();
+        if (_update && Release.Look().GetAwaiter().GetResult() is { } newest && Release.Newer(newest.Version, package.Version))
+            package = Release.Download(newest, _ => { }).GetAwaiter().GetResult();
+        Install(dir, package);
+        return 0;
+    }
+
+    private static int RunUninstall(string? dir)
+    {
+        if (dir != null && !Directory.Exists(dir))
+        {
+            if (!_noRegistry) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
+            return Done("the game folder is gone, and the mod with it");
+        }
+        // Without the game, what it leaves behind (Steam only removes its own files) can still be cleaned up.
+        if (dir == null || !File.Exists(Path.Combine(dir, ExeName)) && !File.Exists(Path.Combine(dir, Manifest)))
+            return Fail(dir == null ? Tr("The game wasn't found. Choose the folder with Quadrillion_Carrots.exe.") : Trf($"There's no {ExeName} in\n{dir}"));
+        if (!_silent && !AskUninstall(0, dir) || !GameClosed(dir)) return _silent ? Fail("Quadrillion Carrots is running: close it first") : Cancelled();
+        var said = Uninstall(dir);
+        if (!_silent) Ask(0, said, MB_OK | MB_ICONINFORMATION);
+        return 0;
+    }
+
+    public static bool AskUninstall(nint owner, string dir) =>
+        Ask(owner, Trf($"Remove {Title} from\n{dir}?\n\nThe game and your saves are not touched."), MB_OKCANCEL | MB_ICONQUESTION) == IDOK;
+
+    /// <summary>Asks to close the game while it runs from this folder (silent: only looks).</summary>
+    public static bool GameClosed(string dir, nint owner = 0)
+    {
+        bool Here(Process p)
+        {
+            try { return p.MainModule is not { } m || Path.GetFullPath(m.FileName).Equals(Path.GetFullPath(Path.Combine(dir, ExeName)), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception) { return !p.HasExited; } // Windows won't tell: better to ask once too often
+        }
+        while (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)).Any(Here))
+            if (_silent || Ask(owner, Tr("Quadrillion Carrots is running. Close the game, then press Retry."), MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY)
+                return false;
+        return true;
+    }
+
+    /// <summary>The version of the mod in this folder; null when it isn't there, "" when it's unknown (copied by hand).</summary>
+    public static string? InstalledVersion(string dir) => File.Exists(Path.Combine(dir, "QCMP", "qcmp.dll")) ? LoadManifest(dir).Version : null;
+
+    /// <summary>The version inside this setup: works without internet.</summary>
+    public static Package Bundled() => new(Version, Resource("QCMP-mod.zip"));
+
     // ---------------------------------------------------------------- install
 
-    private static int Install(string dir, string self)
+    public static void Install(string dir, Package package)
     {
+        Log("game folder: " + dir);
+        RemoveOldFiles(dir);
+        var self = Environment.ProcessPath!;
         var m = LoadManifest(dir);
         var qdir = Path.Combine(dir, "QCMP");
         Directory.CreateDirectory(qdir);
@@ -174,13 +191,23 @@ internal static unsafe class Program
             Log("installed " + rel);
         }
 
-        Place("version.dll", Resource("version.dll"));
-        Place(@"QCMP\qcmp.dll", Resource("qcmp.dll"));
-        Place(@"QCMP\README.txt", Resource("INSTALL.txt"));
+        string template = "";
+        using (var zip = new ZipArchive(new MemoryStream(package.Zip)))
+            foreach (var e in zip.Entries)
+            {
+                var rel = e.FullName == "QCMP-INSTALL.txt" ? @"QCMP\README.txt" : e.FullName.Replace('/', '\\');
+                if (rel.EndsWith('\\')) continue;
+                if (rel != "version.dll" && !rel.StartsWith(@"QCMP\") || rel.Split('\\').Any(p => p is "" or "." or "..") || rel.Contains(':'))
+                    throw new InvalidDataException("unexpected file in the mod: " + e.FullName);
+                using var from = e.Open();
+                var data = new MemoryStream();
+                from.CopyTo(data);
+                if (rel == @"QCMP\qcmp.ini") template = Encoding.UTF8.GetString(data.ToArray());
+                else Place(rel, data.ToArray());
+            }
 
         // Settings: a new file, the player's own file as it is, or an old-format one upgraded (keeping their choices).
         var ini = Path.Combine(qdir, "qcmp.ini");
-        var template = Encoding.UTF8.GetString(Resource("qcmp.ini"));
         if (!File.Exists(ini))
         {
             WriteAtomic(ini, Encoding.UTF8.GetBytes(template));
@@ -210,20 +237,19 @@ internal static unsafe class Program
             catch (IOException e) when (File.Exists(setupCopy)) { Log("kept the old QCMP-Setup.exe (in use): " + e.Message); }
             m.Created.Add(@"QCMP\QCMP-Setup.exe");
         }
-        m.Version = Version;
+        m.Version = package.Version;
         SaveManifest(dir, m);
-        if (!_noRegistry) Register(dir, setupCopy);
-        Log("installed " + Version);
-        if (!_silent)
-            Ask(Trf($"{Title} {Version} is installed.\n\nStart Quadrillion Carrots through Steam: press Multiplayer in the main menu or in the pause menu (Esc).\n\nTo remove it, run this setup again or use Windows' Installed apps."),
-                MB_OK | MB_ICONINFORMATION);
-        return 0;
+        if (!_noRegistry) Register(dir, setupCopy, package.Version);
+        Log("installed " + package.Version);
     }
 
     // ---------------------------------------------------------------- uninstall
 
-    private static int Uninstall(string dir)
+    /// <summary>Gives what to tell the player.</summary>
+    public static string Uninstall(string dir)
     {
+        Log("game folder: " + dir);
+        RemoveOldFiles(dir);
         var m = LoadManifest(dir);
         var proxy = Path.Combine(dir, "version.dll");
         bool othersProxy = File.Exists(proxy) && !LooksLikeOurProxy(proxy);
@@ -263,11 +289,9 @@ internal static unsafe class Program
         else if (Directory.Exists(qdir) && !kept) Directory.Delete(qdir);
         if (!_noRegistry) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         Log("uninstalled" + (kept ? "; kept player data in QCMP" : ""));
-        if (!_silent)
-            Ask(Trf($"{Title} is removed.") + (kept
-                    ? "\n\n" + Tr("The QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id, the mods you put in QCMP\\mods); delete it if you don't need it.")
-                    : ""), MB_OK | MB_ICONINFORMATION);
-        return 0;
+        return Trf($"{Title} is removed.") + (kept
+            ? "\n\n" + Tr("The QCMP folder still holds your multiplayer data (friends' worlds you played in, your player id, the mods you put in QCMP\\mods); delete it if you don't need it.")
+            : "");
     }
 
     /// <summary>Our proxy exports qcmp's loader string; another mod's version.dll won't have it.</summary>
@@ -426,14 +450,14 @@ internal static unsafe class Program
 
     // ---------------------------------------------------------------- registry, files
 
-    private static void Register(string dir, string setup)
+    private static void Register(string dir, string setup, string version)
     {
         using var k = Registry.CurrentUser.CreateSubKey(UninstallKey);
         k.SetValue("DisplayName", Title);
-        k.SetValue("DisplayVersion", Version);
+        k.SetValue("DisplayVersion", version);
         k.SetValue("Publisher", "ImRyuma");
         k.SetValue("InstallLocation", dir);
-        k.SetValue("DisplayIcon", Path.Combine(dir, ExeName));
+        k.SetValue("DisplayIcon", setup);
         k.SetValue("UninstallString", $"\"{setup}\" /uninstall");
         k.SetValue("QuietUninstallString", $"\"{setup}\" /uninstall /S");
         k.SetValue("NoModify", 1, RegistryValueKind.DWord);
@@ -442,7 +466,7 @@ internal static unsafe class Program
         Log("registered in Installed apps");
     }
 
-    private static byte[] Resource(string name)
+    public static byte[] Resource(string name)
     {
         using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name) ?? throw new InvalidOperationException("setup is missing " + name);
         var ms = new MemoryStream();
@@ -513,12 +537,12 @@ internal static unsafe class Program
 
     // ---------------------------------------------------------------- UI
 
-    private static void Log(string msg) => LogText.AppendLine($"{DateTime.Now:HH:mm:ss} {msg}");
+    public static void Log(string msg) { lock (LogText) LogText.AppendLine($"{DateTime.Now:HH:mm:ss} {msg}"); }
 
     private static int Fail(string msg)
     {
         Log("ERROR: " + msg);
-        if (!_silent) Ask(msg, MB_OK | MB_ICONERROR);
+        if (!_silent) Ask(0, msg, MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -534,47 +558,11 @@ internal static unsafe class Program
         return 2;
     }
 
-    private const uint MB_OK = 0, MB_OKCANCEL = 1, MB_YESNOCANCEL = 3, MB_RETRYCANCEL = 5,
+    public const uint MB_OK = 0, MB_OKCANCEL = 1, MB_RETRYCANCEL = 5,
         MB_ICONERROR = 0x10, MB_ICONQUESTION = 0x20, MB_ICONWARNING = 0x30, MB_ICONINFORMATION = 0x40, MB_SETFOREGROUND = 0x10000;
-    private const int IDOK = 1, IDCANCEL = 2, IDRETRY = 4, IDYES = 6, IDNO = 7;
+    private const int IDOK = 1, IDRETRY = 4;
 
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int MessageBoxW(nint hwnd, string text, string caption, uint type);
 
-    private static int Ask(string text, uint type) => MessageBoxW(0, text, Title, type | MB_SETFOREGROUND);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BrowseInfo
-    {
-        public nint Owner, Root, DisplayName, Title;
-        public uint Flags;
-        public nint Callback, Param;
-        public int Image;
-    }
-
-    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern nint SHBrowseForFolderW(ref BrowseInfo bi);
-    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern int SHGetPathFromIDListW(nint pidl, char* path);
-    [DllImport("ole32")] private static extern void CoTaskMemFree(nint p);
-    [DllImport("ole32")] private static extern int CoInitializeEx(nint reserved, uint coinit);
-
-    private static unsafe string? PickFolder()
-    {
-        CoInitializeEx(0, 2); // apartment threaded, for the shell dialog
-        var title = Marshal.StringToHGlobalUni(Tr("Pick the Quadrillion Carrots folder (with Quadrillion_Carrots.exe)"));
-        var display = Marshal.AllocHGlobal(520 * 2);
-        try
-        {
-            var bi = new BrowseInfo { Title = title, DisplayName = display, Flags = 0x1 | 0x40 /* return dirs, new dialog */ };
-            var pidl = SHBrowseForFolderW(ref bi);
-            if (pidl == 0) return null;
-            var buf = stackalloc char[1024];
-            var ok = SHGetPathFromIDListW(pidl, buf) != 0;
-            CoTaskMemFree(pidl);
-            return ok ? new string(buf) : null;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(title);
-            Marshal.FreeHGlobal(display);
-        }
-    }
+    public static int Ask(nint owner, string text, uint type) => MessageBoxW(owner, text, Title, type | MB_SETFOREGROUND);
 }

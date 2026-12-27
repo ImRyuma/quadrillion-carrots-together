@@ -49,7 +49,7 @@ def interpolated(code: str, i: int) -> str:
 
 def texts() -> list[str]:
     found: dict[str, None] = {}
-    files = {p: p.read_text(encoding="utf-8-sig") for p in [*sorted((SRC / "qcmp").glob("*.cs")), SRC / "installer" / "Program.cs"]}
+    files = {p: p.read_text(encoding="utf-8-sig") for p in [*sorted((SRC / "qcmp").glob("*.cs")), *sorted((SRC / "installer").glob("*.cs"))]}
     for code in files.values():
         spots = [(m.start(), unescape(m.group(1))) for m in re.finditer(r"\bTr\(" + LITERAL, code)]
         spots += [(m.start(), interpolated(code, m.end())) for m in re.finditer(r'\bTrf\(\$"', code)]

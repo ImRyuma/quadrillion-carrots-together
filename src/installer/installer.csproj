@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- QCMP-Setup.exe: one self-contained exe that installs, updates and uninstalls the mod. Build after qcmp and the
-       proxy (python harness/qc.py build): it embeds build\version.dll, build\qcmp\qcmp.dll and the dist files. -->
+       proxy (python harness/qc.py build): it embeds build\QCMP-mod.zip, the version it installs without internet. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>WinExe</OutputType>
@@ -15,6 +15,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <OptimizationPreference>Size</OptimizationPreference>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\logo.ico</ApplicationIcon>
     <Product>Quadrillion Carrots Together</Product>
     <Description>Quadrillion Carrots Together setup</Description>
   </PropertyGroup>
@@ -23,9 +24,7 @@
     <EmbeddedResource Include="..\qcmp\lang\*.json" LogicalName="lang.%(Filename).json" WithCulture="false" />
     <Using Include="Qcmp.Lang" Static="true" />
     <Using Include="Qcmp" />
-    <EmbeddedResource Include="..\..\build\version.dll" LogicalName="version.dll" />
-    <EmbeddedResource Include="..\..\build\qcmp\qcmp.dll" LogicalName="qcmp.dll" />
-    <EmbeddedResource Include="..\..\dist\qcmp.ini" LogicalName="qcmp.ini" />
-    <EmbeddedResource Include="..\..\dist\INSTALL.txt" LogicalName="INSTALL.txt" />
+    <EmbeddedResource Include="..\..\build\QCMP-mod.zip" LogicalName="QCMP-mod.zip" />
+    <EmbeddedResource Include="..\..\assets\setup\*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

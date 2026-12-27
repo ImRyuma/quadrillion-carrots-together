@@ -69,7 +69,7 @@ def build() -> None:
     subprocess.run(["cmd", "/c", str(ROOT / "src" / "proxy" / "build.cmd")], check=True, env=env)
     subprocess.run([str(DOTNET), "publish", str(ROOT / "src" / "qcmp" / "qcmp.csproj"), "-c", "Release",
                     "-o", str(BUILD / "qcmp"), "--nologo", "-v", "q"], check=True, env=env)
-    # The setup embeds the two dlls above, so it comes last.
+    mod_zip()  # the setup embeds it, so the setup comes last
     subprocess.run([str(DOTNET), "publish", str(ROOT / "src" / "installer" / "installer.csproj"), "-c", "Release",
                     "-o", str(BUILD / "installer"), "--nologo", "-v", "q"], check=True, env=env)
     shutil.copy2(BUILD / "installer" / "QCMP-Setup.exe", SETUP)
@@ -169,8 +169,9 @@ SETUP = BUILD / "QCMP-Setup.exe"
 INSTALL_MANIFEST = "install-manifest.json"  # written by QCMP-Setup.exe
 
 
-def package() -> Path:
-    """The zip players install by hand: version.dll, QCMP\\qcmp.dll, QCMP\\qcmp.ini and INSTALL.txt."""
+def mod_zip() -> Path:
+    """What the setup installs and downloads, and what players can install by hand: version.dll, QCMP\\qcmp.dll,
+    QCMP\\qcmp.ini and INSTALL.txt."""
     import zipfile
     files = {"version.dll": BUILD / "version.dll", "QCMP/qcmp.dll": BUILD / "qcmp" / "qcmp.dll",
              "QCMP/qcmp.ini": ROOT / "dist" / "qcmp.ini", "QCMP-INSTALL.txt": ROOT / "dist" / "INSTALL.txt"}
@@ -185,6 +186,13 @@ def package() -> Path:
             else:
                 z.write(src, name)
         z.comment = f"QCMP {mod_version()}".encode()
+    return PACKAGE
+
+
+def package() -> Path:
+    """The files of a release: the mod's zip (the setup looks for it by this name), the setup, and the setup in a zip."""
+    import zipfile
+    mod_zip()
     print(f"package: {PACKAGE} ({PACKAGE.stat().st_size // 1024} KB)")
     if SETUP.exists():
         print(f"setup:   {SETUP} ({SETUP.stat().st_size // 1024} KB, mod {mod_version()})")

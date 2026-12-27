@@ -10,7 +10,8 @@ namespace Qcmp;
 /// to the host. Catching one (it's dead and someone picks it up) removes it for everyone; only the catcher gets it.
 /// The game places new creatures at random, so a connected client places none of its own: it creates the host's
 /// creatures, under the host's ids, as the host streams them. The host runs the creatures near every player, and each
-/// one reacts to the player closest to it.
+/// one reacts to the player closest to it. Whoever digs one up gets the game's jump scare, on their own screen only;
+/// the others hear it scream where it stands.
 /// </summary>
 internal static unsafe partial class Sync
 {
@@ -27,6 +28,11 @@ internal static unsafe partial class Sync
     public static long CreaturesSpawnedFromHost, CreatureSpawnsSkipped;
     private static nint _mandraUpdateOrig, _mandraLateUpdateOrig, _mandraDamageOrig, _mandraDamage1Orig, _mandraDamage2;
     private static int _wsMandragorasOff, _wsMandragoraSpawnsOff, _mandraAnimatorOff, _mandraAgentOff, _mandraCollectedOff;
+    private static nint _screamerOrig, _creatureAudioPlay;
+    private static int _mandraWakeSoundOff, _mandraDiscoveredOff;
+    private static bool _dugUpElsewhere;                                // host: the creature being hit wakes up because of another player
+    private static readonly Dictionary<string, float> _dugUpHere = new(); // client: when the player here woke it up
+    public static int ScreamersShown;
     private static float _nextCreatureStream;
     public static long CreaturePosesApplied, CreatureHitsForwarded;
 
@@ -37,6 +43,11 @@ internal static unsafe partial class Sync
         _mandraAnimatorOff = Il2Cpp.FieldOffset(_mandragoraClass, "Animator");
         _mandraAgentOff = Il2Cpp.FieldOffset(_mandragoraClass, "Agent");
         _mandraCollectedOff = Il2Cpp.FieldOffset(_mandragoraClass, "_collected");
+        _mandraWakeSoundOff = Il2Cpp.FieldOffset(_mandragoraClass, "WakeUpSource");
+        _mandraDiscoveredOff = Il2Cpp.FieldOffset(_mandragoraClass, "<IsDiscoveredOnMap>k__BackingField");
+        _creatureAudioPlay = Il2Cpp.Method(Il2Cpp.Class("UnityEngine.AudioModule", "UnityEngine", "AudioSource"), "Play", 0);
+        _screamerOrig = Hooks.Install(Il2Cpp.Method(Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots", "MandragoraScreamer"), "Play", 1),
+            (nint)(delegate* unmanaged<nint, nint, nint, void>)&ScreamerHook, "MandragoraScreamer.Play");
         _spawnMandragora = Il2Cpp.Method(_worldServiceClass, "SpawnMandragora", 3);
         _closestSpawnArea = Il2Cpp.Method(_worldServiceClass, "GetClosestSpawnArea", 1);
         _spawnMandragorasOrig = Hooks.Install(Il2Cpp.Method(_worldServiceClass, "SpawnMandragoras", 0),
@@ -177,6 +188,21 @@ internal static unsafe partial class Sync
         }
     }
 
+    /// <summary>Host: brings up a creature another player hit and that this game doesn't have out yet.</summary>
+    private static nint ActivateById(string id)
+    {
+        var world = Il2Cpp.Invoke(_gameGetWorld, 0);
+        if (_net is not { IsHost: true } || world == 0) return 0;
+        foreach (var (key, spawn) in DictEntries(*(nint*)(world + _wsMandragoraSpawnsOff)))
+        {
+            if (Il2Cpp.ReadString(key) != id) continue;
+            SpawnActorOff(spawn);
+            var save = *(nint*)(spawn + _spawnStateOff);
+            return save == 0 || *(byte*)(save + _mandraSaveRemovedOff) != 0 ? 0 : Il2Cpp.Invoke(_activateMandragora, world, spawn);
+        }
+        return 0;
+    }
+
     private static bool InField(nint field, Vec3 at) =>
         field != 0 && Unity.Alive(field) && Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_fieldContains, field, (nint)(&at))) != 0;
 
@@ -213,15 +239,32 @@ internal static unsafe partial class Sync
         ((delegate* unmanaged<nint, nint, void>)_mandraLateUpdateOrig)(self, method);
     }
 
-    /// <summary>The host owns this creature's health: the hit is sent there instead of applied here.</summary>
+    /// <summary>The jump scare is for the player who dug the creature up, not for the host that runs it.</summary>
+    [UnmanagedCallersOnly]
+    private static void ScreamerHook(nint self, nint mandragora, nint method)
+    {
+        if (_dugUpElsewhere) return;
+        ScreamersShown++;
+        ((delegate* unmanaged<nint, nint, nint, void>)_screamerOrig)(self, mandragora, method);
+    }
+
+    private static bool DugUpHere(string id) => _dugUpHere.TryGetValue(id, out var at) && Unity.RealTime - at < 5f;
+
+    /// <summary>
+    /// The host owns this creature's health: the hit is sent there instead of applied here. Except that a hit on a sleeping
+    /// one also runs here: it hurts nothing, and does what the game does for the player who digs one up (jump scare,
+    /// scream, map). From then on the creature follows the host's as before.
+    /// </summary>
     private static bool HitSentToHost(nint self, float damage, byte lethal)
     {
         try
         {
-            if (_applyingRemote || !IsMandraPuppet(self) || LiveMandragoras().FirstOrDefault(kv => kv.Value == self).Key is not string id) return false;
+            if (_net == null || _net.IsHost || _applyingRemote || LiveMandragoras().FirstOrDefault(kv => kv.Value == self).Key is not string id) return false;
             Send(EvMandraDamage, w => { w.Write(id); w.Write(damage); w.Write(lethal); });
             CreatureHitsForwarded++;
-            return true;
+            if (*(byte*)(self + _mandraSleepingOff) == 0 || DugUpHere(id)) return true;
+            _dugUpHere[id] = Unity.RealTime;
+            return false;
         }
         catch (Exception e) { Log.Error("Mandragora.ReceiveDamage hook", e); return false; }
     }
@@ -276,6 +319,12 @@ internal static unsafe partial class Sync
             if (Unity.Alive(value) && !Listed(res, key)) res.Add((key, value));
         }
         return res;
+    }
+
+    private static bool IsLive(List<(nint id, nint m)> creatures, nint m)
+    {
+        foreach (var c in creatures) if (c.m == m) return true;
+        return false;
     }
 
     private static bool Listed(List<(nint id, nint m)> creatures, nint id)
@@ -355,8 +404,9 @@ internal static unsafe partial class Sync
         }
         foreach (var (m, p) in MandraPuppets) // removing the current one while walking is allowed
         {
-            // Pinned while puppeted, so the pointer can't go stale across a world reload.
-            if (Il2Cpp.Target(p.Handle) != m || !Unity.Alive(m)) { MandraPuppets.Remove(m); Il2Cpp.Free(p.Handle); continue; }
+            // Pinned while puppeted, so the pointer can't go stale across a world reload. The game keeps the ones it lets
+            // go of and uses them again for others: those start afresh.
+            if (!IsLive(live, m)) { MandraPuppets.Remove(m); Il2Cpp.Free(p.Handle); continue; }
             if (!p.Puppeted || !p.HasTarget) continue;
             var t = Unity.ComponentTransform(m);
             var cur = Unity.GetPosition(t);
@@ -439,6 +489,11 @@ internal static unsafe partial class Sync
                 if (agent != 0 && Unity.Alive(agent)) { byte off = 0; Il2Cpp.Invoke(_behaviourSetEnabled, agent, (nint)(&off)); }
             }
             p.Target = pos; p.TargetRot = q; p.HasTarget = true;
+            if ((flags & 1) == 0 && *(byte*)(m + _mandraSleepingOff) != 0 && !DugUpHere(id)) // someone else dug it up
+            {
+                *(byte*)(m + _mandraDiscoveredOff) = 1;
+                if ((flags & 2) == 0 && *(nint*)(m + _mandraWakeSoundOff) is not 0 and var scream && Unity.Alive(scream)) Il2Cpp.Invoke(_creatureAudioPlay, scream);
+            }
             *(byte*)(m + _mandraSleepingOff) = (byte)(flags & 1);
             *(byte*)(m + _mandraDeadOff) = (byte)((flags >> 1) & 1); // dead ones can be caught here too
             var animator = *(nint*)(m + _mandraAnimatorOff);
@@ -463,7 +518,12 @@ internal static unsafe partial class Sync
                 float damage = r.ReadSingle();
                 byte lethal = r.ReadBoolean() ? (byte)1 : (byte)0;
                 var m = LiveMandragoras().FirstOrDefault(kv => kv.Key == id).Value;
-                if (m != 0 && !IsMandraPuppet(m)) Il2Cpp.Invoke(_mandraDamage2, m, (nint)(&damage), (nint)(&lethal));
+                if (m == 0) m = ActivateById(id);
+                if (m == 0 || _net is not { IsHost: true }) return true;
+                bool aimed = AimAtNearest(m); // it turns to the player who woke it
+                _dugUpElsewhere = true;
+                try { Il2Cpp.Invoke(_mandraDamage2, m, (nint)(&damage), (nint)(&lethal)); }
+                finally { _dugUpElsewhere = false; if (aimed) PlayerSeemsAt = null; }
                 return true;
             }
             case EvMandraCaught:
@@ -520,6 +580,7 @@ internal static unsafe partial class Sync
         w.WriteNumber("creature_spawns_skipped", CreatureSpawnsSkipped);
         w.WriteNumber("creatures_woken_for_others", CreaturesWokenForOthers);
         w.WriteNumber("creature_hits_forwarded", CreatureHitsForwarded);
+        w.WriteNumber("screamers_shown", ScreamersShown);
         w.WriteNumber("catches_announced", CatchesAnnounced);
         w.WriteNumber("catches_refused", CatchesRefused);
         w.WriteNumber("catches_given_back", CatchesGivenBack);

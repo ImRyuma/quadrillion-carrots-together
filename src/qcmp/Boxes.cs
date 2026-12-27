@@ -8,6 +8,8 @@ namespace Qcmp;
 /// give each one a network id (creator's player id in the top byte). Every box has one owner who simulates its physics
 /// and streams its pose; everyone else holds it kinematic and follows. Picking a box up makes you its owner. Only the
 /// owner may sell it, so a box thrown into a sell point is paid once.
+/// A robot that picks a box up only hides it, until the sale removes it. Robots work on the host, so the host becomes the
+/// box's owner and has it hidden everywhere; a robot leaves alone a box in another player's hands.
 /// </summary>
 internal static unsafe partial class Sync
 {
@@ -20,7 +22,8 @@ internal static unsafe partial class Sync
         public byte Owner;
         public nint Handle;
         public Vec3 Target; public Quat TargetRot; public bool HasTarget; public float TargetAt;
-        public Vec3 SentPos; public Quat SentRot; public float SentAt = -10f;
+        public Vec3 SentPos; public Quat SentRot; public float SentAt = -10f; public byte SentFlags;
+        public bool Held, Hidden; // someone else's: in their hands; inside a robot
     }
 
     private static readonly Dictionary<int, NetBox> NetBoxes = new();
@@ -28,7 +31,9 @@ internal static unsafe partial class Sync
     private static int _boxCounter;
     private static nint _spawnBoxAt, _despawnBox, _spawnBoxAtOrig, _despawnBoxOrig, _tryCarryBoxOrig, _trySellBoxOrig,
         _rbSetKinematic, _boxGetByField, _boxSetCarrots;
-    private static int _boxRigidbodyOff, _wsCarrotBoxesOff;
+    private const byte BoxHeld = 1, BoxInRobot = 2; // flags in the stream
+    private static nint _boxTargetableOrig, _boxTargetValidOrig, _boxRobotPickupOrig, _boxStopCarrying;
+    private static int _boxRigidbodyOff, _wsCarrotBoxesOff, _invCarriedBoxOff;
     public static long BoxesSpawnedRemotely, BoxPosesApplied, BoxSalesBlocked;
 
     private static void InitBoxes()
@@ -49,6 +54,14 @@ internal static unsafe partial class Sync
             (nint)(delegate* unmanaged<nint, nint, byte, nint, byte>)&TryCarryBoxHook, "Inventory.TryCarryBox");
         _completeSaleOrig = Hooks.Install(Il2Cpp.Method(_worldServiceClass, "CompleteSale", 1),
             (nint)(delegate* unmanaged<nint, nint, nint, byte>)&CompleteSaleHook, "WorldService.CompleteSale");
+        _invCarriedBoxOff = Il2Cpp.FieldOffset(_inventoryClass, "_carriedBox");
+        _boxStopCarrying = Il2Cpp.Method(_boxClass, "StopCarrying", 0);
+        _boxTargetableOrig = Hooks.Install(Il2Cpp.Method(_boxClass, "CanBeTargetedBy", 1),
+            (nint)(delegate* unmanaged<nint, nint, nint, byte>)&BoxTargetableHook, "CarrotBox.CanBeTargetedBy");
+        _boxTargetValidOrig = Hooks.Install(Il2Cpp.Method(_boxClass, "IsValidRobotTarget", 1),
+            (nint)(delegate* unmanaged<nint, nint, nint, byte>)&BoxTargetValidHook, "CarrotBox.IsValidRobotTarget");
+        _boxRobotPickupOrig = Hooks.Install(Il2Cpp.Method(_boxClass, "TryPickupByRobot", 1),
+            (nint)(delegate* unmanaged<nint, nint, nint, byte>)&BoxRobotPickupHook, "CarrotBox.TryPickupByRobot");
         _trySellBoxOrig = Hooks.Install(Il2Cpp.Method(Il2Cpp.Class(asm, ns, "SellPoint"), "TrySellBox", 1),
             (nint)(delegate* unmanaged<nint, nint, nint, byte>)&TrySellBoxHook, "SellPoint.TrySellBox");
     }
@@ -152,7 +165,7 @@ internal static unsafe partial class Sync
         var ok = ((delegate* unmanaged<nint, nint, byte, nint, byte>)_tryCarryBoxOrig)(self, box, animate, method);
         try
         {
-            if (ok != 0 && box != 0 && _net != null && !_applyingRemote && BoxByPtr.TryGetValue(box, out var nb) && nb.Owner != MyId)
+            if (ok != 0 && box != 0 && _net != null && !_applyingRemote && BoxByPtr.TryGetValue(box, out var nb))
             {
                 nb.Owner = MyId;
                 nb.HasTarget = false;
@@ -166,9 +179,65 @@ internal static unsafe partial class Sync
     private static void ClaimBox(NetBox nb, nint box)
     {
         int id = nb.Id, amount = *(int*)(box + _boxAmountOff);
-        byte me = MyId;
+        byte me = MyId, flags = BoxFlags(box);
         var fields = ByField(box);
-        Send(EvBoxOwner, w => { w.Write(id); w.Write(me); w.Write(amount); WriteInts(w, fields); });
+        Send(EvBoxOwner, w => { w.Write(id); w.Write(me); w.Write(amount); WriteInts(w, fields); w.Write(flags); });
+    }
+
+    /// <summary>A box a player carries stays visible in their hands; one a robot carries is turned off.</summary>
+    private static byte BoxFlags(nint box) =>
+        *(byte*)(box + _boxCarriedOff) == 0 ? (byte)0
+        : Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_goActiveSelf, Unity.ComponentGameObject(box))) != 0 ? BoxHeld : BoxInRobot;
+
+    /// <summary>What the owner says about a box of theirs.</summary>
+    private static void ApplyBoxFlags(NetBox nb, nint box, byte flags)
+    {
+        nb.Held = (flags & BoxHeld) != 0;
+        bool hidden = (flags & BoxInRobot) != 0;
+        if (hidden == nb.Hidden || !Unity.Alive(box)) return;
+        nb.Hidden = hidden;
+        Unity.SetActive(Unity.ComponentGameObject(box), !hidden);
+    }
+
+    /// <summary>Takes a box out of the hands of the player here, whatever the game thinks of it: a box that goes away while
+    /// the game still has it as the carried one leaves the player unable to pick up or put down anything.</summary>
+    private static void ReleaseFromHands(nint box)
+    {
+        var inv = Inventory();
+        if (inv == 0 || *(nint*)(inv + _invCarriedBoxOff) != box) return;
+        *(nint*)(inv + _invCarriedBoxOff) = 0;
+        Il2Cpp.Invoke(_boxStopCarrying, box);
+        Log.Info("the box in our hands went to someone else");
+    }
+
+    /// <summary>Only the host's robots take boxes, and not out of another player's hands.</summary>
+    private static bool RobotMayTake(nint box) =>
+        _net == null || _net.IsHost && !(BoxByPtr.TryGetValue(box, out var nb) && nb.Owner != MyId && nb.Held);
+
+    [UnmanagedCallersOnly]
+    private static byte BoxTargetableHook(nint self, nint robot, nint method) =>
+        RobotMayTake(self) ? ((delegate* unmanaged<nint, nint, nint, byte>)_boxTargetableOrig)(self, robot, method) : (byte)0;
+
+    [UnmanagedCallersOnly]
+    private static byte BoxTargetValidHook(nint self, nint robot, nint method) =>
+        RobotMayTake(self) ? ((delegate* unmanaged<nint, nint, nint, byte>)_boxTargetValidOrig)(self, robot, method) : (byte)0;
+
+    [UnmanagedCallersOnly]
+    private static byte BoxRobotPickupHook(nint self, nint robot, nint method)
+    {
+        var ok = ((delegate* unmanaged<nint, nint, nint, byte>)_boxRobotPickupOrig)(self, robot, method);
+        try
+        {
+            if (ok != 0 && _net != null && BoxByPtr.TryGetValue(self, out var nb))
+            {
+                nb.Owner = MyId;
+                nb.HasTarget = false;
+                nb.Held = false;
+                ClaimBox(nb, self);
+            }
+        }
+        catch (Exception e) { Log.Error("TryPickupByRobot hook", e); }
+        return ok;
     }
 
     [UnmanagedCallersOnly]
@@ -272,6 +341,7 @@ internal static unsafe partial class Sync
                 int id = r.ReadInt32();
                 if (!NetBoxes.TryGetValue(id, out var nb)) { Log.Warn($"box {id:X}: despawn of unknown box"); return true; }
                 var box = Il2Cpp.Target(nb.Handle);
+                if (Unity.Alive(box)) ReleaseFromHands(box);
                 Unregister(box);
                 var world = Il2Cpp.Invoke(_gameGetWorld, 0);
                 if (world != 0 && Unity.Alive(box)) Il2Cpp.Invoke(_despawnBox, world, box);
@@ -283,11 +353,12 @@ internal static unsafe partial class Sync
                 byte owner = r.ReadByte();
                 int amount = r.ReadInt32();
                 var fields = ReadInts(r);
+                byte flags = r.ReadByte();
                 if (!NetBoxes.TryGetValue(id, out var nb)) { Log.Warn($"box {id:X}: owner change of unknown box"); return true; }
                 var box = Il2Cpp.Target(nb.Handle);
                 if (owner != MyId && nb.Owner == MyId && Unity.Alive(box) && *(byte*)(box + _boxCarriedOff) != 0)
                 {
-                    // In two pairs of hands: the lower player id keeps it, in every game.
+                    // In two pairs of hands (or in a robot of the host): the lower player id keeps it, in every game.
                     if (MyId < owner)
                     {
                         bool was = _applyingRemote;
@@ -295,12 +366,13 @@ internal static unsafe partial class Sync
                         try { ClaimBox(nb, box); } finally { _applyingRemote = was; }
                         return true;
                     }
-                    Il2Cpp.Invoke(Il2Cpp.Method(_inventoryClass, "TryDropCarriedBox", 0), Inventory());
+                    ReleaseFromHands(box);
                 }
                 nb.Owner = owner;
                 if (owner != MyId && Unity.Alive(box))
                 {
                     SetKinematic(box, true);
+                    ApplyBoxFlags(nb, box, flags);
                     if (*(int*)(box + _boxAmountOff) != amount)
                         Il2Cpp.Invoke(_boxSetCarrots, box, (nint)(&amount), fields.Length > 0 ? IntArray(fields) : 0);
                 }
@@ -352,7 +424,7 @@ internal static unsafe partial class Sync
             foreach (var b in WorldBoxes())
                 if (!BoxByPtr.ContainsKey(b)) Register(b, (MyId << 24) | (++_boxCounter & 0xFFFFFF), MyId);
 
-        List<(int id, Vec3 p, Quat q)>? outgoing = null;
+        List<(int id, Vec3 p, Quat q, byte flags)>? outgoing = null;
         bool sendNow = now >= _nextBoxStream;
         if (sendNow) _nextBoxStream = now + 0.1f;
         foreach (var nb in NetBoxes.Values) // removing the current one while walking is allowed
@@ -366,9 +438,10 @@ internal static unsafe partial class Sync
             {
                 var p = Unity.GetPosition(t); var q = Unity.GetRotation(t);
                 bool moved = p.DistanceTo(nb.SentPos) > 0.01f || MathF.Abs(Dot(q, nb.SentRot)) < 0.9999f;
-                if (!moved && now - nb.SentAt < 1f) continue;
-                nb.SentPos = p; nb.SentRot = q; nb.SentAt = now;
-                (outgoing ??= new()).Add((nb.Id, p, q));
+                byte flags = BoxFlags(box);
+                if (!moved && flags == nb.SentFlags && now - nb.SentAt < 1f) continue;
+                nb.SentPos = p; nb.SentRot = q; nb.SentAt = now; nb.SentFlags = flags;
+                (outgoing ??= new()).Add((nb.Id, p, q, flags));
             }
             else
             {
@@ -391,8 +464,9 @@ internal static unsafe partial class Sync
                 w.Write((ushort)count);
                 for (int i = start; i < start + count; i++)
                 {
-                    var (id, p, q) = outgoing[i];
+                    var (id, p, q, flags) = outgoing[i];
                     w.Write(id); w.Write(p.X); w.Write(p.Y); w.Write(p.Z); w.Write(q.X); w.Write(q.Y); w.Write(q.Z); w.Write(q.W);
+                    w.Write(flags);
                 }
             }
             _net.SendStream(ms.ToArray());
@@ -407,7 +481,9 @@ internal static unsafe partial class Sync
             int id = r.ReadInt32();
             var p = new Vec3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
             var q = new Quat(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            byte flags = r.ReadByte();
             if (!NetBoxes.TryGetValue(id, out var nb) || nb.Owner != origin) continue; // stale owner or unknown
+            ApplyBoxFlags(nb, Il2Cpp.Target(nb.Handle), flags);
             nb.Target = p; nb.TargetRot = q; nb.HasTarget = true; nb.TargetAt = Unity.RealTime;
             BoxPosesApplied++;
         }
@@ -437,6 +513,7 @@ internal static unsafe partial class Sync
             w.WriteNumber("owner", nb.Owner);
             w.WriteNumber("amount", *(int*)(box + _boxAmountOff));
             w.WriteBoolean("carried", *(byte*)(box + _boxCarriedOff) != 0);
+            w.WriteBoolean("hidden", nb.Hidden || BoxFlags(box) == BoxInRobot);
             w.WriteVec("pos", Pos(box));
             w.WriteEndObject();
         }
@@ -463,7 +540,7 @@ internal static unsafe partial class Sync
             }
             case "box":
             {
-                // {"cmd":"box","id":N,"action":"carry|drop|despawn|push","vel":[x,y,z]}
+                // {"cmd":"box","id":N,"action":"carry|drop|robot|despawn|sell"}
                 int id = req.GetProperty("id").GetInt32();
                 if (!NetBoxes.TryGetValue(id, out var nb)) { w.WriteString("error", $"no box {id}"); return false; }
                 var box = Il2Cpp.Target(nb.Handle);
@@ -483,6 +560,16 @@ internal static unsafe partial class Sync
                         w.WriteBoolean("dropped", ok != 0);
                         break;
                     }
+                    case "robot": // the steps of a hauler robot's pickup
+                    {
+                        var bot = FindAll(_robotClass).FirstOrDefault(x => *(byte*)(x + _robotPurchasedOff) != 0);
+                        if (bot == 0) { w.WriteString("error", "no robot bought"); return false; }
+                        byte ok = 1;
+                        foreach (var step in new[] { "TrySetRobotTarget", "TryBeginRobotPickup", "TryPickupByRobot" })
+                            if (ok != 0) ok = Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(Il2Cpp.Method(_boxClass, step, 1), box, bot));
+                        w.WriteBoolean("taken", ok != 0);
+                        break;
+                    }
                     case "despawn":
                         Il2Cpp.Invoke(_despawnBox, Il2Cpp.Invoke(_gameGetWorld, 0), box);
                         break;
@@ -496,7 +583,7 @@ internal static unsafe partial class Sync
                         break;
                     }
                     default:
-                        w.WriteString("error", "action: carry|drop|despawn|sell");
+                        w.WriteString("error", "action: carry|drop|robot|despawn|sell");
                         return false;
                 }
                 return true;
