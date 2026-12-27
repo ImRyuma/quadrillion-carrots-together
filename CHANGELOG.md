@@ -1,10 +1,11 @@
 # Changelog
 
-## 1.2.0 (2026-12-24)
+## 1.0.0 (unreleased)
 
-The first version called **Quadrillion Carrots Together**. The versions before it are by XEDGit.
+The first version of **Quadrillion Carrots Together**, which counts from 1.0.0 again. It is made on top of XEDGit's
+multiplayer mod 1.1.4, whose versions are listed below.
 
-For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't play together with 1.1.4 or older.
+For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't play together with XEDGit's.
 
 - New: the December 2026 expansion is shared: falling rafts, balloon bridges, targets, exploding carrots and the island's
   boss. The boss goes for every player in its arena, and each player after the first multiplies its health by 1.5.
@@ -33,7 +34,8 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - Fixed: hosting a world that had been saved since the game started could forget the other players' stored inventories,
   and hosting two worlds in a row could mix them up.
 - New: other players are animals in farm clothes (cat, rabbit, wolf or lynx, each as a male and a female) that walk,
-  crouch, jump and play the emotes, as tall as you are: their eyes are where yours are. Ears and tails sway. The
+  crouch, jump and play the emotes, as tall as you are: their eyes are where yours are. Arms and legs bend,
+  feet stay where they step, also sideways and backwards, and ears and tails sway. The
   **Character** tab changes yours: its coat, hair, clothes and accessory, with a preview; the others see it at once.
 - New: you see your own animal in first person, alone or with friends: its paws hold the tools, its body is there when
   you look down. Cutscenes stay as they were. "See your own body" in the options turns it off.
@@ -49,12 +51,19 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
 - Fixed: robots, boxes and propellers in the hands of someone who left stayed stuck, and a carrot that a blast threw at
   a sell point was paid once per player.
 - Changed: after a game update that this version doesn't know, the mod says so and stays off instead of guessing.
+- Fixed: a box that a robot picked up stayed on the ground for the other players, and whoever carried that one was stuck
+  with empty hands once the robot sold it.
+- Fixed: a mandragora dug up by a friend scared the host instead of the friend, or nobody.
+- New: the setup has a window of its own: it shows the version you have and the newest one, downloads that from GitHub,
+  repairs or uninstalls the mod, and lets you choose the game's folder. The same setup is good for every later version.
 - Fixed: the setup no longer replaces or deletes a `version.dll` that belongs to another mod, and can uninstall when the
   game itself is already gone.
 - Safer: a hostile host or player can no longer overwrite .json files, pass for someone else, break the wallet with an
   invalid amount, or make the game use up its memory in the ways we found.
 
-## 1.1.4 (2026-12-16)
+## XEDGit's multiplayer mod
+
+### 1.1.4 (2026-12-16)
 
 For the game's December 2026 update (the free expansion). Everyone needs the updated game and this version. Coming from
 1.0.13, this release also has everything under 1.1.0 to 1.1.3 in the changelog: it works with the updated game, players'
@@ -74,7 +83,7 @@ balloon bridges, challenges) isn't shared between players yet.
   it's gone for everyone, and if two players catch it at the same moment only one keeps it.
 - Plays together with 1.1.0 to 1.1.3, but only fixes things between players who all have this version.
 
-## 1.1.3 (2026-12-16)
+### 1.1.3 (2026-12-16)
 
 - Every player has a colour (orange for the host, then blue, green, red, purple, yellow, cyan, pink). Their name
   shows in that colour in the chat, and floats above their head in the world, turned towards you and a little bigger
@@ -85,13 +94,13 @@ balloon bridges, challenges) isn't shared between players yet.
   didn't let the setup write to the game folder", even as administrator).
 - Plays together with 1.1.0 and 1.1.1, but only players with 1.1.2 or newer see the names.
 
-## 1.1.1 (2026-12-16)
+### 1.1.1 (2026-12-16)
 
 - Fixed: short freezes twice a second while others harvest carrots. Carrots a friend picked up that hadn't landed on
   your side yet were looked for one at a time, each time going over every carrot in the world; now all of them are
   looked for in one go. Plays together with 1.1.0.
 
-## 1.1.0 (2026-12-15)
+### 1.1.0 (2026-12-15)
 
 For the "Free Expansion" version of the game (December 2026). Everyone needs 1.1.0 and the updated game: it doesn't
 work with the older game, and older mods can't join.
@@ -104,14 +113,14 @@ work with the older game, and older mods can't join.
 - Explosions shown for others make a sound only when they did for whoever caused them.
 - Not shared yet: what the expansion adds (the new island's boss, falling rafts, balloon bridges and challenges).
 
-## 1.0.13 (2026-12-08)
+### 1.0.13 (2026-12-08)
 
 - Fixed: friends of a host digging lots of carrots got long freezes (seconds at a time). For every carrot dug by
   someone else the game searched the whole scene for the carrot fields, up to three times, and since 1.0.12 those
   carrots arrive many at once. The fields and the tool used to knock carrots out are now looked up once and kept.
   Works with 1.0.12 players, but everyone should update: the friends are the ones who need it most.
 
-## 1.0.12 (2026-12-08)
+### 1.0.12 (2026-12-08)
 
 - The robot beacon is shared: there is one beacon for everyone and the last one placed wins. Whoever places it, the
   previous one goes away for everyone and the robots head to the new one (before, a friend's beacon stayed next to
@@ -122,7 +131,7 @@ work with the older game, and older mods can't join.
   longer gets scanned whole on every reply, and the sending rate no longer gets stuck at its lowest. Everyone needs
   1.0.12: older versions can't join a 1.0.12 host.
 
-## 1.0.11 (2026-12-08)
+### 1.0.11 (2026-12-08)
 
 - Play by IP address, no Steam needed:
   - "Host a game" now asks how: "Host on Steam (invite friends)" or "Host by IP address".
@@ -137,7 +146,7 @@ work with the older game, and older mods can't join.
   ignored "Continue" when it had only just come back. It presses Continue again after 8 seconds.
 - Tests: a new test hosts and joins by IP with real clicks and real typing.
 
-## 1.0.10 (2026-12-08)
+### 1.0.10 (2026-12-08)
 
 Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
 
@@ -159,7 +168,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
 - Tests: the whole suite runs in one go with one host and one client game (`python harness/qc.py suite`), with new
   tests for propellers, collector robots, a big world over a slow, lossy link, slow fields settling, and hatches.
 
-## 1.0.9 (2026-12-07)
+### 1.0.9 (2026-12-07)
 
 - Propellers ("elica") are shared, and the host decides who has each one:
   - Picking one up asks the host. Whoever asks first gets it; everyone else's copy disappears, so the same propeller
@@ -175,7 +184,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   walls or under the floor (before 1.0.6) never came back to be sold. The host already counted a few missing carrots
   as sold after 2 minutes without progress. It now also settles a bigger gap after 5 minutes without progress, so
   existing saves repair themselves while the host plays. The host's log lists unfinished fields every 5 minutes.
-## 1.0.8 (2026-12-07)
+### 1.0.8 (2026-12-07)
 
 - Fixed: friends still couldn't lift robots (1.0.2 only handled what happens after the pickup). The game refuses to
   pick up a robot that can't navigate, is asleep or angry, or is busy with a box, and on a friend's side every robot
@@ -183,7 +192,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   an idle, awake robot on the navmesh for the attempt, and puts everything back if the game still says no. A robot
   someone else is carrying can't be grabbed. `test robotcarry`.
 
-## 1.0.7 (2026-12-07)
+### 1.0.7 (2026-12-07)
 
 - Fixed: joining a big world still hung with 1.0.5: 64 packets in flight, all resent every 250 ms, was still more
   than a Steam relay carried, so Steam's send queue filled up again. Sending now adapts to the link like TCP: the
@@ -193,7 +202,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   with no refused sends. The host logs the transfer's progress every 3 seconds, and a refused send logs Steam's
   reason.
 
-## 1.0.6 (2026-12-07)
+### 1.0.6 (2026-12-07)
 
 - Fixed: carrots a friend's grenade picked up straight away still landed in everyone else's game, where anyone
   (and any robot) could collect them a second time. The other games replay a blast without the friend's launcher, so
@@ -201,7 +210,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   Every pickup of a flying or lying carrot (grenades, tools collecting loose carrots, robots) now removes it for
   everyone. `test blastpickup`. The extra carrots already in a save stay where they are.
 
-## 1.0.5 (2026-12-07)
+### 1.0.5 (2026-12-07)
 
 - Fixed: friends couldn't join a big world (they hung on "Downloading the world" or "Can't reach"). The host sent
   the whole world at once, thousands of packets, and resent them all every 250 ms; past a couple of MB that
@@ -209,12 +218,12 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   Reliable messages are now paced (at most 64 in flight) and the world is sent compressed. Protocol 4: everyone
   needs 1.0.5. A failing send is logged once a second instead of every time (one log had 2.3 million lines).
 
-## 1.0.4 (2026-12-07)
+### 1.0.4 (2026-12-07)
 
 - Fixed: you couldn't see or hear a friend's grenade explosions (grenade launcher, cluster grenades, air strikes).
   Every explosion now plays for everyone. The carrots a grenade knocks out were already shared. `test explosion`.
 
-## 1.0.3 (2026-12-07)
+### 1.0.3 (2026-12-07)
 
 - Fixed: elevators weren't shared. Each player's elevator only went where they had called it, so friends saw it in
   different places and rode different elevators. The host now decides where every elevator goes: a lever, button or
@@ -223,7 +232,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   Two calls at once end the same for everyone (the host's order wins). Opening an elevator hatch opens it for
   everyone. `test elevator`.
 
-## 1.0.2 (2026-12-07)
+### 1.0.2 (2026-12-07)
 
 - Fixed: a field could stay a few carrots short of complete when carrots got lost on the way (for example in a
   friend's robot that only existed on their side). The host now finishes a field whose carrots are all pulled,
@@ -236,7 +245,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
 - Fixed: when the host opened the pause menu, the robots (and everything else the host runs) stopped for everyone.
   With other players in the game the pause menu no longer stops time. `test pause`.
 
-## 1.0.1 (2026-12-07)
+### 1.0.1 (2026-12-07)
 
 - Fixed: robots bought by pressing E weren't shared. The other players didn't see them working and could buy the
   same robot again. The game buys a robot inside Robot.Interact without calling Robot.Purchase, which is all the
@@ -244,7 +253,7 @@ Everyone must update: friends on 1.0.9 can't join a 1.0.10 host (protocol 5).
   checks that a robot can't be bought twice.
 - The setup also comes zipped (QCMP-Setup-<version>.zip) for browsers that block .exe downloads.
 
-## 1.0.0 (2026-12-07)
+### 1.0.0 (2026-12-07)
 
 First release.
 

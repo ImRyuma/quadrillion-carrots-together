@@ -196,8 +196,8 @@ A key says where parts of the body are at one moment, `at`, in seconds. In betwe
 | `move` | the whole body, in metres: right, up, forward. Up to 2 |
 | `body` | leans and turns from the hips, in degrees |
 | `head`, `tail`, `left_ear`, `right_ear` | degrees, from how they are on the body |
-| `left_paw`, `right_paw` | where the paw goes, in metres: right, up from the ground, forward, for a body that stands straight. The easy way to move an arm |
-| `left_arm`, `right_arm` | the same arm in degrees, if you'd rather. Use the arm or the paw in a file, not both |
+| `left_paw`, `right_paw` | where the paw goes, in metres: right, up from the ground, forward, for a body that stands straight. The easy way to move an arm: the elbow bends by itself. Too far away, the arm is stretched out towards it |
+| `left_arm`, `right_arm` | the same arm in degrees, nearly straight, if you'd rather. Use the arm or the paw in a file, not both |
 | `left_leg`, `right_leg` | degrees, from hanging straight down |
 | `left_foot`, `right_foot` | one number: how high above the ground, 0 to 1 metre. The knee bends by itself |
 

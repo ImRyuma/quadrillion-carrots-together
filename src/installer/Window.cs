@@ -62,7 +62,7 @@ internal static unsafe class Window
         (_w, _h) = (r.Right, r.Bottom);
         MakePictures();
 
-        const uint left = 0x50000080, path = 0x50008280, button = 0x5001000B; // SS_NOPREFIX, also SS_PATHELLIPSIS and centred, BS_OWNERDRAW with a tab stop
+        const uint left = 0x50000080, path = 0x50008280, button = 0x5801000B; // SS_NOPREFIX, also SS_PATHELLIPSIS and centred, BS_OWNERDRAW with a tab stop and disabled until Refresh
         const int x = 36, wide = Panel - 72;
         nint big = Font(25, 700), bold = Font(15, 600), normal = Font(14, 400), small = Font(13, 400);
         Add(Brand, "STATIC", "Quadrillion Carrots", left, 104, 32, 300, 34, big);

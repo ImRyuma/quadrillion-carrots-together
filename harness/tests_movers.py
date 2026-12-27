@@ -316,6 +316,65 @@ def _creatures(ctl) -> dict:
     return {m["id"]: m for m in ctl.call("entities", timeout_ms=15000)["live_creatures"]}
 
 
+def test_robotbox(keep: bool = False) -> bool:
+    """A hauler robot takes a box: it leaves the ground for everyone, also out of the hands of whoever holds it, and that
+    player can carry the next one once the robot has sold it."""
+    ok = True
+    hp, cp, h, c = start_pair()
+    try:
+        c.wait_for(lambda s: (p := _peer(s, 0)) is not None and p["in_game"], "client sees host", 30)
+        me = h.call("state")["player"]["pos"]
+        robot = min((r for r in _robots(h)[0].values() if not r["purchased"]), key=lambda r: _dist(r["pos"], me))
+        h.call("earn", amount=500_000)
+        time.sleep(1.5)
+        h.call("robot_call", id=robot["id"], method="Interact")
+        for held in (False, True):
+            me = c.call("state")["player"]["pos"]
+            bid = h.call("spawn_box", pos=[me[0] + 1.5, me[1] + 1.5, me[2]], amount=5)["id"]
+            if not _wait_for(lambda: bid in _boxes(c), 10):
+                _log("FAIL: the client has no box")
+                return False
+            time.sleep(1.5)
+            if held:
+                _log(f"client carries it: {c.call('box', id=bid, action='carry')}")
+                time.sleep(1)
+            took = h.call("box", id=bid, action="robot")
+            _log(f"robot takes the box ({'in the client\'s hands' if held else 'on the ground'}): {took}")
+            time.sleep(1.5)
+            if took.get("taken"):
+                b = _boxes(c).get(bid)
+                if b and (not b.get("hidden") or b.get("carried") and held):
+                    _log(f"FAIL: the client still has it: {b}")
+                    ok = False
+                h.call("box", id=bid, action="despawn")  # as when the robot sells it
+            elif held:  # a robot may as well leave alone what someone carries
+                c.call("box", id=bid, action="drop")
+                h.call("box", id=bid, action="despawn")
+            else:
+                _log("FAIL: the robot couldn't take it")
+                ok = False
+            if not _wait_for(lambda: bid not in _boxes(c), 10):
+                _log("FAIL: the client keeps a box that is gone")
+                ok = False
+            nxt = h.call("spawn_box", pos=[me[0] + 1.5, me[1] + 1.5, me[2]], amount=5)["id"]
+            _wait_for(lambda: nxt in _boxes(c), 10)
+            time.sleep(1.5)
+            r = c.call("box", id=nxt, action="carry")
+            if not r.get("carried"):
+                _log(f"FAIL: the client's hands are stuck: {r}")
+                ok = False
+            c.call("box", id=nxt, action="drop")
+            time.sleep(1)
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return ok
+
+
 def test_creatures(keep: bool = False) -> bool:
     """A mandragora woken, chased and caught by the client: the host runs it, the client sees the same creature, one catch."""
     ok = True
@@ -345,6 +404,12 @@ def test_creatures(keep: bool = False) -> bool:
         cid = min(shared, key=lambda i: _dist(hm[i]["pos"], tp))
         r = c.call("creature", id=cid, action="hit", damage=1)
         _log(f"client hits {cid[:8]}: {r}")
+        time.sleep(1.5)
+        scares = [x.call("entities", timeout_ms=15000).get("screamers_shown") for x in (h, c)]
+        _log(f"the scare was shown to host, client: {scares}")
+        if scares != [0, 1]:
+            _log("FAIL: it is for whoever digs the mandragora up, and nobody else")
+            ok = False
         worst = 0.0
         for step in range(8):
             time.sleep(1)

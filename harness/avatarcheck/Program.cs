@@ -1,6 +1,7 @@
 // Checks the farm animals other players see, as the mod reads and moves them. No game needed:
 //   dotnet run -c Release --project harness/avatarcheck [-- build/qcmp/qcmp.dll]   checks (and that the built mod holds this data)
 //   dotnet run -c Release --project harness/avatarcheck -- --clip [model...]       how deep parts sink into each other, in every animation
+//   dotnet run -c Release --project harness/avatarcheck -- --film out.raw [clip...]    draws the animations (harness/film.py makes pictures of it)
 //   dotnet run -c Release --project harness/avatarcheck -- --poses poses.json      poses and looks for assets/avatar/render_avatars.py
 using System.Numerics;
 using System.Reflection;
@@ -16,6 +17,7 @@ string[] names = ["", "wave", "dance", "clap", "laugh", "sit", "sad", "thumbs up
 var still = AvatarPose.Moving(new AvatarMotion { Tool = 255 });
 if (args is ["--poses", var file]) { WritePoses(file); return 0; }
 if (args is ["--clip", ..]) return Math.Min(1, new Clipping(data).Run(args.Length > 1 ? [.. args[1..].Select(byte.Parse)] : [0, 1, 2, 3, 4, 5, 6, 7], 0.015f));
+if (args is ["--film", var reel, ..]) { new Film(data).Run(reel, args[2..]); return 0; }
 if (args is ["--paint", var folder, ..]) { WriteTextures(folder, args[2..]); return 0; }
 
 // ---------------- meshes
@@ -95,8 +97,11 @@ for (byte e = 1; e <= AvatarPose.Patted; e++)
     for (float t = 1 / 60f; t < end; t += 1 / 60f)
     {
         var p = still.With(e, t, 0.55f, false);
-        foreach (var (a, b) in new[] { (p.Body, last.Body), (p.LegL, last.LegL), (p.LegR, last.LegR), (p.ArmL, last.ArmL), (p.ArmR, last.ArmR), (p.Head, last.Head), (p.Tail, last.Tail), (p.EarL, last.EarL), (p.EarR, last.EarR) })
+        foreach (var (a, b) in new[] { (p.Body, last.Body), (p.LegL, last.LegL), (p.LegR, last.LegR), (p.Head, last.Head), (p.Tail, last.Tail), (p.EarL, last.EarL), (p.EarR, last.EarR) })
             worst = MathF.Max(worst, MathF.Max(MathF.Abs(a.X - b.X), MathF.Max(MathF.Abs(a.Y - b.Y), MathF.Abs(a.Z - b.Z))));
+        foreach (var (a, b) in new[] { (p.ArmL, last.ArmL), (p.ArmR, last.ArmR) })
+            worst = MathF.Max(worst, AvatarArm.Turned(AvatarArm.Times(a, AvatarArm.Back(b))).DistanceTo(default));
+        worst = MathF.Max(worst, MathF.Max(MathF.Abs(p.ElbowL - last.ElbowL), MathF.Abs(p.ElbowR - last.ElbowR)));
         step = MathF.Max(step, p.At.DistanceTo(last.At));
         last = p;
     }
@@ -147,6 +152,55 @@ for (byte e = 1; e <= AvatarPose.Patted; e++)
     }
     Check(idle < 0.01f && most == 0 && least > 5 && late < 1.5f && thrown < 1.5f && apart < 2.5f,
         $"ears and tail: {idle:F2} degrees when still, at least {least:F0} when it runs, {late:F1} two seconds later, {thrown:F1} after a teleport; {apart:F1} between 25 and 144 frames a second");
+}
+{
+    // The elbow brings the paw where it is asked to be, as far as the arm is long, whichever step it is then shown in.
+    float off = 0;
+    for (float x = -0.3f; x <= 0.3f; x += 0.1f)
+        for (float y = -0.3f; y <= 0.3f; y += 0.1f)
+            for (float z = 0.05f; z <= 0.4f; z += 0.07f)
+                foreach (bool left in new[] { false, true })
+                {
+                    var to = new Vec3(x, y, z);
+                    float far = to.DistanceTo(default);
+                    if (far is > 0.41f or < 0.2f) continue; // no arm folds up completely
+                    var (arm, elbow) = AvatarArm.Reach(to, left, new Vec3(0.5f, -0.8f, -0.5f));
+                    (arm, elbow) = AvatarArm.Settled(arm, elbow, left, false);
+                    off = MathF.Max(off, AvatarPose.Turn(arm, AvatarArm.Paw(elbow, left)).DistanceTo(to));
+                }
+    Check(off < 0.006f, $"arms: the paw at most {off * 1000:F1} mm from where it is sent");
+}
+{
+    // Steps: a foot on the ground stays where it is, whatever the way and the speed; the same at 25 and at 144 frames a second.
+    float slide = 0, apart = 0;
+    foreach (var (ahead, aside) in new[] { (3f, 0f), (-3f, 0f), (0f, 3f), (5f, -4f), (8f, 0f) })
+    {
+        var phases = new List<float>();
+        foreach (int rate in new[] { 25, 144 })
+        {
+            var mover = new AvatarMover();
+            float dt = 1f / rate, gone = 0;
+            var was = new Vec3[2];
+            for (int i = 0; i < rate * 4; i++)
+            {
+                var m = mover.Step(new Vec3(aside * i * dt, 0, ahead * i * dt), 0, false, false, false, false, 1.39f, dt);
+                var p = AvatarPose.Moving(m);
+                for (int side = 0; side < 2; side++)
+                {
+                    var leg = side == 0 ? p.LegL : p.LegR;
+                    var foot = AvatarPose.Turn(Unity.Euler(p.Body.X, p.Body.Y, p.Body.Z), AvatarPose.Turn(Unity.Euler(leg.X, leg.Y, leg.Z), new Vec3(0, -0.44f, 0)));
+                    bool down = (side == 0 ? p.FootL : p.FootR) == 0;
+                    if (rate == 144 && i > rate * 2 && down && was[side].Y != 0)
+                        gone = MathF.Max(gone, MathF.Sqrt(MathF.Pow((foot.X - was[side].X) * 1.39f / dt + aside, 2) + MathF.Pow((foot.Z - was[side].Z) * 1.39f / dt + ahead, 2)));
+                    was[side] = down ? foot : default;
+                }
+            }
+            slide = MathF.Max(slide, gone / MathF.Sqrt(ahead * ahead + aside * aside));
+            phases.Add(mover.Phase);
+        }
+        apart = MathF.Max(apart, MathF.Abs(phases[0] - phases[1]));
+    }
+    Check(slide < 0.45f && apart < 1.2f, $"steps: a foot on the ground slides at most {slide * 100:F0} % of the way; {apart:F2} radians between 25 and 144 frames a second after 4 s");
 }
 foreach (var line in new Clipping(data).Stance()) Check(line.Ok, line.What);
 {
@@ -331,14 +385,14 @@ void WritePoses(string path)
     int order = 0;
     void Put(string kind, string name, AvatarPose p, byte emote = 0, bool tool = false, int model = 0)
     {
-        (Vec3, Vec3) turned = default;
+        AvatarPose.Kept turned = default;
         p.KeepClear(new AvatarShape(data, new Look { Model = (byte)model }), ref turned, 9); // for what the animal wears first
         float[] J(Vec3 r, float x = 0, float y = 0, float z = 0) => [x, y, z, r.X, r.Y, r.Z];
         all[$"{kind} {order++:D2} {name}"] = new Dictionary<string, object>
         {
             ["Body"] = J(p.Body, p.At.X, p.At.Y, p.At.Z), ["LegL"] = J(p.LegL, -0.115f, 0.44f + p.RiseL), ["LegR"] = J(p.LegR, 0.115f, 0.44f + p.RiseR),
-            ["ArmL"] = J(p.ArmL, -0.185f, 0.835f), ["ArmR"] = J(p.ArmR, 0.185f, 0.835f), ["Head"] = J(p.Head, 0, 0.93f), ["Tail"] = J(p.Tail, 0, 0.47f, -0.17f),
-            ["Grip"] = J(p.Grip, 0.14f, -0.395f, 0.03f), ["EarL"] = J(p.EarL), ["EarR"] = J(p.EarR), ["Skirt"] = J(default, 0, 0.62f), ["skirt"] = new[] { p.SkirtWidth, p.Skirt },
+            ["ArmL"] = J(AvatarArm.Euler(p.ArmL), -0.185f, 0.835f), ["ArmR"] = J(AvatarArm.Euler(p.ArmR), 0.185f, 0.835f), ["Head"] = J(p.Head, 0, 0.93f), ["Tail"] = J(p.Tail, 0, 0.47f, -0.17f),
+            ["Grip"] = J(AvatarArm.Euler(p.Grip()), AvatarArm.Paw(p.ElbowR, false).X, AvatarArm.Paw(p.ElbowR, false).Y, AvatarArm.Paw(p.ElbowR, false).Z), ["EarL"] = J(p.EarL), ["EarR"] = J(p.EarR), ["Skirt"] = J(default, 0, 0.62f), ["skirt"] = new[] { p.SkirtWidth, p.Skirt },
             ["eyes"] = AvatarPose.Eyes(emote) switch { 1 => "HappyEyes", 2 => "SadEyes", _ => "Eyes" }, ["thumb"] = emote == AvatarPose.ThumbsUp, ["tool"] = tool,
         };
     }

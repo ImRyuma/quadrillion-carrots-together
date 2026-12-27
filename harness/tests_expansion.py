@@ -61,6 +61,12 @@ def test_expansion(keep: bool = False) -> bool:
             _log("(no exploding carrots in this world)")
         else:
             at = a["wild"][wild[0]]["field"]
+            h.call("teleport", pos=[at[0] + 200, at[1] + 60, at[2]])  # each game brings up those near its own player
+            c.call("teleport", pos=[at[0] - 3, at[1] + 2, at[2]])
+            time.sleep(6)
+            if not _things(c)["wild"][wild[0]]["live"]:
+                _log("FAIL: no exploding carrot for a client far from the host")
+                ok = False
             for ctl, dx in ((h, 3), (c, -3)):
                 ctl.call("teleport", pos=[at[0] + dx, at[1] + 2, at[2]])
             time.sleep(6)

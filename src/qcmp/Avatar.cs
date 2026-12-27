@@ -26,8 +26,7 @@ internal sealed unsafe partial class RemoteAvatar
     public Vec3 Pos;
     public bool Placed;
     public float Speed;       // smoothed horizontal speed, m/s
-    private float _phase, _crouch, _air, _use, _useTime, _time;
-    private Vec3 _lastPos;
+    private readonly AvatarMover _mover = new();
     public string Pose = "idle";
 
     // ---------------------------------------------------------------- building
@@ -137,6 +136,7 @@ internal sealed unsafe partial class RemoteAvatar
                 (_earL, _earR, _skirt) = (joints["EarL"], joints["EarR"], joints.GetValueOrDefault("Skirt"));
                 (_openEyes, _happyEyes, _sadEyes, _thumb) = (joints["Eyes"], joints["HappyEyes"], joints["SadEyes"], joints["Thumb"]);
                 foreach (var t in new[] { _happyEyes, _sadEyes, _thumb }) Show(t, false);
+                Unity.SetLocalScale(_thumb, AvatarArm.ThumbSize);
                 return;
             }
             catch (Exception e)
@@ -291,7 +291,7 @@ internal sealed unsafe partial class RemoteAvatar
                     Il2Cpp.NewString($"<color={PlayerColors.Hex(_id)}>{Menu.Plain(shown)}</color>"));
             }
             // Comes down with a crouch, or an emote that sits or bows, but doesn't bob along with each step.
-            float drop = (_figure ? AvatarPose.FigureCrouchDrop : AvatarPose.CrouchDrop) * _crouch;
+            float drop = (_figure ? AvatarPose.FigureCrouchDrop : AvatarPose.CrouchDrop) * _mover.Crouch;
             Unity.SetLocalPosition(_tag, new Vec3(0, TagHeight - drop + Math.Min(0, _pose.At.Y + drop + 0.1f), 0));
             if (camera == 0) return;
             Unity.SetRotation(_tag, Unity.GetRotation(camera)); // face the screen
@@ -431,9 +431,8 @@ internal sealed unsafe partial class RemoteAvatar
     private float _emoteTime;
     private AvatarPose _pose = new() { Skirt = 1 }; // as last shown
     private Vec3 _ground; // smoothed: how far the body is moved onto it, and the left and the right foot above that
-    private float _flown, _landed = 1; // seconds in the air, and since
     private readonly AvatarSway _sway = new();
-    private (Vec3 L, Vec3 R) _turned; // the arms, to keep clear of the clothes
+    private AvatarPose.Kept _turned; // the arms, to keep clear of the clothes
     private AvatarPose _from;   // what an emote starting or ending blends away from
     private float _blend = 1;   // 0 = still _from, 1 = done
     private const float BlendSeconds = 0.2f;
@@ -473,21 +472,11 @@ internal sealed unsafe partial class RemoteAvatar
 
     private static void Turn(nint t, Vec3 euler) => Unity.SetLocalRotation(t, Unity.Euler(euler.X, euler.Y, euler.Z));
 
-    private static float Approach(float v, float target, float rate, float dt) => v + (target - v) * Math.Min(1f, rate * dt);
-
     public void Update(in PlayerState s, float dt, nint localPlayer)
     {
-        _time += dt;
         var target = s.Pos;
         Pos = Placed && Pos.DistanceTo(target) < 20f ? Vec3.Lerp(Pos, target, Math.Min(1f, dt * 12f)) : target;
-        if (!Placed) _lastPos = Pos;
         Placed = true;
-        if (dt > 0)
-        {
-            float dx = Pos.X - _lastPos.X, dz = Pos.Z - _lastPos.Z;
-            Speed = Approach(Speed, Math.Min(MathF.Sqrt(dx * dx + dz * dz) / dt, 15f), 10f, dt);
-        }
-        _lastPos = Pos;
         var f = (Mod.StateFlags)s.Flags;
         bool airborne = (f & Mod.StateFlags.Airborne) != 0;
         if (_layer == 0 && !_figure && _scale == 1) Unity.SetLocalScale(_root, new Vec3(_scale = OwnBody.StandingEye / EyeHeight, _scale, _scale));
@@ -499,23 +488,10 @@ internal sealed unsafe partial class RemoteAvatar
             try { SetTool(s.Tool, localPlayer); }
             catch (Exception e) { Log.Error("avatar tool", e); Tool = s.Tool; }
         }
-        bool using_ = (f & Mod.StateFlags.UsingTool) != 0;
-        _crouch = Approach(_crouch, (f & Mod.StateFlags.Crouched) != 0 ? 1 : 0, 10f, dt);
-        _air = Approach(_air, airborne ? 1 : 0, 12f, dt);
-        // The knees give after a jump, the more the longer it was.
-        if (airborne) (_flown, _landed) = (_landed > 0 ? dt : _flown + dt, 0);
-        else _landed += dt;
-        float land = _landed < 0.3f ? MathF.Sin(_landed / 0.3f * MathF.PI) * Math.Min(1, _flown / 0.6f) : 0;
-        _use = Approach(_use, using_ ? 1 : 0, 12f, dt);
-        if (using_) _useTime += dt;
-
-        _phase += dt * AvatarPose.Pace(Speed / _scale);
-
-        var pose = AvatarPose.Moving(new AvatarMotion
-        {
-            Time = _time, Phase = _phase, Speed = Speed, Crouch = _crouch, Air = _air, Land = land, Use = _use, UseTime = _useTime, Pitch = s.Pitch,
-            Tool = s.Tool, Holding = Tool is not (-1 or 255 or 0) && ToolParts > 0, Figure = _figure,
-        });
+        var motion = _mover.Step(Pos, s.Yaw, airborne, (f & Mod.StateFlags.Crouched) != 0, (f & Mod.StateFlags.UsingTool) != 0, _emote != 0, _scale, dt);
+        Speed = _mover.Speed;
+        (motion.Pitch, motion.Tool, motion.Holding, motion.Figure) = (s.Pitch, s.Tool, Tool is not (-1 or 255 or 0) && ToolParts > 0, _figure);
+        var pose = AvatarPose.Moving(motion);
         bool emoting = Emoting(ref pose, f, dt);
         (pose.FootL, pose.FootR) = (pose.FootL + footL / _scale, pose.FootR + footR / _scale);
         if (!_figure && _model != null)
@@ -523,10 +499,11 @@ internal sealed unsafe partial class RemoteAvatar
             _sway.Step(ref pose, _model.Shape, new Vec3(Pos.X, Pos.Y + under, Pos.Z), s.Yaw, _scale, dt);
             pose.KeepClear(_model.Shape, ref _turned, dt);
         }
+        else pose.Stiffen();
         _pose = pose;
         Apply(pose, emoting);
 
-        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _use > 0.5f ? "use" : _crouch > 0.5f ? "crouch"
+        Pose = _emote != 0 ? "emote" : (f & Mod.StateFlags.Airborne) != 0 ? "air" : _mover.Use > 0.5f ? "use" : _mover.Crouch > 0.5f ? "crouch"
             : Speed > 6 ? "sprint" : Speed > 0.5f ? "walk" : "idle";
     }
 
@@ -577,15 +554,17 @@ internal sealed unsafe partial class RemoteAvatar
         Turn(_legR, pose.LegR);
         Turn(_head, pose.Head);
         Turn(_view, pose.View);
-        Turn(_armL, pose.ArmL);
-        Turn(_armR, pose.ArmR);
-        Turn(_grip, pose.Grip);
+        Unity.SetLocalRotation(_armL, pose.ArmL);
+        Unity.SetLocalRotation(_armR, pose.ArmR);
+        Unity.SetLocalRotation(_grip, pose.Grip());
         if (_toolHandle != 0 && _toolHidden != emoting) Unity.SetActive(Il2Cpp.Target(_toolHandle), !(_toolHidden = emoting));
         if (!_figure)
         {
             Turn(_tail, pose.Tail);
             var ((bendL, slideL), (bendR, slideR)) = (AvatarLeg.For(pose.RiseL), AvatarLeg.For(pose.RiseR));
-            _model!.Bend(bendL, bendR);
+            _model!.BendKnees(bendL, bendR);
+            BendElbow(true, pose.ElbowL);
+            BendElbow(false, pose.ElbowR);
             Unity.SetLocalPosition(_legL, new Vec3(-AvatarPose.Hip.X, AvatarPose.Hip.Y + slideL, 0));
             Unity.SetLocalPosition(_legR, new Vec3(AvatarPose.Hip.X, AvatarPose.Hip.Y + slideR, 0));
             if (_skirt != 0 && pose.Skirt != _skirtShown) Unity.SetLocalScale(_skirt, new Vec3(pose.SkirtWidth, _skirtShown = pose.Skirt, pose.SkirtWidth));
@@ -601,5 +580,15 @@ internal sealed unsafe partial class RemoteAvatar
             }
             if (_thumbShown != (_emote == AvatarPose.ThumbsUp)) Show(_thumb, _thumbShown = !_thumbShown);
         }
+    }
+
+    private void BendElbow(bool left, float elbow)
+    {
+        _model!.BendElbow(left, AvatarArm.Step(elbow));
+        if (left) return;
+        var paw = AvatarArm.Paw(elbow, false);
+        Unity.SetLocalPosition(_grip, paw);
+        Unity.SetLocalPosition(_thumb, AvatarArm.Thumb(elbow));
+        Unity.SetLocalRotation(_thumb, AvatarArm.Wrist(elbow, false));
     }
 }

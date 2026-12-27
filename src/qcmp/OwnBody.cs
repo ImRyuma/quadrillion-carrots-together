@@ -206,36 +206,39 @@ internal sealed unsafe partial class RemoteAvatar
     /// </summary>
     public void UpdateOwn(Vec3 eye, float floor, float yaw, float standing, float sit, byte flags, float dt)
     {
-        _time += dt;
         _scale = standing / EyeHeight + (SitScale - standing / EyeHeight) * sit;
         var (sin, cos) = MathF.SinCos(yaw * (MathF.PI / 180f));
         _back = Back + (SitBack - Back) * sit;
         float feet = floor + (eye.Y - (EyeHeight - SitDrop) * _scale - floor) * sit;
         var at = new Vec3(eye.X - sin * _back, feet, eye.Z - cos * _back);
-        if (!Placed) _lastPos = at;
         Placed = true;
-        if (dt > 0) Speed = Approach(Speed, Math.Min(new Vec3(at.X, 0, at.Z).DistanceTo(new Vec3(_lastPos.X, 0, _lastPos.Z)) / dt, 15f), 10f, dt);
-        _lastPos = Pos = at;
+        Pos = at;
         Unity.SetPosition(_root, at);
         Unity.SetRotation(_root, Unity.Euler(0, yaw, 0));
         Unity.SetLocalScale(_root, new Vec3(_scale, _scale, _scale));
 
         var f = (Mod.StateFlags)flags;
-        _air = Approach(_air, (f & Mod.StateFlags.Airborne) != 0 ? 1 : 0, 10f, dt);
-        _phase += dt * AvatarPose.Pace(Speed / _scale);
-        var pose = AvatarPose.Moving(new AvatarMotion { Time = _time, Phase = _phase, Speed = Speed * (1 - sit), Air = _air, Tool = 255, Figure = _figure });
+        // From the middle of the player: the body goes around the eyes, which is no walking.
+        var motion = _mover.Step(new Vec3(eye.X, floor, eye.Z), yaw, (f & Mod.StateFlags.Airborne) != 0, false, false, sit > 0 || _emote != 0, _scale, dt);
+        Speed = motion.Speed *= 1 - sit;
+        (motion.Land, motion.Tool, motion.Figure) = (0, 255, _figure);
+        var pose = AvatarPose.Moving(motion);
         // The eyes stay where the camera is, so what lowers it (a crouch, a landing) bends the knees.
         float drop = EyeHeight - (eye.Y - feet) / _scale;
         pose.At = new Vec3(0, -drop, 0);
-        (pose.LegL, pose.LegR) = (new Vec3(pose.LegL.X + pose.Body.X, 0, 0), new Vec3(pose.LegR.X + pose.Body.X, 0, 0)); // they undid the lean
+        // Upright, for the camera; the legs go on as they were.
+        var lean = Unity.Euler(pose.Body.X, pose.Body.Y, pose.Body.Z);
+        (pose.LegL, pose.LegR) = (Legs(pose.LegL), Legs(pose.LegR));
+        Vec3 Legs(Vec3 leg) => AvatarArm.Euler(AvatarArm.Times(lean, Unity.Euler(leg.X, leg.Y, leg.Z)));
         (pose.Body, pose.Head) = (default, default);
-        if (sit > 0) pose = AvatarPose.Blend(pose, pose.With(AvatarPose.Sit, _time, _model?.Crown ?? 0.55f, _figure), sit);
+        if (sit > 0) pose = AvatarPose.Blend(pose, pose.With(AvatarPose.Sit, _mover.Time, _model?.Crown ?? 0.55f, _figure), sit);
         bool emoting = Emoting(ref pose, f, dt);
         if (!_figure && _model != null)
         {
             _sway.Step(ref pose, _model.Shape, at, yaw, _scale, dt);
             pose.KeepClear(_model.Shape, ref _turned, dt);
         }
+        else pose.Stiffen();
         _pose = pose;
         Apply(pose, emoting);
         if (_figure) return;
@@ -256,7 +259,7 @@ internal sealed unsafe partial class RemoteAvatar
     public Vec3 RightPaw() => Unity.GetPosition(_grip);
 
     /// <summary>
-    /// After UpdateOwn: brings a paw to a point of the world. The arm is stiff and short, so it is moved along with the paw;
+    /// After UpdateOwn: brings a paw to a point of the world. The arm is short, so it is stretched out and moved along with the paw;
     /// its other end is out of view. from: where the arm comes from. k: 0 leaves it as it hangs, 1 all the way.
     /// </summary>
     public void HoldAt(bool left, Vec3 to, Vec3 from, float k)
@@ -264,7 +267,9 @@ internal sealed unsafe partial class RemoteAvatar
         if (_figure) return;
         var arm = left ? _armL : _armR;
         var body = Unity.GetRotation(_body);
-        var paw = new Vec3(left ? -AvatarPose.Paw.X : AvatarPose.Paw.X, AvatarPose.Paw.Y, AvatarPose.Paw.Z);
+        float elbow = AvatarArm.Step((left ? _pose.ElbowL : _pose.ElbowR) * (1 - k)) * AvatarArm.Degrees;
+        BendElbow(left, elbow);
+        var paw = AvatarArm.Paw(elbow, left);
         Vec3 shoulder = ShoulderAt(left), hanging = AvatarPose.Turn(Unity.GetRotation(arm), paw);
         var rest = new Vec3(shoulder.X + hanging.X * _scale, shoulder.Y + hanging.Y * _scale, shoulder.Z + hanging.Z * _scale);
         to = Vec3.Lerp(rest, to, k);

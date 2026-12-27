@@ -9,8 +9,8 @@ in Windows' Installed apps, and in the setup.
 
 Install
 -------
-Easiest: run QCMP-Setup.exe. It finds the game through Steam, installs the mod and can remove it again (also from
-Windows' Installed apps). Windows may say the publisher is unknown: More info > Run anyway.
+Easiest: run QCMP-Setup.exe. It finds the game through Steam, installs the newest version of the mod, and can repair or
+remove it (Windows' Installed apps can do that too). Windows may say the publisher is unknown: More info > Run anyway.
 
 By hand, from the zip:
 1. In Steam, right-click Quadrillion Carrots > Manage > Browse local files. That opens the game folder
@@ -37,7 +37,7 @@ Play
 Settings are in QCMP\qcmp.ini (role = off turns multiplayer off). Logs are in QCMP\logs; please include them
 when you report a problem.
 
-Updating: run the new QCMP-Setup.exe (or copy the new files over the old ones; keep your QCMP\qcmp.ini if you
+Updating: run QCMP-Setup.exe again, the one you have: it downloads the newest version (or copy the new files over the old ones; keep your QCMP\qcmp.ini if you
 changed it). If a friend has another version, joining says so: update both to the same one.
 
 Uninstall

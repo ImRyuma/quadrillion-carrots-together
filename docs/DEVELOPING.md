@@ -7,7 +7,7 @@ The game is expected in Steam's default folder; set `QC_GAME_DIR` if it's elsewh
 How it works: `version.dll` (src/proxy, C) is a proxy the game loads from its own folder. It loads `QCMP\qcmp.dll`
 (src/qcmp, C# compiled to native code with NativeAOT), which finds the game's classes through the IL2CPP runtime API
 and hooks game methods with [MinHook](https://github.com/TsudaKageyu/minhook) (third_party/minhook). The setup
-(src/installer) embeds both. `harness/` drives two copies of the game through a local control port to test it.
+(src/installer) embeds both in `QCMP-mod.zip`, and downloads that file of the newest release when there is one. `harness/` drives two copies of the game through a local control port to test it.
 
 1. Build (`python harness/qc.py build`) or take `build/version.dll` and `build/QCMP/qcmp.dll`.
 2. `python harness/qc.py deploy` copies them into the game folder (it backs up anything it replaces and
@@ -39,6 +39,9 @@ flying carrots (`test flight`), carrot boxes (`test boxes`, `test boxjoin`), rob
 `test reconnect` crashes and restarts the host, freezes the client and stops hosting; `test safety` checks bad
 settings and the mod switched off; `test install` deploys and undeploys into a scratch folder and checks the zip; `test setup` installs, updates and
 uninstalls with QCMP-Setup.exe in a scratch folder.
+`python harness/setupshot.py FOLDER` drives the setup's window (install, repair, update, a damaged download) on a hidden
+desktop and photographs it. `python harness/film.py movie out.webp 4 walk run wave hug` draws the players' animations
+without the game, with the code and the meshes that the mod uses; harness/avatarcheck checks them.
 `test chat` sends chat both ways, types into the real game window (typing doesn't move the player, Esc doesn't
 open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
 `test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing

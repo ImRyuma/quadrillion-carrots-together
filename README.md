@@ -1,3 +1,5 @@
+<img src="assets/logo.png" alt="" width="128" align="right">
+
 # Quadrillion Carrots Together
 
 **Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends: multiplayer, characters and
@@ -77,15 +79,18 @@ You need Windows and your own copy of the game on Steam. This version is for gam
 after a game update that it doesn't know, the mod says so and stays off until there is a new version.
 
 1. Download `QCMP-Setup.exe` from the [latest release](../../releases/latest).
-2. Run it. It finds the game through Steam, or asks for the folder. Windows may warn about an unknown publisher, as the
-   setup isn't signed: More info > Run anyway.
+2. Run it and press **Install**. It finds the game through Steam, and **Change** picks another folder. Windows may warn
+   about an unknown publisher, as the setup isn't signed: More info > Run anyway.
 3. Start the game through Steam as usual, and press **Multiplayer** in the main menu.
 
-This version was tested with several copies of the game on one PC. A game between friends through Steam
-hasn't been tried with it yet: if something goes wrong there, please open an issue.
+![The setup](docs/images/setup.jpg)
 
-Everyone who plays together needs the same version. Running the setup again updates the mod (your settings are kept) or
-removes it; it is in Windows' Installed apps too.
+**Updates:** run the same setup again. It looks for the newest version here on GitHub, shows it beside the one you have, and
+installs it; your settings are kept. Everyone who plays together needs the same version. The setup also repairs the mod
+and uninstalls it, which Windows' Installed apps can do too.
+
+Playing together through Steam has been tried out with a friend, and works. If something goes wrong for you, please open an
+issue.
 
 By hand: unzip `QCMP-mod.zip` into the game folder (Steam: right-click the game > Manage > Browse local files), so that
 `version.dll` sits next to `Quadrillion_Carrots.exe` with the `QCMP` folder beside it. To uninstall, delete those two.

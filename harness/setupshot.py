@@ -150,6 +150,16 @@ def main(out: Path) -> int:
         bad += not ok
         print("ok  " if ok else "FAIL", what, flush=True)
 
+    nice = Path(os.environ["PUBLIC"]) / "Quadrillion Carrots"  # for the README: nobody's name in it
+    if not nice.exists():
+        nice.mkdir()
+        (nice / "Quadrillion_Carrots.exe").write_bytes(b"")
+        with Setup(f"/D={nice}", "/noregistry", f"/releases={GitHub(mine, zip_).url}/latest") as s:
+            s.wait(lambda: s.enabled(PRIMARY), "the main button")
+            s.picture(out / "0-readme.png")
+        (nice / "Quadrillion_Carrots.exe").unlink()
+        nice.rmdir()
+
     ready = lambda s: s.wait(lambda: s.enabled(PRIMARY), "the main button")
     done = lambda s: s.wait(lambda: s.enabled(PRIMARY) and "Installing" not in s.text(STATUS) and "Downloading" not in s.text(STATUS) and s.text(STATUS), "the end")
 
@@ -166,6 +176,11 @@ def main(out: Path) -> int:
         s.click(PRIMARY)
         s.wait(lambda: dll.stat().st_size > 1000 and s.enabled(PRIMARY), "the repair")
         check(True, "repairs a broken file")
+
+    hub = GitHub(mine, zip_)
+    with Setup(*base, f"/releases={hub.url}/latest") as s:
+        ready(s)
+        check(s.text(PRIMARY) == "Repair", "the newest version already: nothing to update")
 
     hub = GitHub(newer, zip_, slow=2.5)
     with Setup(*base, f"/releases={hub.url}/latest", lang="fr") as s:

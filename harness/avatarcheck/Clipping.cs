@@ -133,7 +133,8 @@ internal sealed class Clipping(AvatarData data)
 
     /// <summary>How far this joint's knee is bent (AvatarLeg), in coarser steps than in the game: each one takes memory.</summary>
     private static int Knee(float rise) => AvatarLeg.For(rise).Step / 5 * 5;
-    private static int Knee(string joint, in AvatarPose p) => joint switch { "LegL" => Knee(p.RiseL), "LegR" => Knee(p.RiseR), _ => 0 };
+    private static int Elbow(float bent) => AvatarArm.Step(bent) / 3 * 3;
+    private static int Knee(string joint, in AvatarPose p) => joint switch { "LegL" => Knee(p.RiseL), "LegR" => Knee(p.RiseR), "ArmL" => Elbow(p.ElbowL), "ArmR" => Elbow(p.ElbowR), _ => 0 };
 
     private static Vector3[] Bent(Vector3[] points, int knee)
     {
@@ -150,7 +151,13 @@ internal sealed class Clipping(AvatarData data)
         string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))} {knee}";
         return _parts.GetOrAdd(key, _ => new(() =>
         {
-            AvatarData.Mesh Mesh(AvatarData.Piece p) => knee == 0 ? data.Meshes[p.Mesh] : data.Meshes[p.Mesh] with { Vertices = AvatarLeg.Bend(data.Meshes[p.Mesh], knee).Vertices };
+            AvatarData.Mesh Mesh(AvatarData.Piece p)
+            {
+                var m = data.Meshes[p.Mesh];
+                if (knee == 0) return m;
+                var (v, n) = joint.StartsWith("Arm") ? AvatarArm.Bend(m, knee, joint == "ArmL" != p.Mirrored) : AvatarLeg.Bend(m, knee);
+                return m with { Vertices = v, Normals = n };
+            }
             return new Part(joint, key, [.. AvatarShape.Spread(on.Select(p => (Mesh(p), p.Mirrored)), 0.015f).Select(p => new Vector3(p.X, p.Y, p.Z))], new(() => new Solid(on.Select(p => (Mesh(p), p.Mirrored)))));
         })).Value;
     }
@@ -158,16 +165,24 @@ internal sealed class Clipping(AvatarData data)
     private static Quaternion Q(Vec3 euler) => Unity.Euler(euler.X, euler.Y, euler.Z) is var q ? new(q.X, q.Y, q.Z, q.W) : default;
 
     /// <summary>From the joint's space to where the player stands. As RemoteAvatar.Apply does it.</summary>
-    private Matrix4x4 Place(int model, string joint, in AvatarPose p)
+    private Matrix4x4 Place(int model, string joint, in AvatarPose p) => Place(data, model, joint, p, coarse: true);
+
+    public static Matrix4x4 Place(AvatarData data, int model, string joint, in AvatarPose p, bool coarse = false)
     {
         Vec3 at = data.Animals[model].Joints.First(j => j.Name == joint).At;
         Matrix4x4 M(Vec3 turn, Vector3 to) => Matrix4x4.CreateFromQuaternion(Q(turn)) * Matrix4x4.CreateTranslation(to);
-        Vector3 v = new(at.X, at.Y, at.Z), riseL = new(0, p.RiseL - AvatarLeg.Shorter[Knee(p.RiseL)], 0), riseR = new(0, p.RiseR - AvatarLeg.Shorter[Knee(p.RiseR)], 0);
+        Matrix4x4 T(Quat turn, Vector3 to) => Matrix4x4.CreateFromQuaternion(new(turn.X, turn.Y, turn.Z, turn.W)) * Matrix4x4.CreateTranslation(to);
+        float Slide(float rise) => coarse ? rise - AvatarLeg.Shorter[Knee(rise)] : AvatarLeg.For(rise).Slide;
+        Vector3 v = new(at.X, at.Y, at.Z), riseL = new(0, Slide(p.RiseL), 0), riseR = new(0, Slide(p.RiseR), 0);
+        var (paw, thumb) = (AvatarArm.Paw(p.ElbowR, false), AvatarArm.Thumb(p.ElbowR));
         var body = M(p.Body, new(p.At.X, p.At.Y, p.At.Z));
         return joint switch
         {
             "Body" => body,
-            "ArmL" => M(p.ArmL, v) * body, "ArmR" => M(p.ArmR, v) * body,
+            "ArmL" => T(p.ArmL, v) * body, "ArmR" => T(p.ArmR, v) * body,
+            "Grip" => T(p.Grip(), new(paw.X, paw.Y, paw.Z)) * T(p.ArmR, new(0.185f, 0.835f, 0)) * body,
+            "Thumb" => Matrix4x4.CreateScale(AvatarArm.ThumbSize.X, AvatarArm.ThumbSize.Y, AvatarArm.ThumbSize.Z) * T(AvatarArm.Wrist(p.ElbowR, false), new(thumb.X, thumb.Y, thumb.Z)) * T(p.ArmR, new(0.185f, 0.835f, 0)) * body,
+            "Eyes" or "HappyEyes" or "SadEyes" => M(default, v) * M(p.Head, new(0, 0.93f, 0)) * body,
             "LegL" => M(p.LegL, v + riseL) * body, "LegR" => M(p.LegR, v + riseR) * body,
             "Head" => M(p.Head, v) * body, "Tail" => M(p.Tail, v) * body,
             "EarL" => M(p.EarL, v) * M(p.Head, new(0, 0.93f, 0)) * body, "EarR" => M(p.EarR, v) * M(p.Head, new(0, 0.93f, 0)) * body,
@@ -199,10 +214,20 @@ internal sealed class Clipping(AvatarData data)
         }
         Cycle("idle", new() { Tool = 255 });
         Cycle("walk", new() { Tool = 255, Speed = 3 });
+        Cycle("backwards", new() { Tool = 255, Speed = 3, Way = -1 }, 2);
+        foreach (int to in (int[])[-1, 1])
+        {
+            Cycle("sideways", new() { Tool = 255, Speed = 3, FeetL = 90 * to, FeetR = 90 * to }, 2);
+            Cycle("aslant", new() { Tool = 255, Speed = 8, FeetL = 45 * to, FeetR = 45 * to }, 2);
+            Cycle("turned", new() { Tool = 255, FeetL = 60 * to, FeetR = 60 * to }, 2);
+        }
         Cycle("sprint", new() { Tool = 255, Speed = 8 }, 2);
         Cycle("crouch", new() { Tool = 255, Crouch = 1 });
         Cycle("crouched walk", new() { Tool = 255, Crouch = 1, Speed = 2 });
         Cycle("jump", new() { Tool = 255, Air = 1 }, 2);
+        Cycle("rising", new() { Tool = 255, Air = 1, Rise = 1 }, 2);
+        Cycle("falling", new() { Tool = 255, Air = 1, Rise = -1 }, 2);
+        Cycle("landing", new() { Tool = 255, Land = 1 }, 2);
         for (float k = 0; k < 1; k += 0.1f) Cycle("taking off", new() { Tool = 255, Air = k, Speed = 6 }, 1);
         foreach (float pitch in (float[])[-70, -35, 0, 35, 70])
         {
@@ -273,7 +298,8 @@ internal sealed class Clipping(AvatarData data)
         {
             var shape = new AvatarShape(data, look);
             Frame last = default;
-            (Vec3 L, Vec3 R) was = default, turned = default;
+            (Vec3 L, Vec3 R) was = default;
+            AvatarPose.Kept turned = default;
             foreach (var f in frames)
             {
                 var p = f.Pose;
@@ -307,10 +333,10 @@ internal sealed class Clipping(AvatarData data)
             {
                 if (f.Pose.Stand < 1) continue;
                 var p = f.Pose;
-                (Vec3, Vec3) turned = default;
+                AvatarPose.Kept turned = default;
                 p.KeepClear(shape, ref turned, 9);
                 float low = legs.Min(l => { var at = Place(look.Model, l.j, p); return Sole(l.j, l.Item2, Knee(l.j, p)).Min(v => Vector3.Transform(v, at).Y); });
-                if (low > high.Up && f.Name is not ("sprint" or "taking off")) high = (low, $"{who}, {f.Name} at {f.Time:F2} s"); // both leap
+                if (low > high.Up && f.Name is not ("sprint" or "aslant" or "taking off")) high = (low, $"{who}, {f.Name} at {f.Time:F2} s"); // both leap
                 if (low < deep.Up) deep = (low, $"{who}, {f.Name} at {f.Time:F2} s");
                 if (f.Name == "idle" && MathF.Max(p.ArmR.Z, -p.ArmL.Z) is var z && z > arms.Out) arms = (z, who);
             }
@@ -334,7 +360,7 @@ internal sealed class Clipping(AvatarData data)
         // The frames as RemoteAvatar shows them: each animation starts from standing still.
         Frame[] Shown(IEnumerable<Frame> of, Look l)
         {
-            (Vec3, Vec3) turned = default;
+            AvatarPose.Kept turned = default;
             string name = "";
             return [.. of.Select(f =>
             {
@@ -355,13 +381,14 @@ internal sealed class Clipping(AvatarData data)
                 Matrix4x4 rest = Place(look.Model, moving, still with { ArmL = default, ArmR = default }), restB = Place(look.Model, into, still);
                 Matrix4x4.Invert(restB, out var back);
                 var free = a.Points.Where(p => p.Length() > socket && b.Solid.Value.At(Vector3.Transform(p, rest * back)) > -0.002f).ToArray();
-                var ball = Ball(free);
+                var bent = new Dictionary<int, (Vector3[] Points, (Vector3, float) Ball)>();
                 foreach (var f in all ??= Shown(Frames(Crown(look)), look))
                 {
                     Interlocked.Increment(ref frames);
                     var solid = Carried(look, into, Knee(into, f.Pose)).Solid.Value;
-                    var points = Bent(free, Knee(moving, f.Pose));
-                    var (middle, size) = points == free ? ball : Ball(points);
+                    int knee = Knee(moving, f.Pose);
+                    if (!bent.TryGetValue(knee, out var made)) made = bent[knee] = (Bent(free, knee), Ball(Bent(free, knee)));
+                    var (points, (middle, size)) = made;
                     var (depth, count, where) = Sunk(points, middle, size, Place(look.Model, moving, f.Pose), solid, Place(look.Model, into, f.Pose), least);
                     if (depth > least && moving[0] == 'A' && into[0] == 'L') // the shoulder's end and the top of a leg pulled up meet inside the body, where nobody sees them
                     {
