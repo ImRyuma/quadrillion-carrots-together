@@ -12,6 +12,7 @@ namespace Qcmp;
 /// purchased flag; the hook stays for direct calls.
 /// Anyone can carry a robot. A client that picks one up runs it itself while carrying it and streams its pose; the host
 /// (and everyone else) follows that player until the robot is put down, then the host takes over again from there.
+/// Whether a robot with a propeller flies comes with its pose; its blades, hovering and sound are each game's own.
 /// </summary>
 internal static unsafe partial class Sync
 {
@@ -42,8 +43,20 @@ internal static unsafe partial class Sync
     private static float _nextRobotStream, _nextRobotIndex;
     public static long RobotPosesApplied;
 
+    private const uint Flying = 1u << 31; // in the props a robot shows
+    private static nint _robotStartFlight, _robotStopFlight, _robotSpringWeights, _robotPresent, _robotAudio;
+    private static int _robotFlyingOff, _robotTakingOffOff;
+    private static float _frame;
+
     private static void InitRobots()
     {
+        _robotStartFlight = Il2Cpp.Method(_robotClass, "StartPropellerFlight", 1);
+        _robotStopFlight = Il2Cpp.Method(_robotClass, "StopPropellerFlight", 0);
+        _robotSpringWeights = Il2Cpp.Method(_robotClass, "SetFlightSpringWeights", 1);
+        _robotPresent = Il2Cpp.Method(_robotClass, "UpdateCollectorPresentation", 1);
+        _robotAudio = Il2Cpp.Method(_robotClass, "UpdateRobotAudio", 1);
+        _robotFlyingOff = Il2Cpp.FieldOffset(_robotClass, "_propellerFlying");
+        _robotTakingOffOff = Il2Cpp.FieldOffset(_robotClass, "_takingOff");
         _robotAnimatorOff = Il2Cpp.FieldOffset(_robotClass, "Animator");
         _robotAgentOff = Il2Cpp.FieldOffset(_robotClass, "Agent");
         _robotFakeBoxesOff = Il2Cpp.FieldOffset(_robotClass, "FakeBoxes");
@@ -85,8 +98,43 @@ internal static unsafe partial class Sync
     [UnmanagedCallersOnly]
     private static void RobotLateUpdateHook(nint self, nint method)
     {
-        if (IsPuppet(self)) return;
-        ((delegate* unmanaged<nint, nint, void>)_robotLateUpdateOrig)(self, method);
+        if (!IsPuppet(self)) { ((delegate* unmanaged<nint, nint, void>)_robotLateUpdateOrig)(self, method); return; }
+        if (*(byte*)(self + _robotFlyingOff) == 0) return;
+        try
+        {
+            *(byte*)(self + _robotTakingOffOff) = 0; // it rises with the pose we get; while this is set the blades wait for a take-off
+            float dt = _frame, speed = 0;
+            Il2Cpp.Invoke(_robotPresent, self, (nint)(&dt));
+            Il2Cpp.Invoke(_robotAudio, self, (nint)(&speed));
+        }
+        catch (Exception e) { LogOnceSync("robot flight", e); }
+    }
+
+    /// <summary>A robot we only follow flies, or doesn't, as it does where it is run.</summary>
+    private static void FollowFlight(nint robot, bool flying)
+    {
+        if (*(byte*)(robot + _robotHasPropOff) == 0 || *(byte*)(robot + _robotFlyingOff) != 0 == flying) return;
+        if (flying)
+        {
+            byte on = 1;
+            Il2Cpp.Invoke(_robotSpringWeights, robot, (nint)(&on));
+            *(byte*)(robot + _robotFlyingOff) = 1;
+        }
+        else Il2Cpp.Invoke(_robotStopFlight, robot);
+    }
+
+    /// <summary>Runs a robot again that another player did, from where it is. One with a propeller takes off anew, as
+    /// the game has it do.</summary>
+    private static void RunAgain(nint robot)
+    {
+        if (*(byte*)(robot + _robotHasPropOff) != 0)
+        {
+            byte no = 0; // not already up there
+            Il2Cpp.Invoke(_robotStopFlight, robot);
+            Il2Cpp.Invoke(_robotStartFlight, robot, (nint)(&no));
+            if (*(byte*)(robot + _robotFlyingOff) != 0) return;
+        }
+        SetAgent(robot, true);
     }
 
     /// <summary>
@@ -248,6 +296,7 @@ internal static unsafe partial class Sync
             if (go != 0 && Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_goActiveSelf, go)) != 0) mask |= 1u << bit;
             bit++;
         }
+        if (*(byte*)(robot + _robotFlyingOff) != 0) mask |= Flying;
         return mask;
     }
 
@@ -268,6 +317,7 @@ internal static unsafe partial class Sync
     public static void RobotTick(float dt)
     {
         if (_net == null) return;
+        _frame = dt;
         float now = Unity.RealTime;
         var table = RobotTable();
         if (now >= _nextPurchaseScan)
@@ -355,6 +405,8 @@ internal static unsafe partial class Sync
             var robot = Il2Cpp.Target(p.Handle);
             if (!Unity.Alive(robot)) continue;
             if (!p.Puppeted) BecomePuppet(robot, p);
+            else if (AgentOn(robot)) SetAgent(robot, false); // fitting a propeller turns it on, and it would hold the robot down
+            FollowFlight(robot, (props & Flying) != 0);
             p.Target = pos; p.TargetRot = q; p.HasTarget = true;
             var animator = *(nint*)(robot + _robotAnimatorOff);
             if (animator != 0 && Unity.Alive(animator))
@@ -383,6 +435,9 @@ internal static unsafe partial class Sync
         }
         Log.Info($"robot {RobotId(robot)} now follows {(p.CarriedBy != Nobody ? $"player {p.CarriedBy}, who carries it" : "the host")}");
     }
+
+    private static bool AgentOn(nint robot) =>
+        *(nint*)(robot + _robotAgentOff) is var agent && agent != 0 && Unity.Alive(agent) && Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_agentGetEnabled, agent)) != 0;
 
     private static void SetAgent(nint robot, bool on)
     {
@@ -494,7 +549,7 @@ internal static unsafe partial class Sync
             if (_net!.IsHost)
             {
                 p.Puppeted = false; // ours to run again, from where it was put down
-                SetAgent(bot, true);
+                RunAgain(bot);
             }
             Log.Info($"robot {rid}: put down at {pos.X:0.0},{pos.Y:0.0},{pos.Z:0.0}");
             return true;

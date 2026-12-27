@@ -72,6 +72,9 @@ internal static unsafe partial class Sync
             w.WriteBoolean("carried", *(byte*)(r + _robotCarriedOff) != 0);
             w.WriteString("state", StateName(*(nint*)(r + _robotMachineOff)));
             w.WriteVec("pos", Pos(r));
+            w.WriteBoolean("flying", *(byte*)(r + _robotFlyingOff) != 0);
+            w.WriteNumber("blade_speed", *(float*)(r + Il2Cpp.FieldOffset(_robotClass, "_flightBladeSpeed")));
+            w.WriteBoolean("agent_on", AgentOn(r));
             if (_robotZoneOff < 0) _robotZoneOff = Il2Cpp.FieldOffset(_robotClass, "_workZone");
             w.WriteNumber("zone", (long)*(nint*)(r + _robotZoneOff));
             w.WriteEndObject();

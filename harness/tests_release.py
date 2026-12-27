@@ -177,6 +177,23 @@ def test_propeller(keep: bool = False) -> bool:
         a, b = _pf(h, fid), _pf(c, fid)
         ok &= _check(not a.get("active") and not b.get("active"), f"no loose copy left anywhere (host {a.get('active')}, client {b.get('active')})")
 
+        # It takes off for both, blades turning, right away and again after the client moved it.
+        def flies(ctl):
+            r = next(r for r in ctl.call("entities", timeout_ms=15000)["robots"] if r["id"] == bot)
+            return r if r["flying"] and r["blade_speed"] > 1000 and r["pos"][1] > bpos[1] + 0.5 else None
+        for when in ("once fitted", "put down again"):
+            up = _wait(lambda: (a := flies(h)) and (b := flies(c)) and _dist(a["pos"], b["pos"]) < 1.5 and (a, b), 10)
+            ok &= _check(bool(up) and not up[1]["agent_on"], f"the robot flies for both, {when}: {up}")
+            if when == "once fitted":
+                at = next(r for r in c.call("entities", timeout_ms=15000)["robots"] if r["id"] == bot)["pos"]
+                c.call("teleport", pos=[at[0] + 1.5, bpos[1] + 0.5, at[2]])
+                ok &= _check(bool(c.call("robot_carry", id=bot).get("picked")), "the client picks the flying robot up")
+                time.sleep(1.5)
+                me = c.call("state")["player"]["pos"]
+                r = c.call("robot_carry", place=[me[0] + 2.0, me[1], me[2]])
+                ok &= _check(bool(r.get("placed")), f"and puts it down ({r})")
+                time.sleep(4)
+
         # 6. Refusal: a second propeller can't go on a robot that has one, and in a race for one robot the host wins
         # and the client keeps its propeller.
         more = [x for x in cands[1:3]]

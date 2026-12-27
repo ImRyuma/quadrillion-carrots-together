@@ -36,7 +36,7 @@ internal static unsafe partial class Sync
             p.HasTarget = false;
             if (!p.Puppeted) continue;
             p.Puppeted = false;
-            if (Unity.Alive(robot)) SetAgent(robot, true);
+            if (Unity.Alive(robot)) RunAgain(robot);
         }
         foreach (var (m, p) in MandraPuppets)
         {
@@ -71,7 +71,7 @@ internal static unsafe partial class Sync
             p.CarriedBy = Nobody;
             p.Puppeted = false;
             if (!Unity.Alive(robot)) continue;
-            SetAgent(robot, true);
+            RunAgain(robot);
             SendRobotRelease(robot);
             Log.Info($"robot {RobotId(robot)}: its carrier left");
         }

@@ -37,11 +37,13 @@ For game build 27552034 (2026-12-20). Everyone needs this version: it doesn't pl
   crouch, jump and play the emotes, as tall as you are: their eyes are where yours are. Arms and legs bend,
   feet stay where they step, also sideways and backwards, and ears and tails sway. The
   **Character** tab changes yours: its coat, hair, clothes and accessory, with a preview; the others see it at once.
-- New: you see your own animal in first person, alone or with friends: its paws hold the tools, its body is there when
-  you look down. Cutscenes stay as they were. "See your own body" in the options turns it off.
+- New: you see your own animal in first person, alone or with friends: both paws hold the tools, you see your own
+  emotes, and its body is there when you look down. Cutscenes stay as they were. "See your own body" in the options turns it off.
 - New: the most players in a game you host (2 to 17), and switches for the names above players and for the chat.
 - Changed: a **Multiplayer** button in the main menu and the pause menu opens a screen that works like the game's own
   Settings, with tabs to play, for the difficulty, options and mods. It replaces the panel in the corner.
+- Fixed: a robot given a propeller stayed on the ground for everyone but the host until someone moved it, and its blades
+  then stood still.
 - Fixed: a friend's hits on a mandragora only counted with grenades. Now every tool's hits reach the host.
 - Changed: a Steam game now takes up to 17 players by default (it was 8); lower it in the options.
 - Faster: events between players cost less time and memory, and finding a carrot in the world is several times quicker.

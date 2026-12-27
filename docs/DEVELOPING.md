@@ -53,3 +53,5 @@ the emotes that mods bring. `test modemotes` plays those with two players: the w
 `test worlds` has the host change worlds under a friend and a friend start one of their own while waiting, `test handover`
 has players leave with a robot and a box in their hands, and `test alone` goes on without the host.
 `harness\modcheck\check.cmd <dotnet.exe>` checks the mod loader without the game.
+`eyes-wave`, `eyes-pull` or `eyes-carry` draws a clip as the player sees their own arms (`AvatarView.cs`); `eyes-tool1` and
+`eyes-use1` need the game's tools, which are not in this repository (`QCMP_FILM_TOOLS`, read in `Film.cs`).
