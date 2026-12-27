@@ -104,9 +104,10 @@ internal struct AvatarPose
         // The legs undo that, so that the feet stay flat and point where it goes.
         float bend = m.Figure ? -55f * m.Crouch : 0, apart = m.Figure ? 0 : 38f * m.Crouch; // a squat: knees and toes outwards
         float across = -over / hip * Deg;
+        float pass = 12f * MathF.Abs(MathF.Sin(feet / Deg)) * walk; // sideways the legs go past one another: further apart
         var level = AvatarArm.Back(Unity.Euler(p.Body.X, p.Body.Y, p.Body.Z));
-        p.LegL = AvatarArm.Euler(AvatarArm.Times(level, Unity.Euler(-aheadL * swing + bend - 34f * up - 24f * top - 16f * down, m.FeetL - apart, across)));
-        p.LegR = AvatarArm.Euler(AvatarArm.Times(level, Unity.Euler(-aheadR * swing + bend + 22f * up + 12f * top + 4f * down, m.FeetR + apart, across)));
+        p.LegL = AvatarArm.Euler(AvatarArm.Times(level, Unity.Euler(-aheadL * swing + bend - 34f * up - 24f * top - 16f * down, m.FeetL - apart, across - pass)));
+        p.LegR = AvatarArm.Euler(AvatarArm.Times(level, Unity.Euler(-aheadR * swing + bend + 22f * up + 12f * top + 4f * down, m.FeetR + apart, across + pass)));
         (p.TuckL, p.TuckR) = (0.13f * up + 0.10f * top + 0.05f * down, 0.07f * up + 0.07f * top + 0.02f * down);
 
         p.Tail.X = MathF.Sin(m.Time * 2.1f) * 4f - 14f * (walk - run) + 6f * bounce * run + 20f * down - 6f * up; // up when it sprints, out of the way of the legs
@@ -356,14 +357,15 @@ internal struct AvatarPose
             case Hug: // a step to the left and in: chests a hand apart, heads side by side, the right arm over, the left arm under
                 float close = During(t, 0.05f, 0.50f, 1.95f, 2.35f);
                 float squeeze = During(t, 0.55f, 0.8f, 1.6f, 1.9f);
-                float walkL = MathF.Sin(MathF.PI * Ease(t, 0.05f, 0.30f)) + MathF.Sin(MathF.PI * Ease(t, 1.92f, 2.14f)), walkR = MathF.Sin(MathF.PI * Ease(t, 0.29f, 0.55f)) + MathF.Sin(MathF.PI * Ease(t, 2.13f, 2.38f));
-                var there = new Vec3(-0.135f, 0, 0.23f);
-                p.Lean(new Vec3(5f * close, 0, 2.5f * Sin(t * 0.8f) * squeeze), new Vec3(-0.135f * close, -0.01f * squeeze, 0.252f * close),
-                    Add(Vec3.Lerp(default, there, During(t, 0.05f, 0.30f, 1.92f, 2.14f)), new Vec3(0, 0.05f * walkL, 0)), Add(Vec3.Lerp(default, there, During(t, 0.29f, 0.55f, 2.13f, 2.38f)), new Vec3(0, 0.05f * walkR, 0)));
+                // The left foot goes first on the way in, the right one on the way back, or they'd meet.
+                float walkL = MathF.Sin(MathF.PI * Ease(t, 0.05f, 0.30f)) + MathF.Sin(MathF.PI * Ease(t, 2.13f, 2.38f)), walkR = MathF.Sin(MathF.PI * Ease(t, 0.29f, 0.55f)) + MathF.Sin(MathF.PI * Ease(t, 1.92f, 2.14f));
+                var there = new Vec3(-0.175f, 0, 0.203f);
+                p.Lean(new Vec3(5f * close, 0, 2.5f * Sin(t * 0.8f) * squeeze), new Vec3(-0.175f * close, -0.01f * squeeze, 0.225f * close),
+                    Add(Vec3.Lerp(default, there, During(t, 0.05f, 0.30f, 2.13f, 2.38f)), new Vec3(0, 0.05f * walkL, 0)), Add(Vec3.Lerp(default, there, During(t, 0.29f, 0.55f, 1.92f, 2.14f)), new Vec3(0, 0.05f * walkR, 0)));
                 p.Head = new Vec3(4f * close, -30f * close, 8f * close);
                 p.Tail.Y += Sin(t * 1.8f) * 18f;
                 p.EarL.X = p.EarR.X = -10f * close;
-                p.Reach(false, Vec3.Lerp(new Vec3(0.47f, 0.95f, 0.26f), new Vec3(0.33f, 0.98f, 0.40f), squeeze), close);
+                p.Reach(false, Vec3.Lerp(new Vec3(0.47f, 0.95f, 0.26f), new Vec3(0.40f, 0.90f, 0.38f), squeeze), close);
                 p.Reach(true, Vec3.Lerp(new Vec3(-0.42f, 0.66f, 0.26f), new Vec3(-0.17f, 0.61f, 0.36f), squeeze), close);
                 break;
 
