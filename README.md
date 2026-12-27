@@ -2,8 +2,8 @@
 
 # Quadrillion Carrots Together
 
-**Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends: multiplayer, characters and
-mods.** One world, one wallet, up to 17 farm animals pulling carrots together, through Steam or by IP address. It also
+**Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends: an online co-op
+multiplayer mod, with characters and a mod loader.** One world, one wallet, up to 17 farm animals pulling carrots together, through Steam or by IP address. It also
 adds emotes, difficulty settings and a loader for mods.
 
 ![Eight players in one world: cats, rabbits, wolves and lynxes, each with its own look and a tool in hand](docs/images/characters.jpg)
