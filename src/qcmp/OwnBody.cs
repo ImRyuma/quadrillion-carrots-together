@@ -4,33 +4,21 @@ namespace Qcmp;
 
 /// <summary>
 /// The player's own animal, seen in first person: the game shows only the held tool. It is placed right after the game
-/// has placed the camera and moved the tools (CinemachineBrain.LateUpdate), so it never lags behind them. The head only
-/// casts its shadow, since the camera is inside it. Cutscenes stay as the game made them, without it: the intro, waking
+/// has placed the camera and moved the tools (CinemachineBrain.LateUpdate), so it never lags behind them. The arms go where
+/// AvatarView says. The head only casts its shadow, since the camera is inside it. Cutscenes stay as the game made them, without it: the intro, waking
 /// up on the chair after it, and any that films from elsewhere.
 /// </summary>
 internal static unsafe class OwnBody
 {
     public const float StandingEye = 1.7f; // metres above the ground, measured in the game
 
-    /// <summary>
-    /// Where the right paw holds each tool: the part, seen from the tool's object, a point in metres along that part's
-    /// axes, and how far out to the right the arm comes from, so it doesn't pass through a bulky one.
-    /// </summary>
-    private static readonly (string Part, Vec3 Grip, float Out)[] Grips =
-    [
-        ("Fork/Pivot/SM_Fork", new(0, -0.42f, 0), 0),
-        ("Rake/Pivot/SM_Rake", new(0, -0.42f, 0), 0),
-        ("Vacuum/Pivot/SM_CarrotVac", new(0, 0.185f, -0.05f), 0.35f),
-        ("GrenadeLauncher/Pivot/Recoil", new(-0.185f, 0.61f, -0.02f), 0.4f),
-        ("Root/WalkieTalkie/SM_WalkieTalkie", new(0.05f, 0.19f, -0.06f), 0.2f),
-        ("Held Boomerang", new(0, 0, 0), 0),
-    ];
-
-    private static nint _lateUpdateOrig, _cameraMain, _getName, _activeInHierarchy, _currentChair;
-    private static int _chairCameraOff, _chairRestOff, _toolsHiddenOff;
+    private static nint _lateUpdateOrig, _cameraMain, _getName, _activeInHierarchy, _currentChair, _forceRenderingOff;
+    private static int _chairCameraOff, _chairRestOff, _toolsHiddenOff, _toolRenderersOff;
     private static RemoteAvatar? _body;
-    private static byte _id, _gesture;
-    private static float _sit, _hands, _last;
+    private static byte _id;
+    private static AvatarView.Shown _arms;
+    private static bool _toolAway; // for an emote
+    private static float _sit, _last;
     private static Vec3 _seat;   // the direction the chair faces
     private static int _frame;
     private static bool _broken;
@@ -47,7 +35,10 @@ internal static unsafe class OwnBody
         _chairCameraOff = Il2Cpp.FieldOffset(chair, "_camera");
         _chairRestOff = Il2Cpp.FieldOffset(chair, "_cameraRestRotation");
         _currentChair = Il2Cpp.Method(Il2Cpp.Class(game, "QuadrillionCarrots", "PlayerCharacter"), "get_CurrentChair", 0);
-        _toolsHiddenOff = Il2Cpp.FieldOffset(Il2Cpp.Class(game, "QuadrillionCarrots", "ToolSelector"), "_toolsHidden");
+        var selector = Il2Cpp.Class(game, "QuadrillionCarrots", "ToolSelector");
+        _toolsHiddenOff = Il2Cpp.FieldOffset(selector, "_toolsHidden");
+        _toolRenderersOff = Il2Cpp.FieldOffset(selector, "_toolRenderers");
+        _forceRenderingOff = Il2Cpp.Method(Il2Cpp.Class(core, "UnityEngine", "Renderer"), "set_forceRenderingOff", 1);
         _lateUpdateOrig = Hooks.Install(Il2Cpp.Method(Il2Cpp.Class("Unity.Cinemachine", "Unity.Cinemachine", "CinemachineBrain"), "LateUpdate", 0),
             (nint)(delegate* unmanaged<nint, nint, void>)&LateUpdateHook, "CinemachineBrain.LateUpdate");
     }
@@ -70,6 +61,7 @@ internal static unsafe class OwnBody
 
     private static void Remove()
     {
+        PutToolAway(false);
         _body?.Destroy();
         _body = null;
         _pawGap = -1;
@@ -113,7 +105,7 @@ internal static unsafe class OwnBody
         byte id = Session.Net?.MyId ?? 0;
         if (_body is { Alive: false } || _id != id) Remove();
         bool made = _body == null;
-        if (made) (_sit, _hands) = (sitting ? 1 : 0, 0);
+        if (made) (_sit, _arms) = (sitting ? 1 : 0, default);
         _body ??= RemoteAvatar.Make(_id = id, Wardrobe.Own, 0);
         var was = _body.Look;
         _body.SetLook(Wardrobe.Own);
@@ -126,46 +118,56 @@ internal static unsafe class OwnBody
         _body.UpdateOwn(eye, floor, turn, StandingEye, sit, flags, dt);
         _eyeGap = _body.EyeAt().DistanceTo(eye);
 
-        // The paws: around the tool, or out in front to pull carrots by hand and to carry a propeller.
-        _pawGap = -1;
+        // The arms: on the tool, out in front to pull carrots by hand and to carry a propeller, or as the emote has them.
         var look = Unity.GetRotation(view);
-        Vec3 InView(float right, float up, float forward) => Add(camera, AvatarPose.Turn(look, new Vec3(right, up, forward)));
-        bool busy = sit > 0.5f || _body.Emote is not (0 or AvatarPose.Wave or AvatarPose.ThumbsUp);
-        bool pulling = tool == 0 && (flags & (byte)Mod.StateFlags.UsingTool) != 0, carrying = tool == Sync.ToolPropeller;
-        if (_body.Emote != 0) _gesture = _body.Emote; // these two are beside or below what the player sees: shown in front
-        else if (pulling || carrying) _gesture = 0;
-        _hands = Math.Clamp(_hands + (!busy && (pulling || carrying || _body.Emote != 0) ? dt : -dt) * 6, 0, 1);
-        if (busy) return;
-        if (_hands > 0 && _gesture != 0)
+        bool usingTool = (flags & (byte)Mod.StateFlags.UsingTool) != 0, emoting = _body.Emote != 0 && !usingTool;
+        PutToolAway(emoting && sit < 0.5f);
+        int what = 0; // the body's own arms, as they hang
+        AvatarView.Arms arms = default;
+        if (sit > 0.5f) { }
+        else if (emoting)
         {
-            var at = _gesture == AvatarPose.Wave ? InView(0.34f + 0.1f * MathF.Sin(now * 14), -0.08f, 0.62f) : InView(0.2f, -0.17f, 0.6f);
-            _body.HoldAt(false, at, _gesture == AvatarPose.Wave ? InView(0.4f, -0.7f, 0.35f) : InView(0.3f, -0.2f, 0), _hands); // level, or the thumb points at the camera
+            if (AvatarView.Emote(_body.Emote, _body.EmoteTime) is { } shown) (what, arms) = (1000 + _body.Emote, shown);
         }
-        else if (_hands > 0)
-        {
-            float tug = carrying ? 0 : MathF.Sin(now * 9f);
-            foreach (int side in (int[])[-1, 1])
-                _body.HoldAt(side < 0, InView(0.17f * side, -0.27f + 0.04f * tug, 0.62f - 0.06f * tug), _body.ShoulderAt(side < 0), _hands);
-        }
-        else if (tool != 255 && Held() is var (grip, outwards))
-        {
-            _body.HoldAt(false, grip, Add(_body.ShoulderAt(false), AvatarPose.Turn(look, new Vec3(outwards, 0, 0))), 1);
-            _pawGap = _body.RightPaw().DistanceTo(grip);
-        }
+        else if (tool == Sync.ToolPropeller) (what, arms) = (1, AvatarView.Carrying);
+        else if (tool == 0 && usingTool) (what, arms) = (2, AvatarView.Pulling(now));
+        else if (tool != 255 && Held(camera, look) is { } held) (what, arms) = (10 + tool, held);
+        arms = _arms.Step(what, arms, dt);
+        if (arms.Level) look = Unity.Euler(0, Mod.Yaw(player), 0);
+        _body.PutArm(true, arms.L, camera, look);
+        _body.PutArm(false, arms.R, camera, look);
+        _pawGap = what < 10 ? -1 : _body.RightPaw().DistanceTo(Add(camera, AvatarPose.Turn(look, arms.R.Paw)));
     }
 
-    /// <summary>Where the selected tool is held now, if it is in view.</summary>
-    private static (Vec3, float)? Held()
+    /// <summary>The game's tools are not drawn while the paws are busy with an emote; it hides them the same way for a box.</summary>
+    private static void PutToolAway(bool away)
+    {
+        if (away == _toolAway) return;
+        _toolAway = away;
+        var (selector, _) = Mod.SelectedTool();
+        if (selector == 0) return;
+        byte off = away ? (byte)1 : *(byte*)(selector + _toolsHiddenOff);
+        foreach (var r in Il2Cpp.ArrayItems(*(nint*)(selector + _toolRenderersOff)))
+            if (r != 0 && Unity.Alive(r)) Il2Cpp.Invoke(_forceRenderingOff, r, (nint)(&off));
+    }
+
+    /// <summary>The arms that hold the selected tool where it is now, if it is in view.</summary>
+    private static AvatarView.Arms? Held(Vec3 camera, Quat look)
     {
         var (selector, tool) = Mod.SelectedTool();
         if (tool == 0 || *(byte*)(selector + _toolsHiddenOff) != 0) return null;
         var t = Unity.ComponentTransform(tool);
-        foreach (var (path, at, outwards) in Grips)
+        var back = AvatarArm.Back(look);
+        foreach (var (right, left) in AvatarView.Grips)
         {
-            var part = Unity.Find(t, path);
+            var part = Unity.Find(t, right.Part);
             if (part == 0) continue;
             if (Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_activeInHierarchy, Unity.ComponentGameObject(part))) == 0) return null; // thrown
-            return (Add(Unity.GetPosition(part), AvatarPose.Turn(Unity.GetRotation(part), at)), outwards);
+            Vec3 at = Unity.GetPosition(part);
+            at = AvatarPose.Turn(back, new Vec3(at.X - camera.X, at.Y - camera.Y, at.Z - camera.Z));
+            var turn = AvatarArm.Times(back, Unity.GetRotation(part));
+            AvatarView.Arm Hold(in AvatarView.Grip g) => AvatarView.Hold(g, Add(at, AvatarPose.Turn(turn, g.At)), AvatarPose.Turn(turn, g.Along));
+            return new(left is { } l ? Hold(l) : default, Hold(right));
         }
         return null;
     }
@@ -242,7 +244,7 @@ internal sealed unsafe partial class RemoteAvatar
         _pose = pose;
         Apply(pose, emoting);
         if (_figure) return;
-        foreach (int side in (int[])[-1, 1]) // where HoldAt may have moved them from
+        foreach (int side in (int[])[-1, 1]) // where PutArm may have moved them from
             Unity.SetLocalPosition(side < 0 ? _armL : _armR, new Vec3(AvatarPose.Shoulder.X * side, AvatarPose.Shoulder.Y, AvatarPose.Shoulder.Z));
     }
 
@@ -254,45 +256,22 @@ internal sealed unsafe partial class RemoteAvatar
         return new Vec3(p.X + ahead.X, p.Y, p.Z + ahead.Z);
     }
 
-    public Vec3 ShoulderAt(bool left) => Unity.GetPosition(left ? _armL : _armR);
-
     public Vec3 RightPaw() => Unity.GetPosition(_grip);
 
-    /// <summary>
-    /// After UpdateOwn: brings a paw to a point of the world. The arm is short, so it is stretched out and moved along with the paw;
-    /// its other end is out of view. from: where the arm comes from. k: 0 leaves it as it hangs, 1 all the way.
-    /// </summary>
-    public void HoldAt(bool left, Vec3 to, Vec3 from, float k)
+    public float EmoteTime => _emoteTime;
+
+    /// <summary>After UpdateOwn: brings an arm in front of the camera, from where it hangs, as far as it is shown.</summary>
+    public void PutArm(bool left, in AvatarView.Arm to, Vec3 camera, Quat look)
     {
-        if (_figure) return;
+        if (_figure || to.Shown <= 0) return;
         var arm = left ? _armL : _armR;
-        var body = Unity.GetRotation(_body);
-        float elbow = AvatarArm.Step((left ? _pose.ElbowL : _pose.ElbowR) * (1 - k)) * AvatarArm.Degrees;
-        BendElbow(left, elbow);
-        var paw = AvatarArm.Paw(elbow, left);
-        Vec3 shoulder = ShoulderAt(left), hanging = AvatarPose.Turn(Unity.GetRotation(arm), paw);
-        var rest = new Vec3(shoulder.X + hanging.X * _scale, shoulder.Y + hanging.Y * _scale, shoulder.Z + hanging.Z * _scale);
-        to = Vec3.Lerp(rest, to, k);
-        from = Vec3.Lerp(shoulder, from, k);
-        var turn = Between(AvatarPose.Turn(body, paw), new Vec3(to.X - from.X, to.Y - from.Y, to.Z - from.Z));
-        var q = Times(turn, body);
-        var reach = AvatarPose.Turn(q, paw);
-        Unity.SetRotation(arm, q);
-        Unity.SetPosition(arm, new Vec3(to.X - reach.X * _scale, to.Y - reach.Y * _scale, to.Z - reach.Z * _scale));
+        var (shoulder, turn, elbow) = AvatarView.Place(to, left, _scale);
+        float k = to.Shown, hanging = left ? _pose.ElbowL : _pose.ElbowR;
+        shoulder = AvatarPose.Turn(look, shoulder);
+        BendElbow(left, AvatarArm.Step(hanging + (elbow - hanging) * k) * AvatarArm.Degrees);
+        Unity.SetRotation(arm, AvatarArm.Mix(Unity.GetRotation(arm), AvatarArm.Times(look, turn), k));
+        Unity.SetPosition(arm, Vec3.Lerp(Unity.GetPosition(arm), new Vec3(camera.X + shoulder.X, camera.Y + shoulder.Y, camera.Z + shoulder.Z), k));
     }
-
-    /// <summary>The shortest turn that brings a's direction to b's.</summary>
-    private static Quat Between(Vec3 a, Vec3 b)
-    {
-        float x = a.Y * b.Z - a.Z * b.Y, y = a.Z * b.X - a.X * b.Z, z = a.X * b.Y - a.Y * b.X;
-        float w = a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.DistanceTo(default) * b.DistanceTo(default);
-        float n = MathF.Sqrt(x * x + y * y + z * z + w * w);
-        return n < 1e-6f ? new Quat(0, 0, 0, 1) : new Quat(x / n, y / n, z / n, w / n);
-    }
-
-    private static Quat Times(Quat a, Quat b) => new(
-        a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y, a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
-        a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W, a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z);
 
     /// <summary>Shows only the shadow of the head and what it wears.</summary>
     public void ShadowOnlyHead()

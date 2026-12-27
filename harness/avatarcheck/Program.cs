@@ -202,6 +202,42 @@ for (byte e = 1; e <= AvatarPose.Patted; e++)
     }
     Check(slide < 0.45f && apart < 1.2f, $"steps: a foot on the ground slides at most {slide * 100:F0} % of the way; {apart:F2} radians between 25 and 144 frames a second after 4 s");
 }
+{
+    // In first person (AvatarView): the paws are in the picture, the open end of the arm never is, and nothing jumps.
+    const float size = 1.39f, up = 0.70f, aside = up * 16 / 9; // tangents of half the picture, 70 degrees high
+    static float Out(Vec3 p) => p.Z < 0.05f ? 9 : MathF.Max(MathF.Abs(p.X) / p.Z / aside, MathF.Abs(p.Y) / p.Z / up); // 1: at the edge
+    float end = 9, jump = 0;
+    string endOf = "", jumpOf = "";
+    var hidden = new List<string>();
+    var shown = new AvatarView.Shown();
+    AvatarView.Arms last = default;
+    var clips = Enumerable.Range(1, AvatarPose.Patted).Select(e => ($"emote {e}", (int)e, AvatarPose.Loops((byte)e) ? 8f : AvatarPose.Seconds((byte)e), (Func<float, AvatarView.Arms?>)(t => AvatarView.Emote((byte)e, t))))
+        .Append(("pulling", 100, 2f, t => AvatarView.Pulling(t))).Append(("carrying", 101, 1f, _ => AvatarView.Carrying));
+    foreach (var (name, id, seconds, arms) in clips)
+    {
+        if (arms(0) == null) { if (id != AvatarPose.Sit) hidden.Add(name); continue; }
+        float seen = 9;
+        for (float t = 0; t < seconds; t += 1 / 60f)
+        {
+            var a = shown.Step(id, arms(t)!.Value, 1 / 60f);
+            foreach (bool left in new[] { true, false })
+            {
+                var arm = left ? a.L : a.R;
+                if (arm.Shown < 0.99f) continue;
+                var (shoulder, turn, elbow) = AvatarView.Place(arm, left, size);
+                var paw = AvatarPose.Turn(turn, AvatarArm.Paw(elbow, left));
+                if (new Vec3(shoulder.X + paw.X * size, shoulder.Y + paw.Y * size, shoulder.Z + paw.Z * size).DistanceTo(arm.Paw) > 0.001f) hidden.Add(name + " (the paw isn't where it should be)");
+                seen = MathF.Min(seen, Out(arm.Paw));
+                if (Out(shoulder) < end) (end, endOf) = (Out(shoulder), $"{name} at {t:F2} s");
+            }
+            foreach (var (now, was) in new[] { (a.L, last.L), (a.R, last.R) })
+                if (now.Shown > 0.3f && was.Shown > 0.3f && now.Paw.DistanceTo(was.Paw) is var d && d > jump) (jump, jumpOf) = (d, $"{name} at {t:F2} s");
+            last = a;
+        }
+        if (seen > 0.95f) hidden.Add(name);
+    }
+    Check(hidden.Count == 0 && end > 1.05f && jump < 0.08f, $"first person: paws in the picture{(hidden.Count > 0 ? ", but not in " + string.Join(", ", hidden.Distinct()) : "")}; the shoulder no nearer its edge than {end:F2} ({endOf}); at most {jump * 100:F1} cm a frame ({jumpOf})");
+}
 foreach (var line in new Clipping(data).Stance()) Check(line.Ok, line.What);
 {
     var (jump, when) = new Clipping(data).Smooth();

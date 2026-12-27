@@ -13,6 +13,7 @@
     <Compile Include="../../src/qcmp/AvatarArm.cs" />
     <Compile Include="../../src/qcmp/AvatarMover.cs" />
     <Compile Include="../../src/qcmp/AvatarPaint.cs" />
+    <Compile Include="../../src/qcmp/AvatarView.cs" />
     <Compile Include="../../src/qcmp/AvatarSway.cs" />
     <Compile Include="../../src/qcmp/AvatarPose.cs" />
     <Compile Include="../../src/qcmp/AvatarShape.cs" />

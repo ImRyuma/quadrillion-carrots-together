@@ -6,12 +6,17 @@ using Qcmp;
 /// <summary>
 /// The animations as they are in the game, drawn without it: the same code moves the same meshes, over a floor of squares
 /// that shows whether the feet slide. --film out.raw [clip[:model[:view]]...]; harness/film.py makes pictures of the result.
+/// Clips that start with "eyes-" are what the player sees: eyes-wave and so on, eyes-pull, eyes-tool1 (a tool's number) and
+/// eyes-use1. Their view is how far they look down. The tools are the game's own and not in this repository: QCMP_FILM_TOOLS
+/// names a file with them (see Tools below), without it only the paws are drawn.
 /// </summary>
 internal sealed unsafe class Film(AvatarData data)
 {
-    private static readonly int Zoom = int.Parse(Environment.GetEnvironmentVariable("QCMP_FILM_ZOOM") ?? "1"), W = 280 * Zoom, H = 330 * Zoom;
+    private static readonly int Zoom = int.Parse(Environment.GetEnvironmentVariable("QCMP_FILM_ZOOM") ?? "1");
+    private int W = 280 * Zoom, H = 330 * Zoom;
     private const int Fine = 2, Rate = 30;
     private const float Scale = 1.39f; // as in the game (OwnBody.StandingEye)
+    private const float Fov = 70; // degrees, top to bottom
 
     /// <summary>What a player does at a moment. Ahead, Aside: metres a second.</summary>
     private record struct Input(float Ahead = 0, float Aside = 0, float Yaw = 0, float Up = 0, bool Air = false, bool Crouch = false, bool Use = false, float Pitch = 0, byte Tool = 255, byte Emote = 0);
@@ -62,14 +67,15 @@ internal sealed unsafe class Film(AvatarData data)
         if (wanted.Length == 0) wanted = [.. Clips.Keys];
         using var file = File.Create(to);
         using var w = new BinaryWriter(file);
+        if (wanted.Any(x => x.StartsWith("eyes-"))) (W, H) = (480 * Zoom, 270 * Zoom);
         w.Write(W); w.Write(H); w.Write(Rate); w.Write(wanted.Length);
         foreach (var want in wanted)
         {
             var parts = want.Split(':');
-            var (seconds, act) = Clips[parts[0]];
+            bool own = parts[0].StartsWith("eyes-");
             var look = new Look { Model = parts.Length > 1 ? byte.Parse(parts[1]) : (byte)0 };
-            float view = parts.Length > 2 ? float.Parse(parts[2]) : 50; // degrees from straight in front
-            var frames = Frames(look, seconds, act);
+            float view = parts.Length > 2 ? float.Parse(parts[2]) : own ? 0 : 50; // degrees from straight in front
+            var frames = own ? Own(parts[0][5..], view) : Frames(look, Clips[parts[0]].Seconds, Clips[parts[0]].Do);
             var texture = new byte[AvatarPaint.Bytes(data.Atlas)];
             fixed (byte* p = texture) AvatarPaint.Paint(data, look, PlayerColors.Palette[look.Model % 8], p);
             var pictures = new byte[frames.Count][];
@@ -80,7 +86,75 @@ internal sealed unsafe class Film(AvatarData data)
         }
     }
 
-    private readonly record struct Frame(AvatarPose Pose, Vector3 At, float Yaw, byte Emote, bool Tool);
+    private readonly record struct Frame(AvatarPose Pose, Vector3 At, float Yaw, byte Emote, bool Tool, AvatarView.Arms? Arms = null, Tool? Held = null, Matrix4x4 Place = default);
+
+    // ---------------------------------------------------------------- in first person
+
+    /// <summary>A tool's model and where it is, from the camera, in every frame of being held and of being used.</summary>
+    private sealed record Tool(Vector3[] Points, Vector3[] Colors, int[] Triangles, Matrix4x4[] Idle, Matrix4x4[] Use);
+    private Dictionary<int, Tool>? _tools;
+
+    private Dictionary<int, Tool> Tools()
+    {
+        var all = new Dictionary<int, Tool>();
+        if (Environment.GetEnvironmentVariable("QCMP_FILM_TOOLS") is not { } path) return all;
+        using var r = new BinaryReader(File.OpenRead(path));
+        Vector3[] Vectors(int n) => [.. Enumerable.Range(0, n).Select(_ => new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()))];
+        Matrix4x4[] Places()
+        {
+            var made = new Matrix4x4[r.ReadInt32()];
+            foreach (ref var m in made.AsSpan())
+            {
+                var v = Enumerable.Range(0, 16).Select(_ => r.ReadSingle()).ToArray();
+                m = new(v[0], v[4], v[8], 0, v[1], v[5], v[9], 0, v[2], v[6], v[10], 0, v[3], v[7], v[11], 1);
+            }
+            return made;
+        }
+        for (int left = r.ReadInt32(); left > 0; left--)
+        {
+            int id = r.ReadInt32(), n = r.ReadInt32();
+            var (points, colors) = (Vectors(n), Vectors(n));
+            all[id] = new(points, colors, [.. Enumerable.Range(0, r.ReadInt32()).Select(_ => r.ReadInt32())], Places(), Places());
+        }
+        return all;
+    }
+
+    /// <summary>As OwnBody does it.</summary>
+    private List<Frame> Own(string clip, float down)
+    {
+        _tools ??= Tools();
+        var frames = new List<Frame>();
+        bool use = clip.StartsWith("use");
+        int id = use || clip.StartsWith("tool") ? int.Parse(clip[(use ? 3 : 4)..]) : 0;
+        byte emote = id == 0 && clip is not ("pull" or "carry") ? Clips[clip].Do(1).Emote : (byte)0;
+        float seconds = emote != 0 ? Clips[clip].Seconds : 2;
+        var tool = _tools.GetValueOrDefault(id);
+        var shown = new AvatarView.Shown();
+        for (int i = 0; i < seconds * Rate; i++)
+        {
+            float t = (float)i / Rate;
+            var pose = AvatarPose.Moving(new AvatarMotion { Tool = 255, Time = t });
+            (pose.Body, pose.Head, pose.At) = (default, default, default);
+            var place = tool == null ? default : (use ? tool.Use : tool.Idle)[i % (use ? tool.Use.Length : tool.Idle.Length)];
+            AvatarView.Arms arms = default;
+            if (clip == "pull") arms = AvatarView.Pulling(t);
+            else if (clip == "carry") arms = AvatarView.Carrying;
+            else if (emote != 0) arms = t < 0.2f || t > 0.2f + (AvatarPose.Loops(emote) ? 7.4f : AvatarPose.Seconds(emote)) ? default : AvatarView.Emote(emote, t - 0.2f) ?? default;
+            else if (tool != null)
+            {
+                var (right, left) = AvatarView.Grips[id switch { 1 => 0, 6 => 1, 2 => 2, 3 => 3, 4 => 4, _ => 5 }];
+                AvatarView.Arm At(AvatarView.Grip g)
+                {
+                    Vector3 X = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, place)), Y = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, place)), Z = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, place));
+                    Vector3 paw = place.Translation + X * g.At.X + Y * g.At.Y + Z * g.At.Z, along = X * g.Along.X + Y * g.Along.Y + Z * g.Along.Z;
+                    return AvatarView.Hold(g, new(paw.X, paw.Y, paw.Z), new(along.X, along.Y, along.Z));
+                }
+                arms = new(left is { } l ? At(l) : default, At(right));
+            }
+            frames.Add(new(pose, new(0, 0, -0.27f), 0, emote, false, shown.Step(emote + 1, arms, i == 0 ? 1 : 1f / Rate), tool, place) { });
+        }
+        return frames;
+    }
 
     /// <summary>As RemoteAvatar.Update does it.</summary>
     private List<Frame> Frames(Look look, float seconds, Func<float, Input> act)
@@ -127,9 +201,11 @@ internal sealed unsafe class Film(AvatarData data)
         var target = new Vector3(f.At.X, 1.02f, f.At.Z);
         var eye = target + new Vector3(MathF.Sin(a), 0.22f, MathF.Cos(a)) * 6.2f;
         var ahead = Vector3.Normalize(target - eye);
+        if (f.Arms != null) (eye, ahead) = (new(0, 1.7f, 0), new(0, -MathF.Sin(a), MathF.Cos(a)));
         var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, ahead));
         var up = Vector3.Cross(ahead, right);
-        float zoom = h * 2.35f;
+        float zoom = f.Arms == null ? h * 2.35f : h / 2f / MathF.Tan(Fov / 2 * MathF.PI / 180);
+        var camera = new Matrix4x4(right.X, right.Y, right.Z, 0, up.X, up.Y, up.Z, 0, ahead.X, ahead.Y, ahead.Z, 0, eye.X, eye.Y, eye.Z, 1);
         Vector3 See(Vector3 p) { p -= eye; float z = Vector3.Dot(p, ahead); return new(w / 2f + Vector3.Dot(p, right) / z * zoom, h / 2f - Vector3.Dot(p, up) / z * zoom, z); }
         var light = Vector3.Normalize(new(0.35f, 0.85f, 0.55f));
 
@@ -140,11 +216,31 @@ internal sealed unsafe class Film(AvatarData data)
         {
             var joint = animal.Joints[piece.Joint].Name;
             if (!look.Shows(piece, animal.Covers) || joint == "Eyes" && eyes != 0 || joint == "HappyEyes" && eyes != 1 || joint == "SadEyes" && eyes != 2 || joint == "Thumb" && f.Emote != AvatarPose.ThumbsUp) continue;
+            if (f.Arms != null && joint is not ("Body" or "Skirt" or "Tail" or "LegL" or "LegR" or "ArmL" or "ArmR" or "Thumb")) continue; // only its shadow is there
             var mesh = data.Meshes[piece.Mesh];
             bool arm = joint.StartsWith("Arm"), left = joint == "ArmL" != piece.Mirrored;
             int step = joint switch { "LegL" => AvatarLeg.For(f.Pose.RiseL).Step, "LegR" => AvatarLeg.For(f.Pose.RiseR).Step, "ArmL" => AvatarArm.Step(f.Pose.ElbowL), "ArmR" => AvatarArm.Step(f.Pose.ElbowR), _ => 0 };
-            var (v, n) = step == 0 ? (mesh.Vertices, mesh.Normals) : _bent.GetOrAdd((piece.Mesh, step, arm, left), _ => arm ? AvatarArm.Bend(mesh, step, left) : AvatarLeg.Bend(mesh, step));
             var place = (piece.Mirrored ? Matrix4x4.CreateScale(-1, 1, 1) : Matrix4x4.Identity) * Clipping.Place(data, look.Model, joint, f.Pose) * root;
+            if (f.Arms != null && joint is ("ArmL" or "ArmR" or "Thumb"))
+            {
+                bool l = joint == "ArmL";
+                var a1 = l ? f.Arms.Value.L : f.Arms.Value.R;
+                if (a1.Shown <= 0) continue; // it hangs, out of view: not drawn
+                var (shoulder, turn, elbow) = AvatarView.Place(a1, l, Scale);
+                shoulder = new(shoulder.X, shoulder.Y - 0.5f * (1 - a1.Shown), shoulder.Z); // about as from hanging
+                if (joint == "Thumb")
+                {
+                    var (at, wrist) = (AvatarPose.Turn(turn, AvatarArm.Thumb(elbow)), AvatarArm.Times(turn, AvatarArm.Wrist(elbow, false)));
+                    place = Matrix4x4.CreateScale(AvatarArm.ThumbSize.X, AvatarArm.ThumbSize.Y, AvatarArm.ThumbSize.Z) * Matrix4x4.CreateFromQuaternion(new(wrist.X, wrist.Y, wrist.Z, wrist.W)) * Matrix4x4.CreateTranslation(at.X, at.Y, at.Z);
+                }
+                else
+                {
+                    step = AvatarArm.Step(elbow);
+                    place = (piece.Mirrored ? Matrix4x4.CreateScale(-1, 1, 1) : Matrix4x4.Identity) * Matrix4x4.CreateFromQuaternion(new(turn.X, turn.Y, turn.Z, turn.W));
+                }
+                place = place * Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateTranslation(shoulder.X, shoulder.Y, shoulder.Z) * camera;
+            }
+            var (v, n) = step == 0 ? (mesh.Vertices, mesh.Normals) : _bent.GetOrAdd((piece.Mesh, step, arm, left), _ => arm ? AvatarArm.Bend(mesh, step, left) : AvatarLeg.Bend(mesh, step));
             int count = v.Length / 3;
             var seen = new Vector3[count];
             var dark = new Vector3[count];
@@ -160,7 +256,7 @@ internal sealed unsafe class Film(AvatarData data)
             for (int t = 0; t < mesh.Triangles.Length; t += 3)
             {
                 var (i, j, k) = (mesh.Triangles[t], mesh.Triangles[t + 1], mesh.Triangles[t + 2]);
-                Fill(dark[i], dark[j], dark[k], w, h, (at, _, _, _, _) => shade[at] = true);
+                if (f.Arms == null) Fill(dark[i], dark[j], dark[k], w, h, (at, _, _, _, _) => shade[at] = true);
                 Fill(seen[i], seen[j], seen[k], w, h, (at, z, b, c, d) =>
                 {
                     if (z >= depth[at]) return;
@@ -169,6 +265,17 @@ internal sealed unsafe class Film(AvatarData data)
                     int at4 = (y * size + x) * 4;
                     color[at] = new Vector3(texture[at4], texture[at4 + 1], texture[at4 + 2]) * (lit[i] * b + lit[j] * c + lit[k] * d);
                 });
+            }
+        }
+        if (f.Held is { } held)
+        {
+            var place = f.Place * camera;
+            Vector3[] world = [.. held.Points.Select(p => Vector3.Transform(p, place))], seen = [.. world.Select(See)];
+            for (int t = 0; t < held.Triangles.Length; t += 3)
+            {
+                var (i, j, k) = (held.Triangles[t], held.Triangles[t + 1], held.Triangles[t + 2]);
+                float lit = 0.62f + 0.45f * MathF.Max(0, Vector3.Dot(Vector3.Normalize(Vector3.Cross(world[j] - world[i], world[k] - world[i])), light));
+                Fill(seen[i], seen[j], seen[k], w, h, (at, z, _, _, _) => { if (z < depth[at]) (depth[at], color[at]) = (z, held.Colors[i] * lit); });
             }
         }
         if (f.Tool) // a stick stands in for the tools
@@ -203,6 +310,7 @@ internal sealed unsafe class Film(AvatarData data)
 
     private static void Fill(Vector3 a, Vector3 b, Vector3 c, int w, int h, Action<int, float, float, float, float> put)
     {
+        if (MathF.Min(a.Z, MathF.Min(b.Z, c.Z)) < 0.05f) return; // behind the camera
         float area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
         if (MathF.Abs(area) < 1e-6f) return;
         int x0 = Math.Max(0, (int)MathF.Min(a.X, MathF.Min(b.X, c.X))), x1 = Math.Min(w - 1, (int)MathF.Max(a.X, MathF.Max(b.X, c.X)) + 1);

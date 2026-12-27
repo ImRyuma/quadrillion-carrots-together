@@ -121,6 +121,16 @@ internal static class AvatarArm
         return (MirroredTurn(Basis(a1, a2, b1, b2), left), elbow);
     }
 
+    /// <summary>How the arm is turned for its forearm to go one way and the back of its paw to face another, as nearly as can be.</summary>
+    public static Quat Forearm(Vec3 along, Vec3 back, float elbow, bool left)
+    {
+        (along, back) = (Unit(Mirrored(along, left)), Mirrored(back, left));
+        var thumb = Cross(along, back); // on the side the elbow bends to
+        thumb = Dot(thumb, thumb) < 1e-4f ? Cross(along, new Vec3(along.Y, along.Z, along.X)) : thumb;
+        var (s, c) = MathF.SinCos(elbow / Deg);
+        return MirroredTurn(Basis(Add(Times(Along, c), Times(Ahead, s)), Add(Times(Along, -s), Times(Ahead, c)), along, Unit(thumb)), left);
+    }
+
     /// <summary>The same with an elbow that there is a mesh for (figure: straight): the paw stays in its direction.</summary>
     public static (Quat Arm, float Elbow) Settled(Quat arm, float elbow, bool left, bool figure)
     {
