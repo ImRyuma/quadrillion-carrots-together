@@ -1,10 +1,10 @@
-<img src="assets/logo.png" alt="" width="128" align="right">
+<p align="center"><img src="assets/logo.png" alt="" width="128"></p>
 
-# Quadrillion Carrots Together
+<h1 align="center">Quadrillion Carrots Together</h1>
 
 **Play [Quadrillion Carrots](https://store.steampowered.com/app/5152560/) with your friends: an online co-op
-multiplayer mod, with characters and a mod loader.** One world, one wallet, up to 17 farm animals pulling carrots together, through Steam or by IP address. It also
-adds emotes, difficulty settings and a loader for mods.
+multiplayer mod, with characters and a mod loader.** One world, one wallet, up to 17 farm animals pulling carrots
+together, through Steam or by IP address. It also adds emotes and difficulty settings.
 
 ![Eight players in one world: cats, rabbits, wolves and lynxes, each with its own look and a tool in hand](docs/images/characters.jpg)
 
