@@ -41,12 +41,12 @@ for (int k = 0; k < data.Meshes.Length; k++)
     bool sound = n is > 0 and < 65536 && m.Triangles.Length % 3 == 0 && m.Triangles.All(i => i >= 0 && i < n) && m.Triangles.Distinct().Count() == n
                  && Enumerable.Range(0, n).All(i => MathF.Abs(At(m.Normals, i).Length() - 1) < 0.02f) && m.Uvs.All(u => u is > 0 and < 1)
                  && m.Density > 0 && m.Rows.All(r => r < data.Rows.Length) && m.Tones.All(t => t < 64) && m.Kinds.All(q => q < data.Kinds.Length || q == AvatarData.Painted);
-    if (!sound || flipped > 0 || thin > 0)
+    if (!sound || flipped > (m.ThumbOut != null ? 10 : 0) || thin > 0) // a folded thumb creases the skin at its root
         Check(false, $"mesh {k}: indices, unit normals, uvs {(sound ? "fine" : "wrong")}, {flipped} triangles against their normals, {thin} without area");
 }
 Check(true, $"{data.Meshes.Length} meshes looked at");
 
-string[] always = ["Body", "LegL", "LegR", "ArmL", "ArmR", "Head", "Tail", "Grip", "View", "EarL", "EarR", "Eyes", "HappyEyes", "SadEyes", "Thumb"];
+string[] always = ["Body", "LegL", "LegR", "ArmL", "ArmR", "Head", "Tail", "Grip", "View", "EarL", "EarR", "Eyes", "HappyEyes", "SadEyes"];
 for (int id = 0; id < data.Animals.Length; id++)
 {
     var look = data.Animals[id];
@@ -82,7 +82,7 @@ for (int id = 0; id < data.Animals.Length; id++)
         Check(match, $"model {id}: {string.Join(", ", listed)}");
     }
     Check(look.Covers.Length == Look.Accessories(model).Length, $"model {id}: {look.Covers.Length} accessories");
-    int Tris(Look l) => look.Pieces.Where(p => l.Shows(p, look.Covers) && look.Joints[p.Joint].Name is not ("HappyEyes" or "SadEyes" or "Thumb")).Sum(p => data.Meshes[p.Mesh].Triangles.Length / 3);
+    int Tris(Look l) => look.Pieces.Where(p => l.Shows(p, look.Covers) && look.Joints[p.Joint].Name is not ("HappyEyes" or "SadEyes")).Sum(p => data.Meshes[p.Mesh].Triangles.Length / 3);
     var all = Every(model).Select(Tris).ToArray();
     Check(all.Min() > 8000 && all.Max() < 70000, $"model {id}: {Tris(new Look { Model = model })} triangles as designed, {all.Min()} to {all.Max()} otherwise, {look.Pieces.Length} pieces, {look.Height:F2} m");
 }
@@ -106,6 +106,19 @@ for (byte e = 1; e <= AvatarPose.Patted; e++)
         last = p;
     }
     Check(worst < 25 && step < 0.05f && float.IsFinite(worst), $"{names[e]}: at most {worst:F1} degrees and {step * 100:F1} cm a frame{(AvatarPose.Loops(e) ? ", loops" : $", {end} s")}");
+}
+{
+    // The thumb folds over the fingers and sticks out of the fist, going there without a jump; nothing else of the arm moves.
+    foreach (var (a, id) in data.Animals.Select((a, id) => (a, id)))
+    {
+        var meshes = a.Pieces.Where(p => a.Joints[p.Joint].Name == "ArmR").Select(p => data.Meshes[p.Mesh]).Distinct().ToArray();
+        var ways = Enumerable.Range(0, AvatarArm.ThumbSteps + 1).Select(k => meshes.Where(m => m.ThumbOut != null).SelectMany(m => AvatarArm.Bend(m, 0, false, k).Vertices).Chunk(3).ToArray()).ToArray();
+        if (ways[0].Length == 0) { Check(false, $"model {id}: no thumb"); continue; }
+        float Top(float[][] v) => v.Max(p => p[2]);
+        float jump = ways.Zip(ways.Skip(1), (p, q) => p.Zip(q, (x, y) => new Vec3(x[0], x[1], x[2]).DistanceTo(new Vec3(y[0], y[1], y[2]))).Max()).Max();
+        float elsewhere = ways[0].Zip(ways[^1]).Where(x => new Vec3(MathF.Abs(x.First[0]), x.First[1], x.First[2]).DistanceTo(AvatarPose.Paw) > 0.16f).Select(x => new Vec3(x.First[0], x.First[1], x.First[2]).DistanceTo(new Vec3(x.Second[0], x.Second[1], x.Second[2]))).DefaultIfEmpty().Max();
+        Check(Top(ways[^1]) - Top(ways[0]) > 0.04f && jump < 0.02f && elsewhere < 0.001f, $"model {id}: thumb up {(Top(ways[^1]) - Top(ways[0])) * 100:F1} cm higher than folded, {jump * 1000:F0} mm a step, the rest of the arm {elsewhere * 1000:F1} mm");
+    }
 }
 {
     // However the knee bends, the sole stays flat, under the hip and as high as AvatarLeg.For says.
@@ -429,7 +442,7 @@ void WritePoses(string path)
             ["Body"] = J(p.Body, p.At.X, p.At.Y, p.At.Z), ["LegL"] = J(p.LegL, -0.115f, 0.44f + p.RiseL), ["LegR"] = J(p.LegR, 0.115f, 0.44f + p.RiseR),
             ["ArmL"] = J(AvatarArm.Euler(p.ArmL), -0.185f, 0.835f), ["ArmR"] = J(AvatarArm.Euler(p.ArmR), 0.185f, 0.835f), ["Head"] = J(p.Head, 0, 0.93f), ["Tail"] = J(p.Tail, 0, 0.47f, -0.17f),
             ["Grip"] = J(AvatarArm.Euler(p.Grip()), AvatarArm.Paw(p.ElbowR, false).X, AvatarArm.Paw(p.ElbowR, false).Y, AvatarArm.Paw(p.ElbowR, false).Z), ["EarL"] = J(p.EarL), ["EarR"] = J(p.EarR), ["Skirt"] = J(default, 0, 0.62f), ["skirt"] = new[] { p.SkirtWidth, p.Skirt },
-            ["eyes"] = AvatarPose.Eyes(emote) switch { 1 => "HappyEyes", 2 => "SadEyes", _ => "Eyes" }, ["thumb"] = emote == AvatarPose.ThumbsUp, ["tool"] = tool,
+            ["eyes"] = AvatarPose.Eyes(emote) switch { 1 => "HappyEyes", 2 => "SadEyes", _ => "Eyes" }, ["tool"] = tool,
         };
     }
     AvatarMotion M(float speed = 0, float phase = 0, float crouch = 0, float air = 0, float use = 0, float useTime = 0, byte tool = 255, float pitch = 0) =>

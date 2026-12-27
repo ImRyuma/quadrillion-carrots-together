@@ -59,7 +59,7 @@ internal sealed unsafe class Film(AvatarData data)
         return all;
     }
 
-    private readonly ConcurrentDictionary<(int Mesh, int Bent, bool Arm, bool Left), (float[] V, float[] N)> _bent = new();
+    private readonly ConcurrentDictionary<(int Mesh, int Bent, bool Arm, bool Left, int Thumb), (float[] V, float[] N)> _bent = new();
 
     public void Run(string to, string[] wanted)
     {
@@ -135,6 +135,7 @@ internal sealed unsafe class Film(AvatarData data)
             float t = (float)i / Rate;
             var pose = AvatarPose.Moving(new AvatarMotion { Tool = 255, Time = t });
             (pose.Body, pose.Head, pose.At) = (default, default, default);
+            if (emote != 0 && t >= 0.2f && t < 0.2f + AvatarPose.Seconds(emote)) pose.Thumb = pose.With(emote, t - 0.2f, 0.55f, false).Thumb;
             var place = tool == null ? default : (use ? tool.Use : tool.Idle)[i % (use ? tool.Use.Length : tool.Idle.Length)];
             AvatarView.Arms arms = default;
             if (clip == "pull") arms = AvatarView.Pulling(t);
@@ -215,32 +216,24 @@ internal sealed unsafe class Film(AvatarData data)
         foreach (var piece in animal.Pieces)
         {
             var joint = animal.Joints[piece.Joint].Name;
-            if (!look.Shows(piece, animal.Covers) || joint == "Eyes" && eyes != 0 || joint == "HappyEyes" && eyes != 1 || joint == "SadEyes" && eyes != 2 || joint == "Thumb" && f.Emote != AvatarPose.ThumbsUp) continue;
-            if (f.Arms != null && joint is not ("Body" or "Skirt" or "Tail" or "LegL" or "LegR" or "ArmL" or "ArmR" or "Thumb")) continue; // only its shadow is there
+            if (!look.Shows(piece, animal.Covers) || joint == "Eyes" && eyes != 0 || joint == "HappyEyes" && eyes != 1 || joint == "SadEyes" && eyes != 2) continue;
+            if (f.Arms != null && joint is not ("Body" or "Skirt" or "Tail" or "LegL" or "LegR" or "ArmL" or "ArmR")) continue; // only its shadow is there
             var mesh = data.Meshes[piece.Mesh];
             bool arm = joint.StartsWith("Arm"), left = joint == "ArmL" != piece.Mirrored;
             int step = joint switch { "LegL" => AvatarLeg.For(f.Pose.RiseL).Step, "LegR" => AvatarLeg.For(f.Pose.RiseR).Step, "ArmL" => AvatarArm.Step(f.Pose.ElbowL), "ArmR" => AvatarArm.Step(f.Pose.ElbowR), _ => 0 };
             var place = (piece.Mirrored ? Matrix4x4.CreateScale(-1, 1, 1) : Matrix4x4.Identity) * Clipping.Place(data, look.Model, joint, f.Pose) * root;
-            if (f.Arms != null && joint is ("ArmL" or "ArmR" or "Thumb"))
+            if (f.Arms != null && arm)
             {
                 bool l = joint == "ArmL";
                 var a1 = l ? f.Arms.Value.L : f.Arms.Value.R;
                 if (a1.Shown <= 0) continue; // it hangs, out of view: not drawn
                 var (shoulder, turn, elbow) = AvatarView.Place(a1, l, Scale);
                 shoulder = new(shoulder.X, shoulder.Y - 0.5f * (1 - a1.Shown), shoulder.Z); // about as from hanging
-                if (joint == "Thumb")
-                {
-                    var (at, wrist) = (AvatarPose.Turn(turn, AvatarArm.Thumb(elbow)), AvatarArm.Times(turn, AvatarArm.Wrist(elbow, false)));
-                    place = Matrix4x4.CreateScale(AvatarArm.ThumbSize.X, AvatarArm.ThumbSize.Y, AvatarArm.ThumbSize.Z) * Matrix4x4.CreateFromQuaternion(new(wrist.X, wrist.Y, wrist.Z, wrist.W)) * Matrix4x4.CreateTranslation(at.X, at.Y, at.Z);
-                }
-                else
-                {
-                    step = AvatarArm.Step(elbow);
-                    place = (piece.Mirrored ? Matrix4x4.CreateScale(-1, 1, 1) : Matrix4x4.Identity) * Matrix4x4.CreateFromQuaternion(new(turn.X, turn.Y, turn.Z, turn.W));
-                }
-                place = place * Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateTranslation(shoulder.X, shoulder.Y, shoulder.Z) * camera;
+                step = AvatarArm.Step(elbow);
+                place = (piece.Mirrored ? Matrix4x4.CreateScale(-1, 1, 1) : Matrix4x4.Identity) * Matrix4x4.CreateFromQuaternion(new(turn.X, turn.Y, turn.Z, turn.W)) * Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateTranslation(shoulder.X, shoulder.Y, shoulder.Z) * camera;
             }
-            var (v, n) = step == 0 ? (mesh.Vertices, mesh.Normals) : _bent.GetOrAdd((piece.Mesh, step, arm, left), _ => arm ? AvatarArm.Bend(mesh, step, left) : AvatarLeg.Bend(mesh, step));
+            int thumb = joint == "ArmR" && mesh.ThumbOut != null ? (int)MathF.Round(f.Pose.Thumb * AvatarArm.ThumbSteps) : 0;
+            var (v, n) = step == 0 && thumb == 0 ? (mesh.Vertices, mesh.Normals) : _bent.GetOrAdd((piece.Mesh, step, arm, left, thumb), _ => arm ? AvatarArm.Bend(mesh, step, left, thumb) : AvatarLeg.Bend(mesh, step));
             int count = v.Length / 3;
             var seen = new Vector3[count];
             var dark = new Vector3[count];

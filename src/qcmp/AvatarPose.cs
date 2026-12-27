@@ -27,6 +27,7 @@ internal struct AvatarPose
     public Vec3 Body, LegL, LegR, Head, View, Tail, EarL, EarR;
     public Quat ArmL, ArmR;
     public float ElbowL, ElbowR; // how far they are bent (AvatarArm)
+    public float Thumb;   // the right one: 0 = folded over the fingers, 1 = up
     public Vec3 Hold;     // how a tool is turned, seen from the body, whatever the arm does
     public float FootL, FootR; // how high each foot is meant to be above the ground
     public float Stand;        // 1 = the feet are held there, whatever the body does; 0 = the legs just go with it
@@ -309,6 +310,7 @@ internal struct AvatarPose
                 p.EarL.X = p.EarR.X = -8f * (1 - push) * k;
                 p.Reach(false, Vec3.Lerp(new Vec3(0.27f, 0.62f, 0.18f), new Vec3(0.235f, 0.85f, 0.375f), push), k);
                 p.Reach(true, new Vec3(-0.275f, 0.50f, 0.10f), k);
+                p.Thumb = During(t, 0.16f, 0.40f, 1.45f, 1.75f);
                 break;
 
             case HighFive: // the paws meet at 0.45 s
@@ -431,7 +433,7 @@ internal struct AvatarPose
     public static AvatarPose Blend(in AvatarPose a, in AvatarPose b, float k) => new()
     {
         At = Vec3.Lerp(a.At, b.At, k), Body = Vec3.Lerp(a.Body, b.Body, k), LegL = Vec3.Lerp(a.LegL, b.LegL, k), LegR = Vec3.Lerp(a.LegR, b.LegR, k),
-        ArmL = AvatarArm.Mix(a.ArmL, b.ArmL, k), ArmR = AvatarArm.Mix(a.ArmR, b.ArmR, k), ElbowL = Mix(a.ElbowL, b.ElbowL, k), ElbowR = Mix(a.ElbowR, b.ElbowR, k), Head = Vec3.Lerp(a.Head, b.Head, k), View = Vec3.Lerp(a.View, b.View, k),
+        ArmL = AvatarArm.Mix(a.ArmL, b.ArmL, k), ArmR = AvatarArm.Mix(a.ArmR, b.ArmR, k), ElbowL = Mix(a.ElbowL, b.ElbowL, k), ElbowR = Mix(a.ElbowR, b.ElbowR, k), Thumb = Mix(a.Thumb, b.Thumb, k), Head = Vec3.Lerp(a.Head, b.Head, k), View = Vec3.Lerp(a.View, b.View, k),
         Hold = Vec3.Lerp(a.Hold, b.Hold, k), Tail = Vec3.Lerp(a.Tail, b.Tail, k), EarL = Vec3.Lerp(a.EarL, b.EarL, k), EarR = Vec3.Lerp(a.EarR, b.EarR, k),
         TuckL = Mix(a.TuckL, b.TuckL, k), TuckR = Mix(a.TuckR, b.TuckR, k), FootL = Mix(a.FootL, b.FootL, k), FootR = Mix(a.FootR, b.FootR, k), Stand = Mix(a.Stand, b.Stand, k), Skirt = Mix(a.Skirt, b.Skirt, k),
     };

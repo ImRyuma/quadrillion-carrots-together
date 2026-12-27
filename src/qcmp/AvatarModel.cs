@@ -16,8 +16,9 @@ internal sealed unsafe class AvatarModel(int layer)
 
     private nint _texture, _material; // gchandles
     private AvatarData.Animal _animal = null!;
-    private static readonly Dictionary<(int Mesh, int Step), nint> Bent = new(); // gchandles, as _meshes; step 0 is that one
+    private static readonly Dictionary<(int Mesh, int Step, int Thumb), nint> Bent = new(); // gchandles, as _meshes; step 0 is that one
     private readonly int[] _bends = new int[4]; // the step each of Limbs is shown in
+    private int _thumb; // and the right thumb, in AvatarArm.ThumbSteps
     private static readonly string[] Limbs = ["LegL", "LegR", "ArmL", "ArmR"];
     private nint[] _pieces = []; // gchandles of game objects, 0 = never shown yet; they live as long as the body
 
@@ -82,10 +83,13 @@ internal sealed unsafe class AvatarModel(int layer)
         if (right != _bends[1]) ShowBent(1, right);
     }
 
-    /// <summary>Bends an elbow, in steps of AvatarArm.</summary>
-    public void BendElbow(bool left, int step)
+    /// <summary>Bends an elbow, in steps of AvatarArm; thumb: how far the right one sticks out, 0 to 1.</summary>
+    public void BendElbow(bool left, int step, float thumb)
     {
-        if (step != _bends[left ? 2 : 3]) ShowBent(left ? 2 : 3, step);
+        int limb = left ? 2 : 3, steps = left ? _thumb : (int)MathF.Round(thumb * AvatarArm.ThumbSteps);
+        if (step == _bends[limb] && steps == _thumb) return;
+        _thumb = steps;
+        ShowBent(limb, step);
     }
 
     private void ShowBent(int limb, int step)
@@ -95,13 +99,14 @@ internal sealed unsafe class AvatarModel(int layer)
         {
             ref readonly var piece = ref _animal.Pieces[i];
             if (_pieces[i] == 0 || _animal.Joints[piece.Joint].Name != Limbs[limb]) continue;
-            Bent.TryGetValue((piece.Mesh, step), out var mesh);
-            if (step == 0) mesh = _meshes[piece.Mesh];
+            int thumb = limb == 3 && _data!.Meshes[piece.Mesh].ThumbOut != null ? _thumb : 0;
+            Bent.TryGetValue((piece.Mesh, step, thumb), out var mesh);
+            if (step == 0 && thumb == 0) mesh = _meshes[piece.Mesh];
             else if (Dead(ref mesh))
             {
                 var made = _data!.Meshes[piece.Mesh];
-                var (vertices, normals) = limb < 2 ? AvatarLeg.Bend(made, step) : AvatarArm.Bend(made, step, limb == 2 != piece.Mirrored);
-                Bent[(piece.Mesh, step)] = mesh = Mesh(made with { Vertices = vertices, Normals = normals });
+                var (vertices, normals) = limb < 2 ? AvatarLeg.Bend(made, step) : AvatarArm.Bend(made, step, limb == 2 != piece.Mirrored, thumb);
+                Bent[(piece.Mesh, step, thumb)] = mesh = Mesh(made with { Vertices = vertices, Normals = normals });
             }
             Il2Cpp.Invoke(_setSharedMesh, Unity.GetComponent(Il2Cpp.Target(_pieces[i]), _meshFilterClass), Il2Cpp.Target(mesh));
         }

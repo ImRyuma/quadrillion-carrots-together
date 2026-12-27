@@ -12,7 +12,11 @@ internal sealed class AvatarData
 {
     /// <summary>For AvatarPaint, by vertex: Tones, how light (0 to 63); Rows, of which colour; Kinds, of which material, or
     /// Painted. Density: texels a metre.</summary>
-    public sealed record Mesh(float[] Vertices, float[] Normals, float[] Uvs, int[] Triangles, byte[] Tones, byte[] Rows, byte[] Kinds, int Density);
+    public sealed record Mesh(float[] Vertices, float[] Normals, float[] Uvs, int[] Triangles, byte[] Tones, byte[] Rows, byte[] Kinds, int Density)
+    {
+        /// <summary>A paw's thumb, folded in Vertices and Normals, sticking out: the corners that moves, where they are then and their normals.</summary>
+        public (int[] Corners, Vec3[] Places, Vec3[] Normals)? ThumbOut { get; init; }
+    }
     /// <summary>A kind: shares its place in the texture with something that paints it.</summary>
     public const byte Painted = 255;
     /// <summary>
@@ -60,6 +64,30 @@ internal sealed class AvatarData
             var unpacker = new AvatarUnpacker(blocks[k]);
             for (int n = k; n < Meshes.Length; n += blocks.Length) unpacker.Read(Meshes[n], Atlas);
         });
+        for (int left = r.ReadByte(); left > 0; left--)
+        {
+            int n = r.ReadUInt16();
+            var corners = new int[r.ReadUInt16()];
+            var (m, places, normals) = (Meshes[n], new Vec3[corners.Length], new Vec3[corners.Length]);
+            for (int i = 0; i < corners.Length; i++) corners[i] = r.ReadUInt16();
+            for (int i = 0; i < corners.Length; i++)
+            {
+                int c = corners[i] * 3;
+                places[i] = new Vec3(m.Vertices[c], m.Vertices[c + 1], m.Vertices[c + 2]);
+                normals[i] = new Vec3(m.Normals[c], m.Normals[c + 1], m.Normals[c + 2]);
+            }
+            for (int axis = 0; axis < 3; axis++)
+                foreach (int c in corners) m.Vertices[c * 3 + axis] += r.ReadInt16() / 2048f;
+            for (int axis = 0; axis < 3; axis++)
+                foreach (int c in corners) m.Normals[c * 3 + axis] = r.ReadSByte();
+            foreach (int c in corners)
+            {
+                var normal = new Vec3(m.Normals[c * 3], m.Normals[c * 3 + 1], m.Normals[c * 3 + 2]);
+                float k = 1 / normal.DistanceTo(default);
+                (m.Normals[c * 3], m.Normals[c * 3 + 1], m.Normals[c * 3 + 2]) = (normal.X * k, normal.Y * k, normal.Z * k);
+            }
+            Meshes[n] = m with { ThumbOut = (corners, places, normals) };
+        }
         for (int n = 0; n < Animals.Length; n++)
         {
             var pixels = new byte[TextureWidth * TextureHeight * 4]; // RGBA, bottom row first

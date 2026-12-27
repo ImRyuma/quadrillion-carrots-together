@@ -108,7 +108,7 @@ def place(model, at=(0, 0, 0), turn=0, color=None, pose=None, look=None):
         n.matrix_parent_inverse = Matrix()
         if o.type == "MESH":
             k = int(o.name.split(".")[1])
-            n.hide_render = pivot in ("Eyes", "HappyEyes", "SadEyes") and pivot != p.get("eyes", "Eyes") or pivot == "Thumb" and not p.get("thumb") \
+            n.hide_render = pivot in ("Eyes", "HappyEyes", "SadEyes") and pivot != p.get("eyes", "Eyes") \
                 or k not in looks[look]["shown"]
             n.hide_set(False)
             n.material_slots[0].link = "OBJECT"

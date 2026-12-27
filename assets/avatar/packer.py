@@ -1,8 +1,10 @@
 """Packs the meshes of the farm animals for avatars.bin, on several cores: build_avatars.py runs it beside Blender, a pickled
-list of (vertices, triangles, texels a metre / 4) in, bytes out, which AvatarUnpacker in src/qcmp/AvatarData.cs reads:
+list of (vertices, triangles, texels a metre / 4, what the folded thumb moves) in, bytes out, which AvatarUnpacker in src/qcmp/AvatarData.cs reads:
 
 for each mesh u16 vertices, u32 triangles, u16 texels a metre / 4; u8 blocks; for each its length (u32) and bytes. The first
-block holds the first mesh and every BLOCKS-th after it, and so on, so that the mod reads them side by side.
+block holds the first mesh and every BLOCKS-th after it, and so on, so that the mod reads them side by side. Then u8 meshes
+with a thumb, each stored with it out: u16 mesh, u16 vertices, and for all of these their numbers (u16), then how far folding
+the thumb moves them, x, y and z after one another (i16), then their normals so (i8).
 
 A mesh is a walk over its triangles, from each over an edge to the one beside. So a triangle has one new corner at most, and
 only how far that lies from where the last triangle lets one expect it is written (walk, unrolled), as numbers that are mostly
@@ -97,7 +99,7 @@ class Corner:
 
 
 def walk(record, coder):
-    """Writes a mesh; returns how many vertices it has. The rim is the edges with a triangle on one side so far, each
+    """Writes a mesh; returns how many vertices it has, and each one's number in the file. The rim is the edges with a triangle on one side so far, each
     [from, to, that triangle's third corner, the edge before it, the one after it, whether it is still on the rim]."""
     number, symbol = coder.number, coder.symbol
     same = {}
@@ -238,7 +240,7 @@ def walk(record, coder):
                 e[3][4] = e[4][3] = e
                 rim[e[0].place] = e
             todo += new
-    return count
+    return count, [c.n for c in corners]
 
 
 def unrolled(a, b, o, a1, b1, x):
@@ -264,8 +266,22 @@ def block(records):
 def packed(records):
     with concurrent.futures.ProcessPoolExecutor() as pool:
         blocks = list(pool.map(block, [records[k::BLOCKS] for k in range(BLOCKS)]))
-    heads = b"".join(struct.pack("<HIH", blocks[n % BLOCKS][0][n // BLOCKS], len(r[1]) // 3, r[2]) for n, r in enumerate(records))
-    return heads + bytes((BLOCKS,)) + b"".join(struct.pack("<I", len(b)) + b for _, b in blocks)
+    walked = [blocks[n % BLOCKS][0][n // BLOCKS] for n in range(len(records))]
+    heads = b"".join(struct.pack("<HIH", walked[n][0], len(r[1]) // 3, r[2]) for n, r in enumerate(records))
+    return heads + bytes((BLOCKS,)) + b"".join(struct.pack("<I", len(b)) + b for _, b in blocks) + folds(records, walked)
+
+
+def folds(records, walked):
+    out, thumbs = b"", 0
+    for n, (vertices, _, _, folded) in enumerate(records):
+        if folded:
+            order = walked[n][1]
+            rows = sorted({order[i]: (order[i], *(p - q for p, q in zip(to[:3], vertices[i])), *to[3:]) for i, *to in folded}.values())
+            columns = list(zip(*rows))
+            flat = lambda some: [x for c in some for x in c]
+            out += struct.pack(f"<HH{len(rows)}H{3 * len(rows)}h{3 * len(rows)}b", n, len(rows), *columns[0], *flat(columns[1:4]), *flat(columns[4:]))
+            thumbs += 1
+    return bytes((thumbs,)) + out
 
 
 if __name__ == "__main__":

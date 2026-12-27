@@ -136,26 +136,29 @@ internal sealed class Clipping(AvatarData data)
     private static int Elbow(float bent) => AvatarArm.Step(bent) / 3 * 3;
     private static int Knee(string joint, in AvatarPose p) => joint switch { "LegL" => Knee(p.RiseL), "LegR" => Knee(p.RiseR), "ArmL" => Elbow(p.ElbowL), "ArmR" => Elbow(p.ElbowR), _ => 0 };
 
-    private static Vector3[] Bent(Vector3[] points, int knee)
+    private static Vector3[] Bent(Vector3[] points, int knee, string joint)
     {
         if (knee == 0) return points;
         float[] flat = [.. points.SelectMany(p => new[] { p.X, p.Y, p.Z })];
-        var v = AvatarLeg.Bend(new AvatarData.Mesh(flat, new float[flat.Length], [], [], [], [], [], 0), knee).Vertices;
+        var mesh = new AvatarData.Mesh(flat, new float[flat.Length], [], [], [], [], [], 0);
+        var v = joint.StartsWith("Arm") ? AvatarArm.Bend(mesh, knee, joint == "ArmL").Vertices : AvatarLeg.Bend(mesh, knee).Vertices;
         return [.. points.Select((_, i) => new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]))];
     }
 
-    private Part Carried(Look look, string joint, int knee = 0)
+    private static int Thumb(string joint, in AvatarPose p) => joint == "ArmR" ? (int)MathF.Round(p.Thumb * 2) * AvatarArm.ThumbSteps / 2 : 0;
+
+    private Part Carried(Look look, string joint, int knee = 0, int thumb = 0)
     {
         var animal = data.Animals[look.Model];
         var on = animal.Pieces.Where(p => animal.Joints[p.Joint].Name == joint && look.Shows(p, animal.Covers) && p.Slot != 2).ToArray();
-        string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))} {knee}";
+        string key = $"{joint} {string.Join(",", on.Select(p => p.Mesh + (p.Mirrored ? "m" : "")))} {knee} {thumb}";
         return _parts.GetOrAdd(key, _ => new(() =>
         {
             AvatarData.Mesh Mesh(AvatarData.Piece p)
             {
                 var m = data.Meshes[p.Mesh];
-                if (knee == 0) return m;
-                var (v, n) = joint.StartsWith("Arm") ? AvatarArm.Bend(m, knee, joint == "ArmL" != p.Mirrored) : AvatarLeg.Bend(m, knee);
+                if (knee == 0 && thumb == 0) return m;
+                var (v, n) = joint.StartsWith("Arm") ? AvatarArm.Bend(m, knee, joint == "ArmL" != p.Mirrored, thumb) : AvatarLeg.Bend(m, knee);
                 return m with { Vertices = v, Normals = n };
             }
             return new Part(joint, key, [.. AvatarShape.Spread(on.Select(p => (Mesh(p), p.Mirrored)), 0.015f).Select(p => new Vector3(p.X, p.Y, p.Z))], new(() => new Solid(on.Select(p => (Mesh(p), p.Mirrored)))));
@@ -174,14 +177,13 @@ internal sealed class Clipping(AvatarData data)
         Matrix4x4 T(Quat turn, Vector3 to) => Matrix4x4.CreateFromQuaternion(new(turn.X, turn.Y, turn.Z, turn.W)) * Matrix4x4.CreateTranslation(to);
         float Slide(float rise) => coarse ? rise - AvatarLeg.Shorter[Knee(rise)] : AvatarLeg.For(rise).Slide;
         Vector3 v = new(at.X, at.Y, at.Z), riseL = new(0, Slide(p.RiseL), 0), riseR = new(0, Slide(p.RiseR), 0);
-        var (paw, thumb) = (AvatarArm.Paw(p.ElbowR, false), AvatarArm.Thumb(p.ElbowR));
+        var paw = AvatarArm.Paw(p.ElbowR, false);
         var body = M(p.Body, new(p.At.X, p.At.Y, p.At.Z));
         return joint switch
         {
             "Body" => body,
             "ArmL" => T(p.ArmL, v) * body, "ArmR" => T(p.ArmR, v) * body,
             "Grip" => T(p.Grip(), new(paw.X, paw.Y, paw.Z)) * T(p.ArmR, new(0.185f, 0.835f, 0)) * body,
-            "Thumb" => Matrix4x4.CreateScale(AvatarArm.ThumbSize.X, AvatarArm.ThumbSize.Y, AvatarArm.ThumbSize.Z) * T(AvatarArm.Wrist(p.ElbowR, false), new(thumb.X, thumb.Y, thumb.Z)) * T(p.ArmR, new(0.185f, 0.835f, 0)) * body,
             "Eyes" or "HappyEyes" or "SadEyes" => M(default, v) * M(p.Head, new(0, 0.93f, 0)) * body,
             "LegL" => M(p.LegL, v + riseL) * body, "LegR" => M(p.LegR, v + riseR) * body,
             "Head" => M(p.Head, v) * body, "Tail" => M(p.Tail, v) * body,
@@ -327,7 +329,7 @@ internal sealed class Clipping(AvatarData data)
             var shape = new AvatarShape(data, look);
             var legs = new[] { "LegL", "LegR" }.Select(j => (j, Carried(look, j).Points.Where(p => p.Y < -0.35f).ToArray())).ToArray();
             var bent = new Dictionary<(string, int), Vector3[]>();
-            Vector3[] Sole(string leg, Vector3[] points, int knee) => bent.TryGetValue((leg, knee), out var made) ? made : bent[(leg, knee)] = Bent(points, knee);
+            Vector3[] Sole(string leg, Vector3[] points, int knee) => bent.TryGetValue((leg, knee), out var made) ? made : bent[(leg, knee)] = Bent(points, knee, leg);
             string who = $"{Look.Models[look.Model]}, {Look.Outfits(look.Model)[look.Outfit]}";
             foreach (var f in Frames(0.55f))
             {
@@ -385,9 +387,9 @@ internal sealed class Clipping(AvatarData data)
                 foreach (var f in all ??= Shown(Frames(Crown(look)), look))
                 {
                     Interlocked.Increment(ref frames);
-                    var solid = Carried(look, into, Knee(into, f.Pose)).Solid.Value;
+                    var solid = Carried(look, into, Knee(into, f.Pose), Thumb(into, f.Pose)).Solid.Value;
                     int knee = Knee(moving, f.Pose);
-                    if (!bent.TryGetValue(knee, out var made)) made = bent[knee] = (Bent(free, knee), Ball(Bent(free, knee)));
+                    if (!bent.TryGetValue(knee, out var made)) made = bent[knee] = (Bent(free, knee, moving), Ball(Bent(free, knee, moving)));
                     var (points, (middle, size)) = made;
                     var (depth, count, where) = Sunk(points, middle, size, Place(look.Model, moving, f.Pose), solid, Place(look.Model, into, f.Pose), least);
                     if (depth > least && moving[0] == 'A' && into[0] == 'L') // the shoulder's end and the top of a leg pulled up meet inside the body, where nobody sees them
@@ -418,7 +420,7 @@ internal sealed class Clipping(AvatarData data)
                     foreach (var j in joints)
                         foreach (var k in joints)
                         {
-                            Part a = Carried(x, j, Knee(j, ours[i].Pose)), b = Carried(y, k, Knee(k, theirs[i].Pose));
+                            Part a = Carried(x, j, Knee(j, ours[i].Pose), Thumb(j, ours[i].Pose)), b = Carried(y, k, Knee(k, theirs[i].Pose), Thumb(k, theirs[i].Pose));
                             if (a.Points.Length == 0 || b.Points.Length == 0) continue;
                             if (!done.TryAdd($"{e} {i} {x.Model} {y.Model} {a.Key} {b.Key} {(e == AvatarPose.Pat ? Crown(y) : 0)}", true)) continue;
                             Interlocked.Increment(ref frames);

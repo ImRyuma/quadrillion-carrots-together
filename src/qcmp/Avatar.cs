@@ -13,7 +13,7 @@ internal sealed unsafe partial class RemoteAvatar
 
     private nint _rootHandle;
     private nint _root, _body, _head, _armL, _armR, _legL, _legR, _view, _torso, _grip, _tail;
-    private nint _earL, _earR, _skirt, _openEyes, _happyEyes, _sadEyes, _thumb; // only the animals have these; _skirt: some
+    private nint _earL, _earR, _skirt, _openEyes, _happyEyes, _sadEyes; // only the animals have these; _skirt: some
     private nint _toolHandle; // gchandle of the cloned tool holder
     public int Tool = -1;     // what _toolHandle shows (-1 = nothing built yet; 254 is the propeller)
     public int ToolParts;
@@ -123,7 +123,7 @@ internal sealed unsafe partial class RemoteAvatar
 
     private void BuildBody()
     {
-        (_eyesShown, _thumbShown, _skirtShown) = (0, false, 1);
+        (_eyesShown, _skirtShown) = (0, 1);
         if (!_modelsBroken)
         {
             _model ??= new AvatarModel(_layer);
@@ -134,9 +134,8 @@ internal sealed unsafe partial class RemoteAvatar
                 (_body, _head, _view, _tail) = (joints["Body"], joints["Head"], joints["View"], joints["Tail"]);
                 (_armL, _armR, _legL, _legR, _grip) = (joints["ArmL"], joints["ArmR"], joints["LegL"], joints["LegR"], joints["Grip"]);
                 (_earL, _earR, _skirt) = (joints["EarL"], joints["EarR"], joints.GetValueOrDefault("Skirt"));
-                (_openEyes, _happyEyes, _sadEyes, _thumb) = (joints["Eyes"], joints["HappyEyes"], joints["SadEyes"], joints["Thumb"]);
-                foreach (var t in new[] { _happyEyes, _sadEyes, _thumb }) Show(t, false);
-                Unity.SetLocalScale(_thumb, AvatarArm.ThumbSize);
+                (_openEyes, _happyEyes, _sadEyes) = (joints["Eyes"], joints["HappyEyes"], joints["SadEyes"]);
+                foreach (var t in new[] { _happyEyes, _sadEyes }) Show(t, false);
                 return;
             }
             catch (Exception e)
@@ -438,7 +437,6 @@ internal sealed unsafe partial class RemoteAvatar
     private const float BlendSeconds = 0.2f;
 
     private int _eyesShown;     // AvatarPose.Eyes
-    private bool _thumbShown;
     private float _skirtShown;
 
     /// <summary>The emote being played, 0 = none.</summary>
@@ -578,17 +576,12 @@ internal sealed unsafe partial class RemoteAvatar
                 Show(_happyEyes, eyes == 1);
                 Show(_sadEyes, eyes == 2);
             }
-            if (_thumbShown != (_emote == AvatarPose.ThumbsUp)) Show(_thumb, _thumbShown = !_thumbShown);
         }
     }
 
     private void BendElbow(bool left, float elbow)
     {
-        _model!.BendElbow(left, AvatarArm.Step(elbow));
-        if (left) return;
-        var paw = AvatarArm.Paw(elbow, false);
-        Unity.SetLocalPosition(_grip, paw);
-        Unity.SetLocalPosition(_thumb, AvatarArm.Thumb(elbow));
-        Unity.SetLocalRotation(_thumb, AvatarArm.Wrist(elbow, false));
+        _model!.BendElbow(left, AvatarArm.Step(elbow), _pose.Thumb);
+        if (!left) Unity.SetLocalPosition(_grip, AvatarArm.Paw(elbow, false));
     }
 }

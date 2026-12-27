@@ -60,5 +60,6 @@ each joint carries rigid pieces whose ends hide inside their neighbour. The knee
 the leg meshes in the game (the sheets made with Blender still show them straight), so legs and trousers need a few
 rings of points around the knee. The last step of every pose (`AvatarPose.KeepClear`) puts the soles on the ground,
 then moves the arms out of the body, the head and the legs, measured on what the animal wears; before it, `AvatarSway` adds the sway of ears and tail; `avatarcheck --clip` then looks for what still sinks into something, for every
-dressed animal in every animation. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow); the thumb only shows for a
-thumbs up. The poses are in `src/qcmp/AvatarPose.cs`, which `harness/avatarcheck` checks and hands to `render_avatars.py`.
+dressed animal in every animation. The eyes are three sets shown one at a time (open, shut with joy, shut with sorrow). The thumb is
+made sticking out and folded over the fingers by `Thumb.fold`; the file holds both, and `AvatarArm.Bend` goes from one to the other for a
+thumbs up (the sheets made with Blender show it folded). The poses are in `src/qcmp/AvatarPose.cs`, which `harness/avatarcheck` checks and hands to `render_avatars.py`.

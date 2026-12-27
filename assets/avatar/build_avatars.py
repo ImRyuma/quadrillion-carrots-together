@@ -53,9 +53,8 @@ PIVOTS = {
     "Skirt": ("Body", Vector((0, 0, 0.62))),
     "Grip": ("ArmR", Vector((-0.325, -0.03, 0.44))),   # centre of the right paw
     "View": ("Head", Vector((0, 0, 1.22))),
-    # Shown one at a time: open eyes, or eyes shut in joy or sorrow; the thumb only for a thumbs up.
+    # Shown one at a time: open eyes, or eyes shut in joy or sorrow.
     "Eyes": ("Head", Vector((0, 0, 0.93))), "HappyEyes": ("Head", Vector((0, 0, 0.93))), "SadEyes": ("Head", Vector((0, 0, 0.93))),
-    "Thumb": ("ArmR", Vector((-0.325, -0.03, 0.44))),
 }
 EARS = {"cat": Vector((0.195, 0.045, 1.345)), "rabbit": Vector((0.085, 0.03, 1.42)), "wolf": Vector((0.185, 0.03, 1.37)), "lynx": Vector((0.185, 0.04, 1.35))}
 
@@ -642,6 +641,55 @@ FINGERS = ((-0.046, 0.90, -0.10), (0.0, 1.0, 0.0), (0.046, 0.95, 0.08))  # where
 
 def on_hand(k):
     return lambda a, t, p: ARM1 + (ALONG * a + THUMB * t + PALM * p) * k
+
+
+class Thumb:
+    """The thumb is made sticking out, for a thumbs up, so that no other finger melts into it; fold() lays it over them, as
+    the paw has it the rest of the time. It turns at its root and in its middle, and the skin beside its root gives way.
+    All in the space of the left hand, in the hand's own size."""
+    ROOT, MIDDLE, TIP = (np.array(v) for v in ((-0.052, 0.012, -0.004), (-0.006, 0.064, 0.022), (0.022, 0.054, 0.050)))  # folded
+    OUT = clay.unit(np.array((0.20, 0.98, 0.06)))
+    LONG, WHOLE = np.linalg.norm(MIDDLE - ROOT), np.linalg.norm(MIDDLE - ROOT) + np.linalg.norm(TIP - MIDDLE)
+
+    def __init__(self, k):
+        self.k, self.axes = k, np.array([tuple(v) for v in (ALONG, THUMB, PALM)])
+
+    def turned(self, v, s):
+        """Directions v of the thumb that sticks out, as they are once it is folded, at s along it."""
+        def around(v, a, b, share):
+            axis = np.cross(a, b)
+            angle = np.arctan2(np.linalg.norm(axis), a @ b) * share[:, None]
+            axis = axis / np.linalg.norm(axis)
+            return v * np.cos(angle) + np.cross(axis, v) * np.sin(angle) + axis * (v @ axis)[:, None] * (1 - np.cos(angle))
+        smooth = lambda x: (x := np.clip(x, 0, 1)) * x * (3 - 2 * x)
+        one, two = clay.unit(self.MIDDLE - self.ROOT), clay.unit(self.TIP - self.MIDDLE)
+        return around(around(v, self.OUT, one, smooth(s / 0.040)), one, two, smooth((s - self.LONG) / 0.044 + 0.5))
+
+    def laid(self, q):
+        s = (q - self.ROOT) @ self.OUT
+        steps = np.linspace(0, self.WHOLE, 200)
+        ways = self.turned(np.tile(self.OUT, (len(steps), 1)), steps)
+        middle = np.concatenate([np.zeros((1, 3)), np.cumsum((ways[1:] + ways[:-1]) / 2 * steps[1], axis=0)])
+        at = np.stack([np.interp(s, steps, middle[:, i]) for i in range(3)], 1) + ways[-1] * np.maximum(s - self.WHOLE, 0)[:, None]
+        beside = q - self.ROOT - self.OUT * s[:, None]
+        far = np.clip((np.linalg.norm(beside, axis=1) - 0.034) / 0.016, 0, 1)
+        gone = self.ROOT + at + self.turned(beside, s)
+        return np.where((s > 0)[:, None], q + (gone - q) * (1 - far * far * (3 - 2 * far))[:, None], q)
+
+    def fold(self, p, n):
+        """Points of the paw that is made, and their normals, with the thumb folded."""
+        q, m, h = (p - np.array(ARM1)) @ self.axes.T / self.k, n @ self.axes.T, 1e-4
+        x, y, z = ((self.laid(q + d) - self.laid(q - d)) / (2 * h) for d in np.eye(3) * h)
+        m = np.cross(y, z) * m[:, :1] + np.cross(z, x) * m[:, 1:2] + np.cross(x, y) * m[:, 2:]
+        return self.laid(q) @ self.axes * self.k + np.array(ARM1), clay.unit(m) @ self.axes
+
+    def out(self, v, way=False):
+        """Where something at the tip of the folded thumb is while that sticks out."""
+        end = np.array([self.WHOLE])
+        back = np.stack([self.turned(e[None], end)[0] for e in np.eye(3)])  # its rows: where each axis goes
+        if way:
+            return tuple(back @ np.array(v))
+        return tuple(self.ROOT + self.OUT * self.WHOLE + back @ (np.array(v) - self.laid((self.ROOT + self.OUT * self.WHOLE)[None])[0]))
 
 
 LEG = PIVOTS["LegL"][1].x + 0.006
@@ -1271,7 +1319,8 @@ def clay_tail(species):
 def clay_arms(species):
     """Arm and paw in one, half closed around the grip: three plump fingers and a thumb."""
     k = PAWS.get(species, 1)
-    at = on_hand(k)
+    at, thumb = on_hand(k), Thumb(k)
+    along = lambda s: at(*(thumb.ROOT + thumb.OUT * s))
     c = clay.Clay(0.0035)
     c.sweep([(*ARM0.lerp(ARM1, t), r, r) for t, r in ((0.24, 0.046), (0.40, 0.055), (0.55, 0.059), (0.70, 0.057), (0.82, 0.052), (0.95, 0.048))], per=2)
     c.sweep([(*at(-0.062, 0, -0.002), 0.050 * k, 0.046 * k), (*at(-0.022, 0, -0.004), 0.063 * k, 0.050 * k), (*at(0.014, 0, -0.004), 0.058 * k, 0.044 * k)], at(0, 0, -1), 0.030, per=2)
@@ -1280,9 +1329,10 @@ def clay_arms(species):
         fingers.sweep([(*at(0.004, t * 0.90, -0.022), *(0.0285 * k,) * 2), (*at(0.050 * l, t + 0.02 * lean, -0.014), *(0.0285 * k,) * 2), (*at(0.070 * l, t + 0.05 * lean, 0.012), *(0.0275 * k,) * 2),
                        (*at(0.058 * l, t + 0.08 * lean, 0.040), *(0.0255 * k,) * 2)], melt=0.007, per=3)
     c.join(fingers, 0.016)
-    c.sweep([(*at(-0.052, 0.012, -0.004), *(0.032 * k,) * 2), (*at(-0.006, 0.064, 0.022), *(0.0295 * k,) * 2), (*at(0.022, 0.054, 0.050), *(0.0265 * k,) * 2)], melt=0.020, per=3)
+    c.sweep([(*along(0), *(0.032 * k,) * 2), (*along(thumb.LONG), *(0.030 * k,) * 2), (*along(thumb.WHOLE), *(0.029 * k,) * 2)], melt=0.012, per=3)
     middle, axes = np.array(at(0, 0, 0)), [np.array(v) for v in (ALONG, THUMB, PALM)]
-    tips = [np.array(at(0.056 * l, t + 0.08 * lean, 0.040) + (PALM * 0.75 - ALONG * 0.65).normalized() * 0.022 * k) for t, l, lean in FINGERS] + [np.array(at(0.022, 0.054, 0.050) + (PALM * 0.75 - ALONG * 0.65).normalized() * 0.022 * k)]
+    tips = [np.array(at(0.056 * l, t + 0.08 * lean, 0.040) + (PALM * 0.75 - ALONG * 0.65).normalized() * 0.022 * k) for t, l, lean in FINGERS] \
+        + [np.array(at(*thumb.out(thumb.TIP + np.array((-0.65, 0, 0.75)) * 0.022)))]
 
     def pads(p):
         a, t, o = (((p - middle) @ v) / k for v in axes)
@@ -1296,14 +1346,11 @@ def clay_arms(species):
     both("ArmL", c.part("fur", 0.00011, [("back2", spots)] * (species == "lynx") + [("band", band), ("paw", lambda p: (t_(p) - 0.745) * 0.4), ("pink", pads)], ao=0.7, smooth=0.0006))
     claw = {"cat": ("white", 0.0060, 0.008), "lynx": ("dark", 0.0080, 0.013), "wolf": ("dark", 0.0085, 0.013), "rabbit": ("dark", 0.0060, 0.008)}[species]
     for t, l, lean in (*FINGERS, (0, 0, 0)):  # the last: the thumb
-        tip = at(0.058 * l, t + 0.08 * lean, 0.040) if l else at(0.022, 0.056, 0.050)
-        way = (ALONG * 0.55 + PALM).normalized()
+        tip = at(0.058 * l, t + 0.08 * lean, 0.040) if l else at(*thumb.out((0.022, 0.056, 0.050)))
+        way = (ALONG * 0.55 + PALM).normalized() if l else (at(*thumb.out((0.55, 0, 1), way=True)) - at(0, 0, 0)).normalized()
         one = clay.Clay(0.002)
         one.sweep([(*(tip + way * 0.018 * k), *(claw[1] * k,) * 2), (*(tip + way * (0.024 * k + claw[2] * 0.5)), *(claw[1] * 0.8 * k,) * 2), (*(tip + way * (0.024 * k + claw[2])), *(claw[1] * 0.4 * k,) * 2)], least=0.002, per=2)
         both("ArmL", one.part(claw[0], 0.00002, ao=0.2, tone=lambda p, t: 0.15 * t))
-    g, thumb = PIVOTS["Grip"][1], clay.Clay(0.003)  # stands up when the arm reaches forward
-    thumb.sweep([(g.x + 0.030, g.y - 0.030, g.z + 0.002, 0.031, 0.031), (g.x + 0.030, g.y - 0.090, g.z + 0.010, 0.029, 0.029)])
-    add("Thumb", thumb.part("paw", 0.0001, ao=0))
 
 
 def clay_feet(species):
@@ -3432,7 +3479,7 @@ def mesh_record(me, skip):
 
 
 ATLAS, CELL, PAD = 1024, 8, 2
-FINE = ("ArmL", "ArmR", "Thumb")  # twice as many texels a metre: they fill the screen in first person
+FINE = ("ArmL", "ArmR")  # twice as many texels a metre: they fill the screen in first person
 
 
 def charts_of(corners):
@@ -3529,9 +3576,23 @@ def atlas(meshes, together):
     return out
 
 
+def with_fold(rec, pivot, species):
+    """The record, and which of its vertices lie elsewhere while the thumb is folded: (vertex, place, normal)."""
+    if pivot not in ("ArmL", "ArmR"):
+        return (*rec, ())
+    v, side = np.array(rec[0], float), np.array((1 if pivot == "ArmL" else -1, 1, 1))
+    p, n = v[:, :3] @ UNITY.T / 2048 * side + np.array(ARM0), clay.unit(v[:, 3:6] @ UNITY.T * side)
+    q, m = Thumb(PAWS.get(species, 1)).fold(p, n)
+    q, m = np.rint((q - np.array(ARM0)) * side @ UNITY * 2048).astype(int), np.rint(m * side @ UNITY * 127).astype(int)
+    moved = np.flatnonzero((q != v[:, :3]).any(1)).tolist()
+    return (*rec, tuple((i, *q[i].tolist(), *m[i].tolist()) for i in moved))
+
+
 def as_mod_shows(name, rec):
     """A mesh made from a record, so that the renders show what the game gets."""
     v, idx = np.array(rec[0], float), np.array(rec[1])
+    for i, *folded in rec[3]:
+        v[i, :6] = folded
     me = bpy.data.meshes.new(name)
     me.from_pydata((v[:, :3] @ UNITY.T / 2048).tolist(), [], idx.reshape(-1, 3)[:, (0, 2, 1)].tolist())
     me.uv_layers.new(name="UVMap").data.foreach_set("uv", (v[read(me.loops, "vertex_index", 1, np.int32), 6:8] / 4 / ATLAS).astype(np.float32).ravel())
@@ -3681,6 +3742,7 @@ def main():
         limit = lambda pivot: LIGHTER * 0.12 * (0.25 if "Eyes" in pivot else 0.5 if pivot in FINE or pivot == "Head" else 1)
         made_lighter = pickle.loads(beside_blender("lighter.py", [(c, limit(p), r) for (p, c), r in zip(MESHES, rooms(together))]))
         records = atlas([(p, c) for (p, _), c in zip(MESHES, made_lighter)], together)
+        records = [with_fold(r, p, args[1]) for r, (p, _) in zip(records, MESHES)]
         for m in made:
             m["pieces"] = [(p[0], records[p[1]], *p[2:]) for p in m["pieces"]]
         with open(store(args[1]), "wb") as f:
@@ -3731,7 +3793,7 @@ def main():
             ob.material_slots[0].link, ob.material_slots[0].material = "OBJECT", mat
             ob.hide_render = not shows(m["pieces"][k], m["covers"])
             ob.hide_set(ob.hide_render)
-        tris = sum(len(p[1][1]) // 3 for p in m["pieces"] if p[0] not in ("HappyEyes", "SadEyes", "Thumb") and shows(p, m["covers"]))
+        tris = sum(len(p[1][1]) // 3 for p in m["pieces"] if p[0] not in ("HappyEyes", "SadEyes") and shows(p, m["covers"]))
         print(f"{title}: {tris} triangles, {len(m['pieces'])} pieces, {m['height']:.2f} m")
         if "-v" in args:
             for p in m["pieces"]:

@@ -72,18 +72,23 @@ internal static class AvatarArm
         return Mirrored(Add(Times(Along, u), Times(Ahead, f)), left);
     }
 
-    /// <summary>How the paw is turned against the shoulder.</summary>
-    public static Quat Wrist(float elbow, bool left) => Around(Axis, elbow, left);
+    public const int ThumbSteps = 10; // the last one: all the way out
 
-    /// <summary>The thumb that is put up: about as thick as a finger, and out of the fist enough to be seen from afar.</summary>
-    public static readonly Vec3 ThumbSize = new(0.8f, 0.8f, 1.1f);
-    public static Vec3 Thumb(float elbow) => Add(Paw(elbow, false), AvatarPose.Turn(Wrist(elbow, false), new Vec3(0, 0, 0.03f)));
-
-    /// <summary>The mesh's corners and normals with the arm bent. left: it is made for the left side.</summary>
-    public static (float[] Vertices, float[] Normals) Bend(AvatarData.Mesh mesh, int step, bool left)
+    /// <summary>The mesh's corners and normals with the arm bent and the thumb that many steps out. left: it is made for the left side.</summary>
+    public static (float[] Vertices, float[] Normals) Bend(AvatarData.Mesh mesh, int step, bool left, int thumb = 0)
     {
         float elbow = step * Degrees;
         var (v, n) = ((float[])mesh.Vertices.Clone(), (float[])mesh.Normals.Clone());
+        if (thumb > 0 && mesh.ThumbOut is { } o)
+            for (int i = 0; i < o.Corners.Length; i++)
+            {
+                int c = o.Corners[i] * 3;
+                float k = thumb / (float)ThumbSteps;
+                var p = Vec3.Lerp(new Vec3(v[c], v[c + 1], v[c + 2]), o.Places[i], k);
+                var normal = Vec3.Lerp(new Vec3(n[c], n[c + 1], n[c + 2]), o.Normals[i], k);
+                normal = Dot(normal, normal) < 1e-4f ? o.Normals[i] : Unit(normal);
+                (v[c], v[c + 1], v[c + 2], n[c], n[c + 1], n[c + 2]) = (p.X, p.Y, p.Z, normal.X, normal.Y, normal.Z);
+            }
         for (int i = 0; i < v.Length; i += 3)
         {
             var p = Mirrored(new Vec3(v[i], v[i + 1], v[i + 2]), left);
