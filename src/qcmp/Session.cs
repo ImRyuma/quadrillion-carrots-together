@@ -302,6 +302,10 @@ internal static class Session
             if (scene == "Menu") JoinByIp(typed);
         }
 
+        // The player went to the main menu from the host's world: they leave, or it would load again and they could never quit.
+        // With role = client in qcmp.ini there is no way to join again from the menu, so there it does load again.
+        if (State == Phase.Client && (SteamMode || IpSession) && scene == "Menu" && Sync.PlayerWentToMenu) Leave();
+
         // Back at the main menu after playing in someone else's world: saves go home again.
         if (_clientWorld && Net == null && State == Phase.Idle && scene == "Menu")
         {

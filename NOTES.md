@@ -40,7 +40,8 @@ is game-derived and stays out of the repository.
 - Reconnects: Welcome carries a random host session id (protocol 2). A client that lost the host (timeout, host `Reset` for
   unknown senders, or the host's Bye) keeps playing, says Hello every second, and when welcomed again goes back to the main
   menu (`StateService.LoadMenu`) and reloads the host's world, because events from the gap are lost both ways.
-  A connected client at the main menu always re-requests the world (its copy on disk is stale).
+  A player who goes to the main menu leaves the session (Session.Tick). With role = client in qcmp.ini the world is
+  requested again instead (its copy on disk is stale).
 - Steam: lobby data `host_id`; clients leave when the host says goodbye or leaves the lobby, and refuse a lobby whose
   owner isn't its host. `Application.Quit` is hooked to say goodbye.
 - Wallet: the host sends each client its total every 2 s with the last reliable seq it had sent; a client with nothing in

@@ -839,6 +839,16 @@ def test_ipjoin(keep: bool = False) -> bool:
         time.sleep(1)
         winshot.capture_png(winshot.main_window(hp.pid), str(qc.RUNS / "iphost" / "together.png"))
 
+        # The client goes to the main menu: it leaves and stays there, and can join again.
+        _to_menu(c, "ipclient")
+        c.wait_for(lambda s: (s.get("mp") or {}).get("phase") == "Idle", "client left by going to the menu", timeout=10)
+        time.sleep(8)
+        s = c.call("state")
+        check(s["scene"] == "Menu" and s["mp"]["phase"] == "Idle", "the client stays at the main menu, out of the game")
+        check(bool(_wait_until(lambda: _peer(h.call("state"), 1) is None, 10)), "the host sees the client leave")
+        c.call("mp_join_ip", address="127.0.0.1")
+        c.wait_for(lambda s: (s.get("net") or {}).get("join", {}).get("status") == "joined" and _in_gameplay(s), "client joined again", timeout=120)
+
         # The host stops hosting: the client hears it and keeps playing alone.
         h.call("mp_leave")
         s = c.wait_for(lambda s: (s.get("mp") or {}).get("phase") == "Idle", "client sees the host stop", timeout=15)

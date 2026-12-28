@@ -79,6 +79,9 @@ internal static unsafe partial class Sync
     /// another world may reach the host's, nor the other way round.</summary>
     internal static bool InHostsWorld => _net == null || _net.IsHost || !Mod.AutoJoin || JoinStatus == "joined";
 
+    /// <summary>At the main menu: the player went there on their own, not the mod to load the host's world again ("rejoining").</summary>
+    internal static bool PlayerWentToMenu => _net is { IsHost: false } && Mod.AutoJoin && JoinStatus == "joined";
+
     /// <summary>Host: the players who have this world.</summary>
     private static readonly HashSet<byte> _haveWorld = new();
 

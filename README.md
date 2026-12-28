@@ -120,7 +120,7 @@ works like the game's Settings: Q and E change the tab, Esc goes back.
 - **Versions:** everyone needs the same mod version (on the Play tab). Joining a host with another version
   says which version the host has.
 - While you play in a friend's world, saves go to `QCMP\client-save`; your own save is untouched and comes back
-  when you return to the main menu. **Leave** disconnects you.
+  when you return to the main menu. Going to the main menu, or **Leave**, takes you out of their game; join again to come back.
 
 ### By IP address (LAN, VPN, port forwarding)
 
@@ -136,6 +136,7 @@ The same works from settings alone, without the screen:
 - **Host:** set `role = host` in `QCMP\qcmp.ini`, start the game, Continue or start a New Game.
 - **Friends:** set `role = client` and `host = <host's IP>`, start the game and wait on the main menu: the
   host's world downloads and loads by itself (`join = 1`). It works while the host is already playing.
+  Going back to the main menu loads it again; close the game to stop.
   The client copy of the world lives in `QCMP\client-save`, so a friend's own save is never touched.
 - Over the internet the host forwards UDP port 1234 (or uses a VPN such as Tailscale/ZeroTier).
 - `role = off` (or the `QCMP_DISABLE` environment variable) turns the mod off.

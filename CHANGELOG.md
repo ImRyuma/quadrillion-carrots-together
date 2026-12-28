@@ -6,6 +6,8 @@ Everyone needs this version: it doesn't play together with 1.0.0.
 
 - Fixed: the objectives at the top of the screen only counted what you did yourself. When another player took the key or
   opened the gate, yours stayed there for good. They now go on for everyone, and a saved world that is stuck goes on by itself.
+- Fixed: going to the main menu from a friend's game loaded that game again, over and over, so you could not quit. It now
+  takes you out of their game; join again from the Play tab to come back.
 - Fixed: collectables, tools lying around (air strike, boomerang), zones entered for the first time and the giant carrot
   were only taken, open or pulled out for the player who did it.
 - Fixed: pulling the lever that replants lost carrots took the carrots the other players carry for lost ones. It now only
