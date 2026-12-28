@@ -1,7 +1,8 @@
 """The December 2026 expansion: rafts, balloon bridges, targets, exploding carrots, and the boss.
 
-Run through qc.py: python harness/qc.py test expansion|objectives|boss
+Run through qc.py: python harness/qc.py test expansion|objectives|trio|boss
 """
+import shutil
 import time
 
 import qc
@@ -149,6 +150,134 @@ def test_expansion(keep: bool = False) -> bool:
     finally:
         if not keep:
             qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return ok
+
+
+def test_trio(keep: bool = False) -> bool:
+    """Three players, two of them joined by IP into the host's world in small windows. Each in turn wakes a mandragora and an
+    exploding carrot and takes, opens and does things: the two others, close but not in its field, get the same."""
+    from tests_movers import _creatures
+    ok = True
+
+    def check(good, what: str) -> None:
+        nonlocal ok
+        ok &= bool(good)
+        _log(("ok: " if good else "FAIL: ") + what)
+
+    def until(cond, timeout: float) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cond():
+                return True
+            time.sleep(0.4)
+        return False
+
+    ini = qc.GAME_DIR / "QCMP" / "qcmp.ini"
+    before = ini.read_bytes()
+    qc.kill_all()
+    env = {"QCMP_PORT": "23456", "QCMP_TIMEOUT": "8"}
+    tags = ("host", "first", "second")
+    try:
+        ctls = []
+        for n, tag in enumerate(tags):
+            shutil.rmtree(qc.RUNS / f"trio-{tag}", ignore_errors=True)
+            qc.launch("steam", tests.HOST_CTRL + n, f"trio-{tag}", width=480, height=270, extra_env=env)
+            ctls.append(qc.Ctl(tests.HOST_CTRL + n).connect(120))
+            ctls[n].wait_for(lambda s: s.get("scene") == "Menu", f"{tag} main menu", timeout=120)
+        h = ctls[0]
+        time.sleep(2)
+        h.call("mp_host_ip")
+        tests._new_game(h, "host")
+        for tag, ctl in list(zip(tags, ctls))[1:]:
+            ctl.call("mp_join_ip", address="127.0.0.1")
+            ctl.wait_for(lambda s: (s.get("net") or {}).get("join", {}).get("status") == "joined" and tests._in_gameplay(s), f"{tag} joined", timeout=120)
+        for ctl in ctls:
+            ctl.wait_for(lambda s: sum(p["in_game"] for p in s["net"]["peers"]) == 2, "sees the two others", timeout=30)
+        time.sleep(3)
+        players = list(zip(tags, ctls))
+
+        x = [_things(ctl)["wild"] for ctl in ctls]
+        off = [i for i, v in x[0].items() if not v["removed"] and any(i not in o or _dist(v["place"], o[i]["place"]) > 1 for o in x[1:])]
+        check(not off, f"{len(x[0])} exploding carrots sleep at the same places for all three (elsewhere: {len(off)})")
+        spawns = [s for s in h.call("creature_spawns", timeout_ms=15000)["spawns"] if s["in_field"] and not s["removed"]]
+        wild = [(i, v["place"]) for i, v in x[0].items() if not v["removed"] and "field" in v]
+        for n, (tag, who) in enumerate(players):
+            others = [p for p in players if p[1] is not who]
+
+            i, at = spawns[n * 3]["id"], spawns[n * 3]["pos"]
+            who.call("teleport", pos=[at[0] + 5, at[1] + 1.5, at[2]])
+            check(until(lambda: i in _creatures(who), 15), f"{tag} finds mandragora {i[-6:]}")
+            for x, z in ((95, 0), (-95, 0), (0, 95), (0, -95)):  # near it, not in its field: their games don't bring it up themselves
+                for far in (True, False):
+                    for _, ctl in others:
+                        ctl.call("teleport", pos=[at[0] + (400 if far else x), at[1] + 20, at[2] + (0 if far else z)])
+                    until(lambda: far and all(i not in _creatures(ctl) for _, ctl in others), 6 if far else 1.5)
+                out = [t for t, ctl in others if i in _creatures(ctl)]  # past 90 m a sleeping one stays away
+                if not out:
+                    break
+            scares = lambda: [ctl.call("entities", timeout_ms=15000)["screamers_shown"] for ctl in ctls]
+            had = scares()
+            who.call("creature", id=i, action="hit", damage=1, lethal=False)
+            same = {t: 0 for t, _ in others}
+            for _ in range(6):
+                time.sleep(0.6)
+                a = _creatures(who).get(i)
+                for t, ctl in others:
+                    b = _creatures(ctl).get(i)
+                    same[t] += bool(a and b and not a["sleeping"] and not b["sleeping"] and a["anim"] == b["anim"] and _dist(a["pos"], b["pos"]) < 4)
+            check(min(same.values()) >= 4, f"a mandragora woken by the {tag} runs for the others too: {same} of 6 (out there before: {out})")
+
+            got = [b - a for a, b in zip(had, scares())]
+            on = who.call("entities", timeout_ms=15000)["screamer_on"]
+            check(got == [int(on and ctl is who) for ctl in ctls], f"the jump scare is for the {tag} alone: {got} (the game has it turned {'on' if on else 'off'})")
+
+            i, at = wild[n * 5]
+            who.call("teleport", pos=[at[0] + 14, at[1] + 2, at[2]])
+            for (_, ctl), x in zip(others, (70, -70)):
+                ctl.call("teleport", pos=[at[0] + x, at[1] + 20, at[2]])
+            check(until(lambda: _things(who)["wild"][i]["live"], 15), f"{tag} finds exploding carrot {i[-20:]}")
+            out = [t for t, ctl in others if _things(ctl)["wild"][i]["live"]]
+            who.call("expansion_hit", kind="wild", id=i, wake=True)
+            seen, far = {t: 0 for t, _ in others}, 0.0
+            for _ in range(100):
+                a = _things(who)["wild"][i]
+                if not a["live"]:
+                    break
+                for t, ctl in others:
+                    b = _things(ctl)["wild"][i]
+                    if b.get("awake"):
+                        seen[t], far = seen[t] + 1, max(far, _dist(a["pos"], b["pos"]))
+                time.sleep(0.2)
+            time.sleep(1.5)
+            left = [t for t, ctl in players if _things(ctl)["wild"][i]["live"]]
+            check(min(seen.values()) >= 2 and far < 6 and not left, f"an exploding carrot woken by the {tag}: seen {seen} times, at most {far:.1f} m apart, still there for {left} (out there before: {out})")
+
+            who.call("objective_report", condition=n, amount=1)
+            state = who.call("objectives", timeout_ms=20000)
+            for kind in ("collectable", "toolpickup", "zone"):
+                free = [k for k, v in state[kind].items() if v == 0]
+                if free:
+                    who.call("once_use", kind=kind, id=free[0])
+            who.call("add_key")
+            gate = next((g for g in who.call("list", kind="gate")["items"] if not g["unlocked"]), None)
+            if gate:
+                who.call("teleport", pos=[gate["pos"][0], gate["pos"][1] + 1, gate["pos"][2]])
+                who.call("interact", kind="gate", id=gate["id"])
+            time.sleep(2.5)
+            for what, get in (("objectives, collectables, tools, zones", lambda c: {k: v for k, v in c.call("objectives", timeout_ms=20000).items() if k != "ok"}),
+                              ("gates, chests, stones, safes", tests._world_table), ("coins", lambda c: c.call("state")["world"]["coins"])):
+                until(lambda: all(get(ctl) == get(h) for ctl in ctls[1:]), 6)
+                got = [get(ctl) for ctl in ctls]
+                diff = "" if got[0] == got[1] == got[2] else (
+                    str({k: [g.get(k) for g in got] for k in got[0] if not got[0][k] == got[1].get(k) == got[2].get(k)}) if isinstance(got[0], dict) else str(got))
+                check(not diff, f"{what} the same for all three after the {tag}'s turn {diff[:600]}")
+    except Exception as e:  # noqa: BLE001
+        check(False, repr(e))
+    finally:
+        if not keep:
+            qc.kill_all()
+        ini.write_bytes(before)
     _log("PASS" if ok else "FAIL")
     return ok
 

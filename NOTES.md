@@ -30,6 +30,7 @@ is game-derived and stays out of the repository.
 - Robots are keyed by Fnv32(SaveId); clients skip `Robot.Update/LateUpdate`, disable the NavMeshAgent and replay two animator layers.
 - Mandragoras: `WorldService._mandragoras` stays empty in this build; the live ones are the `Actor` of `_mandragoraSpawns` entries (key = save id, `runtime/<guid>`, random per machine). A connected client skips `WorldService.SpawnMandragoras` and creates the host's creatures with `SpawnMandragora(pos, GetClosestSpawnArea(pos), id)` from the stream. The game only activates creatures within 90 m of its own player, so the host makes `Character.get_position` answer with another player's place while a creature near them thinks (PlayerPlace.cs, Creatures.cs).
 - Expansion (Expansion.cs): rafts, bridges, targets and wild exploding carrots are one-way changes, sent once by save id.
+  A wild carrot that wakes is told too (whom it runs at, from where); each game runs the chase, that player's game says when it goes off.
 - Boss (Boss.cs): the host runs it (same position trick, another target every 8 s); clients follow phase, pose, animation
   and health, and send their hits. Health stays in the game's own units: hits are divided by 1.5^(players-1), so the save
   and the health bar need no change. Carrots knocked out have no save id, so they exist only in the hitter's game.

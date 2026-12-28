@@ -30,6 +30,8 @@ internal static unsafe partial class Sync
     private static int _wsMandragorasOff, _wsMandragoraSpawnsOff, _mandraAnimatorOff, _mandraAgentOff, _mandraCollectedOff;
     private static nint _screamerOrig, _creatureAudioPlay;
     private static int _mandraWakeSoundOff, _mandraDiscoveredOff;
+    private static nint _setBool, _mandraParams;
+    private static int _animSleep, _animSpeed, _animDead; // the animator's own settings
     private static bool _dugUpElsewhere;                                // host: the creature being hit wakes up because of another player
     private static readonly Dictionary<string, float> _dugUpHere = new(); // client: when the player here woke it up
     public static int ScreamersShown;
@@ -48,6 +50,8 @@ internal static unsafe partial class Sync
         _creatureAudioPlay = Il2Cpp.Method(Il2Cpp.Class("UnityEngine.AudioModule", "UnityEngine", "AudioSource"), "Play", 0);
         _screamerOrig = Hooks.Install(Il2Cpp.Method(Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots", "MandragoraScreamer"), "Play", 1),
             (nint)(delegate* unmanaged<nint, nint, nint, void>)&ScreamerHook, "MandragoraScreamer.Play");
+        _setBool = Il2Cpp.Method(Il2Cpp.Class("UnityEngine.AnimationModule", "UnityEngine", "Animator"), "SetBool", "System.Int32", "System.Boolean");
+        _mandraParams = Il2Cpp.Class("Assembly-CSharp", "QuadrillionCarrots.AI", "cy");
         _spawnMandragora = Il2Cpp.Method(_worldServiceClass, "SpawnMandragora", 3);
         _closestSpawnArea = Il2Cpp.Method(_worldServiceClass, "GetClosestSpawnArea", 1);
         _spawnMandragorasOrig = Hooks.Install(Il2Cpp.Method(_worldServiceClass, "SpawnMandragoras", 0),
@@ -188,11 +192,11 @@ internal static unsafe partial class Sync
         }
     }
 
-    /// <summary>Host: brings up a creature another player hit and that this game doesn't have out yet.</summary>
+    /// <summary>Brings up a creature this game knows and doesn't have out yet: one another player hit or woke.</summary>
     private static nint ActivateById(string id)
     {
         var world = Il2Cpp.Invoke(_gameGetWorld, 0);
-        if (_net is not { IsHost: true } || world == 0) return 0;
+        if (world == 0) return 0;
         foreach (var (key, spawn) in DictEntries(*(nint*)(world + _wsMandragoraSpawnsOff)))
         {
             if (Il2Cpp.ReadString(key) != id) continue;
@@ -475,8 +479,14 @@ internal static unsafe partial class Sync
             if (!live.TryGetValue(id, out var m))
             {
                 known ??= KnownMandragoraIds();
-                if (known.Contains(id)) continue; // ours too, just not active here: the game activates it once we're close
-                m = SpawnHostMandragora(id, pos);
+                if (known.Contains(id))
+                {
+                    // Ours too, just not out here. The game only brings up those of the field we're in, and knows nothing of
+                    // one another player woke. A sleeping one far away it would let go of again at once.
+                    if ((flags & 1) != 0 && (Mod.LivePlayer() is not (not 0 and var me) || PlayerPosition(me).DistanceTo(pos) > CreatureWakeDistance)) continue;
+                    m = ActivateById(id);
+                }
+                else m = SpawnHostMandragora(id, pos);
                 known.Add(id);
                 if (m == 0) continue;
                 live[id] = m;
@@ -488,7 +498,10 @@ internal static unsafe partial class Sync
                 var agent = *(nint*)(m + _mandraAgentOff);
                 if (agent != 0 && Unity.Alive(agent)) { byte off = 0; Il2Cpp.Invoke(_behaviourSetEnabled, agent, (nint)(&off)); }
             }
-            p.Target = pos; p.TargetRot = q; p.HasTarget = true;
+            float now = Unity.RealTime;
+            float speed = p.HasTarget && now > p.TargetAt ? pos.DistanceTo(p.Target) / (now - p.TargetAt) : 0;
+            p.Target = pos; p.TargetRot = q; p.HasTarget = true; p.TargetAt = now;
+            if (DugUpHere(id)) flags &= 0xFE; // sent before the host heard that we woke it
             if ((flags & 1) == 0 && *(byte*)(m + _mandraSleepingOff) != 0 && !DugUpHere(id)) // someone else dug it up
             {
                 *(byte*)(m + _mandraDiscoveredOff) = 1;
@@ -504,7 +517,27 @@ internal static unsafe partial class Sync
                 catch (Exception e) { LogOnceSync("creature anim", e); }
                 p.AnimHash[0] = h;
             }
+            if (animator != 0 && Unity.Alive(animator)) ShowMood(animator, flags, speed);
             CreaturePosesApplied++;
+        }
+    }
+
+    /// <summary>The creature's own AI, off here, is what tells its animator: left at "asleep" it goes back into the ground.</summary>
+    private static void ShowMood(nint animator, byte flags, float speed)
+    {
+        if (_animSleep == 0) // set by the game before its first creature
+        {
+            _animSleep = (int)Il2Cpp.StaticFieldObject(_mandraParams, "SLEEP");
+            _animSpeed = (int)Il2Cpp.StaticFieldObject(_mandraParams, "SPEED");
+            _animDead = (int)Il2Cpp.StaticFieldObject(_mandraParams, "IS_DEAD");
+        }
+        byte asleep = (byte)(flags & 1), dead = (byte)((flags >> 1) & 1);
+        if ((flags & 3) != 0) speed = 0;
+        fixed (int* sleepId = &_animSleep, speedId = &_animSpeed, deadId = &_animDead)
+        {
+            Il2Cpp.Invoke(_setBool, animator, (nint)sleepId, (nint)(&asleep));
+            Il2Cpp.Invoke(_setBool, animator, (nint)deadId, (nint)(&dead));
+            Il2Cpp.Invoke(_setFloat, animator, (nint)speedId, (nint)(&speed));
         }
     }
 
@@ -571,6 +604,7 @@ internal static unsafe partial class Sync
             w.WriteBoolean("caught", *(byte*)(m + _mandraCollectedOff) != 0);
             w.WriteNumber("health", *HealthNow(m));
             w.WriteString("state", StateName(*(nint*)(m + _mandraMachineOff)));
+            w.WriteNumber("anim", *(nint*)(m + _mandraAnimatorOff) is not 0 and var anim && Unity.Alive(anim) ? AnimState(anim, 0).hash : 0);
             w.WriteVec("pos", Pos(m));
             w.WriteEndObject();
         }
@@ -581,6 +615,10 @@ internal static unsafe partial class Sync
         w.WriteNumber("creatures_woken_for_others", CreaturesWokenForOthers);
         w.WriteNumber("creature_hits_forwarded", CreatureHitsForwarded);
         w.WriteNumber("screamers_shown", ScreamersShown);
+        // The game's own switch (FeatureFlag.MandragoraScreamerCamera): off, nobody gets the jump scare.
+        var world = Il2Cpp.Invoke(_gameGetWorld, 0);
+        var config = world == 0 ? 0 : *(nint*)(world + Il2Cpp.FieldOffset(_worldServiceClass, "_config"));
+        w.WriteBoolean("screamer_on", config != 0 && (*(int*)(config + Il2Cpp.FieldOffset(Il2Cpp.ObjectClass(config), "Features")) & 4) != 0);
         w.WriteNumber("catches_announced", CatchesAnnounced);
         w.WriteNumber("catches_refused", CatchesRefused);
         w.WriteNumber("catches_given_back", CatchesGivenBack);

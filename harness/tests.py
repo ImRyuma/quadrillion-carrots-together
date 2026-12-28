@@ -490,6 +490,11 @@ def _objects(ctl) -> dict:
     return ctl.call("world_objects", timeout_ms=15000)
 
 
+def _world_table(ctl) -> dict:
+    """What is open, taken or lit in the world, without the state each player has for themselves."""
+    return {k: sorted(v, key=str) if isinstance(v, list) else v for k, v in _objects(ctl).items() if k not in ("ok", "tools_unlocked", "loose_keys", "world_events_applied")}
+
+
 def _objects_converge(h, c, key, what: str, timeout: float = 8.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:

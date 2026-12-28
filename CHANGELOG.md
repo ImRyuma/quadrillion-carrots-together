@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2 (2026-12-28)
+
+Plays together with 1.0.1, but everyone needs it to see the exploding carrots.
+
+- Fixed: a mandragora woken by another player could stay invisible, or asleep in the
+  ground, for the others.
+- Fixed: an exploding carrot of the fields woken by a player only ran in that player's game. Everyone now sees it run
+  at them, from the same place.
+
 ## 1.0.1 (2026-12-28)
 
 Everyone needs this version: it doesn't play together with 1.0.0.

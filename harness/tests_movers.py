@@ -336,8 +336,12 @@ def test_robotbox(keep: bool = False) -> bool:
                 return False
             time.sleep(1.5)
             if held:
-                _log(f"client carries it: {c.call('box', id=bid, action='carry')}")
-                time.sleep(1)
+                r = c.call("box", id=bid, action="carry")
+                _log(f"client carries it: {r}")
+                if not r.get("carried"):
+                    _log("FAIL: the client can't carry it")
+                    ok = False
+                time.sleep(1.5)
             took = h.call("box", id=bid, action="robot")
             _log(f"robot takes the box ({'in the client\'s hands' if held else 'on the ground'}): {took}")
             time.sleep(1.5)
@@ -363,7 +367,12 @@ def test_robotbox(keep: bool = False) -> bool:
             if not r.get("carried"):
                 _log(f"FAIL: the client's hands are stuck: {r}")
                 ok = False
-            c.call("box", id=nxt, action="drop")
+            time.sleep(1.5)  # the game doesn't let go of a box it is still picking up
+            put = c.call("box", id=nxt, action="drop")
+            _log(f"next box carried and put down: {r} {put}")
+            if not put.get("dropped"):
+                _log("FAIL: the client can't put it down")
+                ok = False
             time.sleep(1)
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e}")
@@ -406,8 +415,9 @@ def test_creatures(keep: bool = False) -> bool:
         _log(f"client hits {cid[:8]}: {r}")
         time.sleep(1.5)
         scares = [x.call("entities", timeout_ms=15000).get("screamers_shown") for x in (h, c)]
-        _log(f"the scare was shown to host, client: {scares}")
-        if scares != [0, 1]:
+        on = c.call("entities", timeout_ms=15000)["screamer_on"]
+        _log(f"the scare was shown to host, client: {scares} (the game has it turned {'on' if on else 'off'})")
+        if scares != [0, 1 if on else 0]:
             _log("FAIL: it is for whoever digs the mandragora up, and nobody else")
             ok = False
         worst = 0.0

@@ -24,7 +24,7 @@ internal static unsafe partial class Sync
     {
         public nint Handle;
         public bool Puppeted;
-        public Vec3 Target; public Quat TargetRot; public bool HasTarget;
+        public Vec3 Target; public Quat TargetRot; public bool HasTarget; public float TargetAt;
         public int[] AnimHash = new int[2];
         public uint Props;
         public byte CarriedBy = Nobody;   // a client carrying it (it drives the robot meanwhile)

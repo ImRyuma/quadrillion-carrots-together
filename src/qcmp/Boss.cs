@@ -649,6 +649,7 @@ internal static unsafe partial class Sync
                 foreach (var (id, at) in OtherPlayers())
                     if (id == c.Target) { *ret = MaybeVec3.Of(at); return ret; }
             }
+        if (*(nint*)(self + _wildRobotOff) == 0 && WildRunsAt(self) is { } there) { *ret = MaybeVec3.Of(there); return ret; }
         return ((delegate* unmanaged<MaybeVec3*, nint, nint, MaybeVec3*>)_chaseOrig)(ret, self, method);
     }
 

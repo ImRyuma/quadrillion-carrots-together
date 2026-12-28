@@ -12,12 +12,17 @@ namespace Qcmp;
 /// </summary>
 internal static unsafe partial class Sync
 {
-    private const Ev EvRaftReleased = (Ev)50, EvBridgePopped = (Ev)51, EvTargetShattered = (Ev)52, EvWildCarrotGone = (Ev)53;
+    private const Ev EvRaftReleased = (Ev)50, EvBridgePopped = (Ev)51, EvTargetShattered = (Ev)52, EvWildCarrotGone = (Ev)53,
+        EvWildCarrotWoke = (Ev)86;
 
     private static nint _raftClass, _raftRelease, _raftReleaseOrig, _bridgeClass, _bridgePop, _bridgePopOrig, _targetClass, _targetShatter,
-        _targetShatterOrig, _wildClass, _wildDie, _wildDieOrig, _wildExplode, _wildExplodeOrig;
+        _targetShatterOrig, _wildClass, _wildDie, _wildDieOrig, _wildExplode, _wildExplodeOrig, _wildWake, _wildWakeOrig, _activateWild;
     private static int _raftReleasedOff, _bridgeLeftOff, _bridgeRightOff, _bridgePoppedOff, _targetShatteredOff, _wildExplodedOff,
-        _wildHealthOff, _wildByBossOff, _wsWildSpawnsOff, _wildSaveRemovedOff;
+        _wildHealthOff, _wildByBossOff, _wsWildSpawnsOff, _wildSaveRemovedOff, _wildArmedOff, _wildArmedTimeOff, _wildMaxChaseOff,
+        _wildAgentOff, _wildSavePosOff;
+
+    /// <summary>The fields' exploding carrots another player woke, by pointer: whom they run at. Kept alive while listed.</summary>
+    private static readonly Dictionary<nint, (nint Handle, byte Target)> WildChases = [];
 
     private static void InitExpansion()
     {
@@ -45,6 +50,14 @@ internal static unsafe partial class Sync
         _wildByBossOff = Il2Cpp.FieldOffset(_wildClass, "_spawnedByBoss");
         _wildSaveRemovedOff = Il2Cpp.FieldOffset(Il2Cpp.Class(asm, ns, "ExplosiveCarrotSave"), "Removed");
         _wsWildSpawnsOff = Il2Cpp.FieldOffset(_worldServiceClass, "_explosiveCarrotSpawns");
+        _wildArmedOff = Il2Cpp.FieldOffset(_wildClass, "_isArmed");
+        _wildArmedTimeOff = Il2Cpp.FieldOffset(_wildClass, "_armedTime");
+        _wildMaxChaseOff = Il2Cpp.FieldOffset(_wildClass, "_maxChaseDuration");
+        _wildAgentOff = Il2Cpp.FieldOffset(_wildClass, "_agent");
+        _wildSavePosOff = Il2Cpp.FieldOffset(Il2Cpp.Class(asm, ns, "ExplosiveCarrotSave"), "Position");
+        _activateWild = Il2Cpp.Method(_worldServiceClass, "bsc", 1);
+        _wildWake = Il2Cpp.Method(_wildClass, "wg", 0);
+        _wildWakeOrig = Hooks.Install(_wildWake, (nint)(delegate* unmanaged<nint, nint, void>)&WildWakeHook, "ExplosiveCarrot woken");
         _wildDie = Il2Cpp.Method(_wildClass, "wl", 0);
         _wildDieOrig = Hooks.Install(_wildDie, (nint)(delegate* unmanaged<nint, nint, void>)&WildDieHook, "ExplosiveCarrot killed");
         _wildExplode = Il2Cpp.Method(_wildClass, "wm", 0);
@@ -83,6 +96,49 @@ internal static unsafe partial class Sync
         catch (Exception e) { Log.Error("ShatterableTarget hook", e); }
     }
 
+    /// <summary>An exploding carrot of a field wakes up here: it does for everyone, and runs at the same player (or robot)
+    /// in every game. The boss's own have no id and are told by Boss.cs.</summary>
+    [UnmanagedCallersOnly]
+    private static void WildWakeHook(nint self, nint method)
+    {
+        bool before = *(byte*)(self + _wildArmedOff) != 0;
+        ((delegate* unmanaged<nint, nint, void>)_wildWakeOrig)(self, method);
+        try
+        {
+            if (before || _net == null || _applyingRemote || WildId(self) is not { } id) return;
+            var robot = *(nint*)(self + _wildRobotOff);
+            byte me = _net.MyId;
+            var at = Pos(self);
+            SendWorld(EvWildCarrotWoke, w => { w.Write(id); w.Write(me); WriteVec(w, at); w.Write(robot == 0 ? "" : RobotId(robot)); });
+        }
+        catch (Exception e) { Log.Error("ExplosiveCarrot woken hook", e); }
+    }
+
+    /// <summary>Where the player is that this carrot runs at, when that is another player still here.</summary>
+    // shortcut: each game runs the chase itself, so it can be a step ahead or behind; stream the pose if that shows.
+    private static Vec3? WildRunsAt(nint carrot)
+    {
+        if (WildChases.Count > 0 && WildChases.TryGetValue(carrot, out var c))
+            foreach (var (id, at) in OtherPlayers()) if (id == c.Target) return at;
+        return null;
+    }
+
+    private static void MoveWild(nint carrot, Vec3 to)
+    {
+        var agent = *(nint*)(carrot + _wildAgentOff);
+        byte off = 0, on = 1;
+        bool has = agent != 0 && Unity.Alive(agent);
+        if (has) Il2Cpp.Invoke(_behaviourSetEnabled, agent, (nint)(&off)); // it would pull the carrot back
+        Unity.SetPosition(Unity.ComponentTransform(carrot), to);
+        if (has) Il2Cpp.Invoke(_behaviourSetEnabled, agent, (nint)(&on));
+    }
+
+    private static void ForgetWildChases(bool all)
+    {
+        foreach (var (carrot, c) in WildChases) // removing the current one while walking is allowed
+            if (all || !Unity.Alive(carrot)) { WildChases.Remove(carrot); Il2Cpp.Free(c.Handle); }
+    }
+
     [UnmanagedCallersOnly]
     private static void WildDieHook(nint self, nint method) => WildEnds(self, false, method);
 
@@ -90,9 +146,11 @@ internal static unsafe partial class Sync
     private static void WildExplodeHook(nint self, nint method) => WildEnds(self, true, method);
 
     /// <summary>An exploding carrot dies or goes off here. The boss's are everywhere at once and each game plays their
-    /// blast itself; of the others, each player's game runs its own, and only the end is shared.</summary>
+    /// blast itself; the others go off in the game of the player they run at, which tells the rest.</summary>
     private static void WildEnds(nint self, bool explodes, nint method)
     {
+        // Their word is late or lost: it goes off here after all.
+        if (explodes && !_applyingRemote && _net != null && *(float*)(self + _wildArmedTimeOff) < *(float*)(self + _wildMaxChaseOff) + 3f && WildRunsAt(self) != null) return;
         bool was = _applyingRemote, byBoss = *(byte*)(self + _wildByBossOff) != 0, 
             first = *(byte*)(self + _wildExplodedOff) == 0 && (!explodes || *(int*)(self + _wildHealthOff) > 0);
         try
@@ -143,6 +201,32 @@ internal static unsafe partial class Sync
                 var target = Find(_targetClass, r.ReadString(), "target");
                 byte now = 1;
                 if (target != 0 && *(byte*)(target + _targetShatteredOff) == 0) Il2Cpp.Invoke(_targetShatter, target, (nint)(&now));
+                return true;
+            }
+            case EvWildCarrotWoke:
+            {
+                var id = r.ReadString();
+                byte target = r.ReadByte();
+                var at = ReadVec(r);
+                var robotId = r.ReadString();
+                var world = Il2Cpp.Invoke(_gameGetWorld, 0);
+                if (world == 0) return true;
+                foreach (var (key, spawn) in DictEntries(*(nint*)(world + _wsWildSpawnsOff)))
+                {
+                    if (Il2Cpp.ReadString(key) != id) continue;
+                    int actor = SpawnActorOff(spawn);
+                    var save = *(nint*)(spawn + _spawnStateOff);
+                    if (save == 0 || *(byte*)(save + _wildSaveRemovedOff) != 0) return true;
+                    var carrot = *(nint*)(spawn + actor);
+                    if (carrot == 0 || !Unity.Alive(carrot)) carrot = Il2Cpp.Invoke(_activateWild, world, spawn); // nobody here is close to it
+                    if (carrot == 0 || *(byte*)(carrot + _wildArmedOff) != 0) return true; // woken here at the same moment
+                    MoveWild(carrot, at);
+                    ForgetWildChases(all: false);
+                    WildChases[carrot] = (Il2Cpp.Pin(carrot), target);
+                    Il2Cpp.SetRef(carrot, _wildRobotOff, robotId == "" ? 0 : FindAll(_robotClass).FirstOrDefault(b => RobotId(b) == robotId));
+                    Il2Cpp.Invoke(_wildWake, carrot);
+                    return true;
+                }
                 return true;
             }
             case EvWildCarrotGone:
@@ -197,14 +281,17 @@ internal static unsafe partial class Sync
                     var actor = *(nint*)(spawn + SpawnActorOff(spawn));
                     var save = *(nint*)(spawn + _spawnStateOff);
                     w.WriteStartObject(Il2Cpp.ReadString(key) ?? "");
-                    w.WriteBoolean("live", actor != 0 && Unity.Alive(actor));
+                    bool live = actor != 0 && Unity.Alive(actor);
+                    w.WriteBoolean("live", live);
+                    if (live) { w.WriteBoolean("awake", *(byte*)(actor + _wildArmedOff) != 0); w.WriteVec("pos", Pos(actor)); }
                     w.WriteBoolean("removed", save != 0 && *(byte*)(save + _wildSaveRemovedOff) != 0);
+                    if (save != 0) w.WriteVec("place", *(Vec3*)(save + _wildSavePosOff));
                     if (*(nint*)(spawn + _spawnFieldOff) is not 0 and var field) w.WriteVec("field", Pos(field));
                     w.WriteEndObject();
                 }
                 w.WriteEndObject();
                 return true;
-            case "expansion_hit": // {"kind":"raft|bridge|target|wild","id":"..."}: what a player's shot does to it
+            case "expansion_hit": // {"kind":"raft|bridge|target|wild","id":"..."}: what a player's shot does to it; "wake": true only wakes a wild one
             {
                 var kind = req.GetProperty("kind").GetString();
                 var id = req.GetProperty("id").GetString() ?? "";
@@ -217,7 +304,7 @@ internal static unsafe partial class Sync
                 if (kind == "raft") Il2Cpp.Invoke(_raftRelease, o, (nint)(&damage));
                 else if (kind == "bridge") Il2Cpp.Invoke(_bridgePop, o, *(nint*)(o + (*(int*)(o + _bridgePoppedOff) == 0 ? _bridgeLeftOff : _bridgeRightOff)));
                 else if (kind == "target") Il2Cpp.Invoke(Il2Cpp.Method(_targetClass, "bka", 0), o);
-                else Il2Cpp.Invoke(_wildExplode, o);
+                else Il2Cpp.Invoke(req.TryGetProperty("wake", out _) ? _wildWake : _wildExplode, o);
                 return true;
             }
         }
