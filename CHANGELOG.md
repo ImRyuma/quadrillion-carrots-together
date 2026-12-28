@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (unreleased)
+## 1.0.1 (2026-12-28)
 
 Everyone needs this version: it doesn't play together with 1.0.0.
 

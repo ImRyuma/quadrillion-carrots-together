@@ -173,6 +173,16 @@ internal static unsafe partial class Sync
 
     // ---------------------------------------------------------------- things there once for everyone
 
+    /// <summary>These are few and each has a name of its own in the world. Most have no WorldSaveId: asking for it throws.</summary>
+    private static string ObjectName(nint component) => Il2Cpp.ReadString(Il2Cpp.Invoke(_objectGetName, component)) ?? "";
+
+    private static nint FindNamed(nint klass, string name, string what)
+    {
+        var o = FindAll(klass).FirstOrDefault(x => ObjectName(x) == name);
+        if (o == 0) Log.Warn($"{what} '{name}' not found");
+        return o;
+    }
+
     [UnmanagedCallersOnly]
     private static void CollectHook(nint self, nint method) => TakeOnce(self, _collectedOff, _collectOrig, method, false);
 
@@ -183,7 +193,7 @@ internal static unsafe partial class Sync
     {
         bool before = *(byte*)(self + takenOff) != 0;
         ((delegate* unmanaged<nint, nint, void>)orig)(self, method);
-        try { if (!before && *(byte*)(self + takenOff) != 0) SendWorld(EvPickedUp, w => { w.Write(tool); w.Write(SaveId(self)); }); }
+        try { if (!before && *(byte*)(self + takenOff) != 0) SendWorld(EvPickedUp, w => { w.Write(tool); w.Write(ObjectName(self)); }); }
         catch (Exception e) { Log.Error("pickup hook", e); }
     }
 
@@ -192,7 +202,7 @@ internal static unsafe partial class Sync
     {
         bool before = *(byte*)(self + _zoneUnlockedOff) != 0;
         ((delegate* unmanaged<nint, float, nint, void>)_zoneUnlockOrig)(self, delay, method);
-        try { if (!before && *(byte*)(self + _zoneUnlockedOff) != 0) SendWorld(EvZoneUnlocked, w => { w.Write(SaveId(self)); w.Write(delay); }); }
+        try { if (!before && *(byte*)(self + _zoneUnlockedOff) != 0) SendWorld(EvZoneUnlocked, w => { w.Write(ObjectName(self)); w.Write(delay); }); }
         catch (Exception e) { Log.Error("Zone hook", e); }
     }
 
@@ -221,7 +231,7 @@ internal static unsafe partial class Sync
         var prop = _prop == 0 ? 0 : Il2Cpp.Target(_prop);
         float damage = _propDamage;
         (_propDamage, _nextPropSend) = (0, now + 0.2f);
-        if (Unity.Alive(prop)) SendWorld(EvPropPulled, w => { w.Write(SaveId(prop)); w.Write(damage); w.Write(harvested); });
+        if (Unity.Alive(prop)) SendWorld(EvPropPulled, w => { w.Write(ObjectName(prop)); w.Write(damage); w.Write(harvested); });
     }
 
     /// <summary>The lever puts back the carrots that nobody has. A game only knows what its own player carries, and the others'
@@ -259,20 +269,20 @@ internal static unsafe partial class Sync
             case EvPickedUp:
             {
                 bool tool = r.ReadBoolean(); // the tool itself comes as ToolUnlocked
-                var it = Find(tool ? _toolPickupClass : _collectableClass, r.ReadString(), tool ? "tool to pick up" : "collectable");
+                var it = FindNamed(tool ? _toolPickupClass : _collectableClass, r.ReadString(), tool ? "tool to pick up" : "collectable");
                 if (it != 0 && *(byte*)(it + (tool ? _toolTakenOff : _collectedOff)) == 0) Il2Cpp.Invoke(tool ? _toolHide : _collect, it);
                 return true;
             }
             case EvZoneUnlocked:
             {
-                var zone = Find(_zoneClass, r.ReadString(), "zone");
+                var zone = FindNamed(_zoneClass, r.ReadString(), "zone");
                 float delay = r.ReadSingle();
                 if (zone != 0 && *(byte*)(zone + _zoneUnlockedOff) == 0) Il2Cpp.Invoke(_zoneUnlock, zone, (nint)(&delay));
                 return true;
             }
             case EvPropPulled:
             {
-                var prop = Find(_propClass, r.ReadString(), "giant carrot");
+                var prop = FindNamed(_propClass, r.ReadString(), "giant carrot");
                 float damage = r.ReadSingle();
                 bool harvested = r.ReadBoolean();
                 if (prop == 0 || !(damage >= 0) || *(byte*)(prop + _propHarvestedOff) != 0) return true;
@@ -317,7 +327,7 @@ internal static unsafe partial class Sync
                 {
                     w.WriteStartObject(kind);
                     foreach (var o in FindAll(klass()))
-                        w.WriteNumber(SaveId(o), kind == "prop" ? *(byte*)(o + _propHarvestedOff) != 0 ? 0 : MathF.Round(*(float*)(o + _propHealthOff), 1)
+                        w.WriteNumber(ObjectName(o), kind == "prop" ? *(byte*)(o + _propHarvestedOff) != 0 ? 0 : MathF.Round(*(float*)(o + _propHealthOff), 1)
                             : *(byte*)(o + (kind == "zone" ? _zoneUnlockedOff : kind == "toolpickup" ? _toolTakenOff : _collectedOff)));
                     w.WriteEndObject();
                 }
@@ -336,7 +346,7 @@ internal static unsafe partial class Sync
             {
                 var kind = req.GetProperty("kind").GetString();
                 var id = req.GetProperty("id").GetString() ?? "";
-                var o = FindBySaveId(OnceKinds.First(k => k.Kind == kind).Klass(), id);
+                var o = FindNamed(OnceKinds.First(k => k.Kind == kind).Klass(), id, kind ?? "");
                 if (o == 0) { w.WriteString("error", $"no {kind} '{id}'"); return false; }
                 float number = req.TryGetProperty("damage", out var d) ? d.GetSingle() : 0;
                 if (kind == "zone") Il2Cpp.Invoke(_zoneUnlock, o, (nint)(&number));

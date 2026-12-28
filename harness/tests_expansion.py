@@ -37,6 +37,21 @@ def test_objectives(keep: bool = False) -> bool:
             who.call("objective_report", condition=condition, amount=1)
             _log(f"{tag} did {condition}: {before} -> {get(who)['steps']}")
             same(f"objective {condition} by the {tag}")
+        # A real gate, opened by the client with a key: the objective is done for the host too.
+        c.call("add_key")
+        gate = next(g for g in c.call("list", kind="gate")["items"] if not g["unlocked"])
+        for x, z in ((0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)):  # it only opens from the side of a zone that is open
+            if x or z:
+                c.call("teleport", pos=[gate["pos"][0] + x, gate["pos"][1] + 1, gate["pos"][2] + z])
+                time.sleep(0.5)
+            c.call("interact", kind="gate", id=gate["id"])
+            if next(g for g in c.call("list", kind="gate")["items"] if g["id"] == gate["id"])["unlocked"]:
+                break
+        _log(f"gate {gate['id']} opened from {x}, {z}, client: {get(c)['steps']}")
+        same("a gate opened by the client")
+        if get(h)["steps"].get("unlock-gate") != 1:
+            _log("FAIL: opening a gate didn't count")
+            ok = False
         for kind in ("collectable", "toolpickup", "zone"):
             for (who, tag), i in zip(((c, "client"), (h, "host")), [i for i, v in get(h)[kind].items() if v == 0]):
                 who.call("once_use", kind=kind, id=i)
