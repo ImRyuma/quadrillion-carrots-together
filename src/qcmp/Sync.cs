@@ -12,7 +12,7 @@ namespace Qcmp;
 internal static unsafe partial class Sync
 {
     // Event ids 60-79 belong to Flight.cs, Boxes.cs and Robots.cs (things that move on their own), 34 and 50-59 to
-    // Expansion.cs and Boss.cs.
+    // Expansion.cs and Boss.cs, 26-29 to Objectives.cs.
     private enum Ev : byte { CoinsDelta = 1, FieldCollect = 2, FieldPulled = 3, CarrotDug = 4,
         WorldRequest = 10, WorldSnapshot = 11, WorldChunk = 12, WorldDone = 13,
         GateUnlocked = 20, ChestOpened = 21, FieldKeyClaimed = 22, LooseKeyTaken = 23, ToolUnlocked = 24, UpgradeUnlocked = 25,

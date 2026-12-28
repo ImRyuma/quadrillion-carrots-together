@@ -251,6 +251,10 @@ for (byte e = 1; e <= AvatarPose.Patted; e++)
     }
     Check(hidden.Count == 0 && end > 1.05f && jump < 0.08f, $"first person: paws in the picture{(hidden.Count > 0 ? ", but not in " + string.Join(", ", hidden.Distinct()) : "")}; the shoulder no nearer its edge than {end:F2} ({endOf}); at most {jump * 100:F1} cm a frame ({jumpOf})");
 }
+{
+    var paws = Enumerable.Range(0, 80).Select(i => AvatarView.Pulling(i / 80f)).Min(a => a.L.Paw.DistanceTo(a.R.Paw));
+    Check(paws > 0.28f, $"first person: pulling carrots, the paws' middles stay {paws * 100:F0} cm apart (they touch at 24)");
+}
 foreach (var line in new Clipping(data).Stance()) Check(line.Ok, line.What);
 {
     var (jump, when) = new Clipping(data).Smooth();

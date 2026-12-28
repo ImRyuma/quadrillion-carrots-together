@@ -49,12 +49,12 @@ internal static class AvatarView
     /// <summary>The same for the left and the right: side is -1 and 1.</summary>
     private static Arms Both(Func<int, Arm> arm, bool level = false) => new(arm(-1), arm(1), level);
 
-    /// <summary>Pulling carrots by hand.</summary>
-    public static Arms Pulling(float t)
+    /// <summary>Pulling carrots by hand, one paw after the other, each on its own side: they never touch.</summary>
+    public static Arms Pulling(float t) => Both(s =>
     {
-        float tug = 0.5f + 0.5f * MathF.Sin(t * 9f);
-        return Both(s => new(new(0.125f * s, -0.27f + 0.07f * tug, 0.62f - 0.07f * tug), new(0.33f * s, -0.62f, 0.22f), new(0.7f * s, 0.7f, -0.2f)));
-    }
+        var (up, round) = AvatarPose.Pull(s < 0 ? t : t + AvatarPose.NextPaw);
+        return new(new((0.17f + 0.10f * up + 0.05f * round) * s, -0.33f + 0.13f * up + 0.02f * round, 0.72f - 0.20f * up), new((0.40f + 0.06f * up) * s, -0.62f, 0.24f - 0.04f * up), new(0.35f * s, 1, -0.2f));
+    });
 
     /// <summary>A propeller, held out in front with both paws.</summary>
     public static readonly Arms Carrying = Both(s => new(new(0.17f * s, -0.27f, 0.62f), new(0.40f * s, -0.60f, 0.35f), new(0.8f * s, 0.4f, -0.3f)));

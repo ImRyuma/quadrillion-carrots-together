@@ -47,7 +47,7 @@ internal sealed class Peer
 /// </summary>
 internal sealed class Net : IDisposable
 {
-    public const byte ProtocolVersion = 16; // 16: which robots fly; 15: boxes in hands and in robots; 14: emotes and messages of mods; 13: the boss, rafts, bridges, targets, creatures per player; 12: Hello says which connection it is for; 11: looks; 10: the host's gameplay options; 9: wallet total sent as a double (game build 27552034); 8: game update of December 2026, explosion sound flag; 7: events packed several to a datagram; 6: robot beacon; 3: chat, inventory events moved to 30/31; 4: compressed world; 5: box table with places, how each dug carrot left the ground
+    public const byte ProtocolVersion = 17; // 17: objectives, collectables, tools lying around, zones, the giant carrot; 16: which robots fly; 15: boxes in hands and in robots; 14: emotes and messages of mods; 13: the boss, rafts, bridges, targets, creatures per player; 12: Hello says which connection it is for; 11: looks; 10: the host's gameplay options; 9: wallet total sent as a double (game build 27552034); 8: game update of December 2026, explosion sound flag; 7: events packed several to a datagram; 6: robot beacon; 3: chat, inventory events moved to 30/31; 4: compressed world; 5: box table with places, how each dug carrot left the ground
     public const int MaxClients = 16;
     /// <summary>Host: how many of them may play at once (max_players, without the host).</summary>
     public static int ClientLimit = MaxClients;

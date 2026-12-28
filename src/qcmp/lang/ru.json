@@ -40,6 +40,7 @@
  "Not that one": "Эта не подходит",
  "Carrots of a field that got lost on the way: {0}. They count as sold, so the field can finish.": "Морковки с поля, потерянные по пути: {0}. Они считаются проданными, так что поле можно завершить.",
  "This isn't the host's world: going back to load it.": "Это не мир хоста: возвращаемся, чтобы загрузить нужный.",
+ "This lever only works while the host plays alone.": "Этот рычаг работает, только пока хост играет один.",
  "The host's world can't be saved on this PC ({0}) Trying again...": "Не удаётся сохранить мир хоста на этом компьютере ({0}) Пробуем ещё раз...",
  "Join {0}": "Присоединиться: {0}",
  "not available": "недоступно",

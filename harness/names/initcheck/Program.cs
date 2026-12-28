@@ -14,6 +14,7 @@ unsafe static class X{
   foreach(var n in new[]{"TryBind"}){var m=Q("Il2Cpp").GetMethod(n,BF); if(m!=null) Run(Q("Il2Cpp"),m,m.GetParameters().Length==0?[]:[M]);}
   Run(Q("Il2Cpp"),Q("Il2Cpp").GetMethod("LoadImages",BF)!,[]); Run(Q("Names"),Q("Names").GetMethod("Load",BF)!,[]); Run(Q("Unity"),Q("Unity").GetMethod("Init",BF)!,[]);
   foreach(var tn in new[]{"Sync","Menu","Unity","Chat","ChatUi","Avatar","RemoteAvatar","Probe"}){ var t=Q(tn); if(t==null) continue; foreach(var m in t.GetMethods(BF).Where(m=>m.Name.StartsWith("Init")&&m.GetParameters().Length==0).OrderBy(m=>m.Name=="Init"?0:1)) Run(t,m,[]); }
+  Objectives(Q);
   var names=new Dictionary<nint,string>(); { var im=(nint)((System.Collections.IDictionary)Q("Il2Cpp").GetField("Images",BF)!.GetValue(null)!)["Assembly-CSharp.dll"]!; for(nuint j=0;j<((delegate* unmanaged<nint,nuint>)GetProcAddress(M,"il2cpp_image_get_class_count"))(im);j++){var k=((delegate* unmanaged<nint,nuint,nint>)GetProcAddress(M,"il2cpp_image_get_class"))(im,j); nint it=0,mm; while((mm=((delegate* unmanaged<nint,nint*,nint>)GetProcAddress(M,"il2cpp_class_get_methods"))(k,&it))!=0) names[*(nint*)mm]=Marshal.PtrToStringUTF8(((delegate* unmanaged<nint,nint>)GetProcAddress(M,"il2cpp_class_get_name"))(k))+"."+Marshal.PtrToStringUTF8(((delegate* unmanaged<nint,nint>)GetProcAddress(M,"il2cpp_method_get_name"))(mm)); } } string Name(long t)=>names.GetValueOrDefault((nint)t,"?");
   int pe=*(int*)(M+60); int ns=*(short*)(M+pe+6),os=*(short*)(M+pe+20); byte* s0=(byte*)(M+pe+24+os); var set=new Dictionary<long,int>(); foreach(var t in T) set[t]=0;
   for(int i=0;i<ns;i++){ var s=s0+40*i; if((*(uint*)(s+36)&0x20000000)==0) continue; byte* b=(byte*)M+*(uint*)(s+12); uint n=*(uint*)(s+8); for(uint q=0;q+5<n;q++) if(b[q]==0xE8||b[q]==0xE9){ long to=(long)(b+q+5)+*(int*)(b+q+1); if(set.TryGetValue(to,out var c)) set[to]=c+1; } }
@@ -23,4 +24,34 @@ unsafe static class X{
   if(a.Length>2) foreach(var spec in a[2].Split(',')){ var d=spec.LastIndexOf('.'); var k=(nint)Q("Il2Cpp").GetMethod("Class",BF)!.Invoke(null,["Assembly-CSharp",spec[..d],spec[(d+1)..]])!; Console.WriteLine("class "+spec); nint it=0,mm;
     while((mm=((delegate* unmanaged<nint,nint*,nint>)GetProcAddress(M,"il2cpp_class_get_methods"))(k,&it))!=0) Console.WriteLine("  "+Q("Sync").GetMethod("MethodName",BF)!.Invoke(null,[mm])+" "+Q("Sync").GetMethod("Signature",BF)!.Invoke(null,[mm])); }
   Console.WriteLine("callers:"); foreach(var(t,c) in set) Console.WriteLine($"{Name(t)} {c}"); Console.Out.Flush(); Environment.Exit(0);
+ }
+ // The game's own TutorialRun counts what a player does; what the others are told must leave them just as far, in any order.
+ static void Objectives(Func<string,Type> Q){ var BF=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic; var S=Q("Sync"); var I=Q("Il2Cpp");
+  object? Call(Type t,string n,params object[] p)=>t.GetMethod(n,BF,p.Select(x=>x.GetType()).ToArray())!.Invoke(null,p); int Off(string f)=>(int)S.GetField(f,BF)!.GetValue(null)!; nint P(string f)=>(nint)S.GetField(f,BF)!.GetValue(null)!;
+  void Make(nint k,nint o){ nint wrong=0; ((delegate* unmanaged<nint,nint,nint,nint*,nint>)(nint)Call(I,"Proc","il2cpp_runtime_invoke")!)((nint)Call(I,"Method",k,".ctor",0)!,o,0,&wrong); if(wrong!=0) Console.WriteLine("FAIL a constructor threw"); }
+  nint C(string n)=>(nint)Call(I,"Class","Assembly-CSharp","QuadrillionCarrots",n)!; nint New(string n,bool ctor=false){ var k=C(n); var o=(nint)Call(I,"New",k)!; Call(I,"Pin",o); if(ctor) Make(k,o); return o; }
+  nint Text(string s){ var o=(nint)Call(I,"NewString",s)!; Call(I,"Pin",o); return o; }
+  var newArray=(delegate* unmanaged<nint,nuint,nint>)(nint)Call(I,"Proc","il2cpp_array_new")!;
+  *(int*)((nint)Call(I,"Class","UnityEngine.CoreModule","UnityEngine","Object")!+0xdc)=1; // its static constructor asks the engine, which isn't here: as if it had run
+  // carrots (3), a key, a gate, a key in the barn, another gate that needs both
+  (string Id,int What,int Target,string? Place,int[] Needs)[] steps=[("carrots",0,3,null,[]),("key",4,1,null,[]),("gate",7,1,null,[]),("barn-key",6,1,"barn",[]),("gate2",7,1,null,[2,3])];
+  var made=steps.Select(x=>{ var o=New("TutorialStepConfig"); *(nint*)(o+0x10)=1 /* not destroyed, for Unity */; *(nint*)(o+Off("_stepIdOff"))=Text(x.Id); *(int*)(o+Off("_stepConditionOff"))=x.What; *(int*)(o+Off("_stepTargetOff"))=x.Target; if(x.Place!=null) *(nint*)(o+0x48)=Text(x.Place); return o; }).ToArray();
+  nint Array(int[] which){ var a=newArray(C("TutorialStepConfig"),(nuint)which.Length); Call(I,"Pin",a); for(int i=0;i<which.Length;i++) ((nint*)(a+0x20))[i]=made[which[i]]; return a; }
+  for(int i=0;i<made.Length;i++) *(nint*)(made[i]+0x50)=Array(steps[i].Needs);
+  var config=New("TutorialConfig"); *(nint*)(config+0x10)=1; *(nint*)(config+Off("_configStepsOff"))=Array([0,1,2,3,4]);
+  // Its constructor needs Unity: the lists it makes are made here.
+  void Fill(nint o,string owner,string field){ var f=(nint)Call(I,"Field",C(owner),field)!; var k=((delegate* unmanaged<nint,nint>)(nint)Call(I,"Proc","il2cpp_class_from_type")!)(((delegate* unmanaged<nint,nint>)(nint)Call(I,"Proc","il2cpp_field_get_type")!)(f)); var made=(nint)Call(I,"New",k)!; Call(I,"Pin",made); Make(k,made); *(nint*)(o+(int)Call(I,"FieldOffset",C(owner),field)!)=made; }
+  nint Run(){ var progress=New("TutorialProgress",true); var run=New("TutorialRun"); Fill(progress,"TutorialProgress","Counts"); Fill(progress,"TutorialProgress","UnlockedGateIds"); Fill(run,"TutorialRun","_eligible");
+   *(nint*)(run+Off("_runConfigOff"))=config; *(nint*)(run+Off("_runProgressOff"))=progress; return run; }
+  int Count(nint run,string id){ var d=*(nint*)(*(nint*)(run+Off("_runProgressOff"))+Off("_countsOff")); var e=*(nint*)(d+0x18); for(int i=0;e!=0&&i<*(int*)(d+0x20);i++) if((string?)Call(I,"ReadString",*(nint*)(e+0x20+i*24+8))==id) return *(int*)(e+0x20+i*24+16); return 0; }
+  var add=S.GetMethod("AddToSteps",BF)!; var report=(delegate* unmanaged<nint,int,int,nint,nint,nint,void>)(*(nint*)P("_report"));
+  List<(string Id,int Add)> Do(nint run,int what,int amount,string? place,string? gate){ var b=steps.Select(x=>Count(run,x.Id)).ToArray(); report(run,what,amount,place==null?0:Text(place),gate==null?0:Text(gate),P("_report")); return [..steps.Select((x,i)=>(x.Id,Count(run,x.Id)-b[i])).Where(x=>x.Item2>0)]; }
+  nint one=Run(),two=Run(); var fromOne=new List<(List<(string,int)>,string)>(); var fromTwo=new List<(List<(string,int)>,string)>();
+  fromOne.Add((Do(one,0,1,null,null),"")); fromTwo.Add((Do(two,0,1,null,null),"")); fromTwo.Add((Do(two,4,1,null,null),"")); fromOne.Add((Do(one,7,1,null,"g1"),"g1")); fromTwo.Add((Do(two,6,1,"barn",null),""));
+  foreach(var (a,g) in fromOne) add.Invoke(null,[two,a,g]); foreach(var (a,g) in fromTwo) add.Invoke(null,[one,a,g]);
+  var again=Do(two,7,1,null,"g1"); var second=Do(two,7,1,null,"g2"); add.Invoke(null,[one,second,"g2"]);
+  add.Invoke(null,[one,new List<(string,int)>{("carrots",int.MaxValue),("unknown",1)},""]); add.Invoke(null,[two,new List<(string,int)>{("carrots",1)},""]);
+  string Show(nint run)=>string.Join(" ",steps.Select(x=>x.Id+"="+Count(run,x.Id)));
+  bool ok=again.Count==0&&second.Count==1&&Show(one)==Show(two)&&steps.All(x=>Count(one,x.Id)==x.Target);
+  Console.WriteLine($"{(ok?"ok  ":"FAIL")} objectives of two players: {Show(one)} | {Show(two)}"); Console.Out.Flush();
  }}

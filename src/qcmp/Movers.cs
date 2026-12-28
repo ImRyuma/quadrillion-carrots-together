@@ -46,6 +46,7 @@ internal static unsafe partial class Sync
         InitPlayerPlace();
         InitCreatures();
         InitExpansion();
+        InitObjectives();
         InitBoss();
         if (Probe) InitProbe();
     }
@@ -117,7 +118,7 @@ internal static unsafe partial class Sync
         if (!busy && _net is { IsHost: true } net) ReleaseHeldBy(id => !net.Peers.ContainsKey(id));
         if (!busy) { RobotTick(dt); CreatureTick(dt); BossTick(dt); }
         WalletTick();
-        if (!busy) { FieldTick(); ElevatorTick(); PropellerTick(); }
+        if (!busy) { FieldTick(); ElevatorTick(); PropellerTick(); ObjectivesTick(Unity.RealTime); }
     }
 
     private static void OnStream(byte origin, byte[] payload)
@@ -136,7 +137,7 @@ internal static unsafe partial class Sync
     }
 
     private static bool ApplyMoverEvent(Ev kind, BinaryReader r) => ApplyFlightEvent(kind, r) || ApplyBoxEvent(kind, r) || ApplyRobotEvent(kind, r) || ApplyElevatorEvent(kind, r) || ApplyPropellerEvent(kind, r) || ApplyBeaconEvent(kind, r)
-        || ApplyExpansionEvent(kind, r);
+        || ApplyExpansionEvent(kind, r) || ApplyObjectiveEvent(kind, r);
 
     private static bool? HandleMoverCommand(string cmd, JsonElement req, Utf8JsonWriter w)
     {
@@ -146,6 +147,7 @@ internal static unsafe partial class Sync
         if (HandlePropellerCommand(cmd, req, w) is bool prop) return prop;
         if (HandleBeaconCommand(cmd, req, w) is bool beacon) return beacon;
         if (HandleExpansionCommand(cmd, req, w) is bool thing) return thing;
+        if (HandleObjectiveCommand(cmd, req, w) is bool objective) return objective;
         if (HandleBossCommand(cmd, req, w) is bool boss) return boss;
         switch (cmd)
         {

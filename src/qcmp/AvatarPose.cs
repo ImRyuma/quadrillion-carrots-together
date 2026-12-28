@@ -70,12 +70,15 @@ internal struct AvatarPose
 
     public static AvatarPose Moving(in AvatarMotion m)
     {
-        var p = new AvatarPose { Skirt = 1f - 0.3f * m.Crouch - 0.08f * MathF.Max(0, m.Land), Stand = 1 - m.Air };
+        // Pulling carrots by hand, it squats and bends down to them; less so on the way to the next ones.
+        float hands = m.Holding ? 0 : m.Use, low = MathF.Max(m.Crouch, 0.60f * hands * (1 - 0.65f * Ease(m.Speed, 0.5f, 4f)) * (1 - m.Air));
+        var (pullL, pullR) = (Pull(m.UseTime), Pull(m.UseTime + NextPaw));
+        var p = new AvatarPose { Skirt = 1f - 0.3f * low - 0.08f * MathF.Max(0, m.Land), Stand = 1 - m.Air };
         float pitch = Math.Clamp(m.Pitch, -70f, 70f);
 
         float walk = Ease(m.Speed, 0.1f, 1.4f) * (1 - m.Air), run = Ease(m.Speed, 4f, 6.5f) * walk, still = 1 - Math.Max(Ease(m.Speed, 0, 1f), m.Air);
         var (ground, swing) = Gait(m.Speed);
-        float turns = m.Phase / MathF.Tau, small = 1 - 0.35f * m.Crouch;
+        float turns = m.Phase / MathF.Tau, small = 1 - 0.35f * low;
         var (aheadL, upL) = Foot(turns, ground);
         var (aheadR, upR) = Foot(turns + 0.5f, ground);
         swing *= walk * small * m.Way;
@@ -86,24 +89,24 @@ internal struct AvatarPose
         float opposite = MathF.Cos(m.Phase - 0.25f), late = MathF.Cos(m.Phase - 0.6f); // of the left foot being ahead: body and arms follow
 
         // Standing still: breathing, and the weight going slowly from one foot to the other. The feet stay where they are.
-        float breath = MathF.Sin(m.Time * 1.9f), shift = MathF.Sin(m.Time * 0.55f) * still * (1 - m.Crouch);
+        float breath = MathF.Sin(m.Time * 1.9f), shift = MathF.Sin(m.Time * 0.55f) * still * (1 - low);
         shift *= 1.5f - 0.5f * shift * shift; // it rests on each
-        float cycle = Stroke(m.UseTime * 9f) * m.Use, bow = m.Use * (m.Tool == 0 ? 20f : 6f);
+        float cycle = m.Holding ? Stroke(m.UseTime * 9f) * m.Use : 0, bow = m.Holding ? 6f * m.Use : (22f - 4f * (pullL.Up + pullR.Up)) * hands;
         float feet = (m.FeetL + m.FeetR) / 2, air = m.Air, up = air * MathF.Max(0, m.Rise), down = air * MathF.Max(0, -m.Rise), top = air - up - down;
 
         float forward = MathF.Max(m.Way, -0.4f);
-        p.Body.X = 0.6f * breath * still + (4f * walk + 9f * run) * forward + 1.5f * bounce * run + 10f * m.Crouch + bow + 7f * up - 3f * down + 7f * m.Land + 4f * cycle + m.LeanAhead;
-        p.Body.Y = -7f * opposite * walk * m.Way + feet * (m.Holding ? 0.25f : 0.5f);
+        p.Body.X = 0.6f * breath * still + (4f * walk + 9f * run) * forward + 1.5f * bounce * run + 10f * low + bow + 7f * up - 3f * down + 7f * m.Land + 4f * cycle + m.LeanAhead;
+        p.Body.Y = -7f * opposite * walk * m.Way + feet * (m.Holding ? 0.25f : 0.5f) + 6f * (pullL.Up - pullR.Up) * hands; // the shoulder of the paw that pulls goes back
         p.Body.Z = 1.8f * shift + Mix(3.2f, 1.6f, run) * weight * walk - m.LeanAside;
-        float drop = (m.Figure ? FigureCrouchDrop : CrouchDrop) * m.Crouch + 0.085f * m.Land;
+        float drop = (m.Figure ? FigureCrouchDrop : CrouchDrop) * low + 0.085f * m.Land;
         p.At.Y = 0.006f * (breath - 1) - 0.01f * MathF.Abs(shift) + 0.012f * (bounce - 1.6f) * (walk - run) + (0.018f - 0.036f * bounce) * run - drop;
         // It leans from the hips, not from the ground, and carries them over the foot it stands on.
         float hip = m.Figure ? 0.86f : Hip.Y, over = -0.020f * shift - 0.016f * weight * (walk - 0.6f * run);
         var at = Turn(Unity.Euler(p.Body.X, p.Body.Y, p.Body.Z), new Vec3(0, hip, 0));
-        p.At = new Vec3(over - at.X, p.At.Y + hip - at.Y, p.At.Z - at.Z - (m.Figure ? 0 : 0.05f * m.Crouch));
+        p.At = new Vec3(over - at.X, p.At.Y + hip - at.Y, p.At.Z - at.Z - (m.Figure ? 0 : 0.05f * low));
 
         // The legs undo that, so that the feet stay flat and point where it goes.
-        float bend = m.Figure ? -55f * m.Crouch : 0, apart = m.Figure ? 0 : 38f * m.Crouch; // a squat: knees and toes outwards
+        float bend = m.Figure ? -55f * low : 0, apart = m.Figure ? 0 : 38f * low; // a squat: knees and toes outwards
         float across = -over / hip * Deg;
         float pass = 12f * MathF.Abs(MathF.Sin(feet / Deg)) * walk; // sideways the legs go past one another: further apart
         var level = AvatarArm.Back(Unity.Euler(p.Body.X, p.Body.Y, p.Body.Z));
@@ -119,7 +122,7 @@ internal struct AvatarPose
         p.EarR = new Vec3(-9f * up + 9f * down, 0, 7f * MathF.Min(0, flick));
 
         // The head stays level, looks where the player does (positive pitch: down), and about a little when nothing else happens.
-        float idle = still * (1 - m.Use) * (1 - m.Crouch) * (m.Holding ? 0 : 1);
+        float idle = still * (1 - m.Use) * (1 - low) * (m.Holding ? 0 : 1);
         p.Head.X = Math.Clamp(pitch * 0.6f - p.Body.X * 0.7f + 7f * m.Land - 1.5f * bounce * walk, -HeadBack, 70f);
         p.Head.Y = -p.Body.Y + 9f * MathF.Sin(m.Time * 0.37f) * MathF.Sin(m.Time * 0.23f) * idle;
         p.Head.Z = -0.7f * p.Body.Z;
@@ -148,15 +151,29 @@ internal struct AvatarPose
         if (m.Use > 0.01f)
         {
             if (m.Holding) p.Reach(true, new Vec3(-0.24f, 0.66f - 0.03f * cycle, 0.30f), m.Use); // for balance
-            else // both paws grab low in front and tug back
+            else // one paw after the other: down to the ground in front, and up with the carrot to its own side
             {
-                p.Reach(true, new Vec3(-0.085f, 0.57f + 0.07f * cycle, 0.37f - 0.08f * cycle), m.Use);
-                p.Reach(false, new Vec3(0.085f, 0.57f + 0.07f * cycle, 0.37f - 0.08f * cycle), m.Use);
+                Vec3 To(float side, (float Up, float Round) pull) => new((0.13f + 0.15f * pull.Up + 0.07f * pull.Round) * side, 0.13f + 0.42f * pull.Up + 0.06f * pull.Round, 0.44f - 0.17f * pull.Up);
+                p.ReachFrom(true, To(-1, pullL), hands);
+                p.ReachFrom(false, To(1, pullR), hands);
             }
         }
         // The tool keeps facing the view direction, plus a swing while in use.
         p.Hold = new Vec3(-p.Body.X + pitch * 0.6f + cycle * 17f, -p.Body.Y, 0);
         return p;
+    }
+
+    private const float PullSeconds = 0.8f;
+    public const float NextPaw = PullSeconds / 2;
+
+    /// <summary>One paw pulling carrots, over and over: how far it is up (0: it has a carrot by its leaves), and how far around on
+    /// the way back down. For the player's own eyes too (AvatarView).</summary>
+    public static (float Up, float Round) Pull(float seconds)
+    {
+        float t = seconds / PullSeconds;
+        t -= MathF.Floor(t);
+        float back = Ease(t, 0.52f, 0.96f);
+        return (Ease(t, 0.12f, 0.42f) * (1 - back), MathF.Sin(MathF.PI * back));
     }
 
     /// <summary>A blow, over and over: slowly up (-1), quickly down (1). turned: radians.</summary>

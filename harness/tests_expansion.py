@@ -1,6 +1,6 @@
 """The December 2026 expansion: rafts, balloon bridges, targets, exploding carrots, and the boss.
 
-Run through qc.py: python harness/qc.py test expansion|boss
+Run through qc.py: python harness/qc.py test expansion|objectives|boss
 """
 import time
 
@@ -12,6 +12,53 @@ from tests import _dist, _log, _peer, start_pair
 
 def _things(ctl) -> dict:
     return ctl.call("expansion", timeout_ms=20000)
+
+
+def test_objectives(keep: bool = False) -> bool:
+    """The objectives go on for both, whoever does them; collectables, tools lying around, zones and the giant carrot are gone or open for both."""
+    ok = True
+    hp, cp, h, c = start_pair()
+    get = lambda ctl: ctl.call("objectives", timeout_ms=20000)
+    try:
+        c.wait_for(lambda s: (p := _peer(s, 0)) is not None and p["in_game"], "client sees host", 30)
+        time.sleep(2)
+
+        def same(what: str) -> None:
+            nonlocal ok
+            time.sleep(1.5)
+            a, b = get(h), get(c)
+            wrong = {k: (a[k], b[k]) for k in ("steps", "current", "collectable", "toolpickup", "zone", "prop") if a[k] != b[k]}
+            ok &= not wrong
+            _log(f"{'FAIL' if wrong else 'ok'}: {what}: {wrong or 'the same, at ' + repr(a['current'])}")
+
+        same("at the start")
+        for who, tag, condition in ((c, "client", 0), (h, "host", 0), (c, "client", 1), (h, "host", 2), (c, "client", 4)):
+            before = get(who)["steps"]
+            who.call("objective_report", condition=condition, amount=1)
+            _log(f"{tag} did {condition}: {before} -> {get(who)['steps']}")
+            same(f"objective {condition} by the {tag}")
+        for kind in ("collectable", "toolpickup", "zone"):
+            for (who, tag), i in zip(((c, "client"), (h, "host")), [i for i, v in get(h)[kind].items() if v == 0]):
+                who.call("once_use", kind=kind, id=i)
+                if get(who)[kind][i] != 1:
+                    _log(f"FAIL: the {tag}'s own {kind} {i} didn't change")
+                    ok = False
+                same(f"{kind} by the {tag}")
+        for i, health in get(h)["prop"].items():
+            coins = h.call("state")["world"]["coins"]
+            for who, tag, damage in ((c, "client", 500), (h, "host", 500), (c, "client", 1e6)):
+                who.call("once_use", kind="prop", id=i, damage=damage)
+                same(f"giant carrot pulled by the {tag}, {health} at first")
+            now = [x.call("state")["world"]["coins"] for x in (h, c)]
+            _log(f"coins {coins} -> {now}")
+            if abs(now[0] - now[1]) > 1 or now[0] <= coins:
+                _log("FAIL: its coins aren't shared")
+                ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return ok
 
 
 def _state(ctl, kind, i) -> str:

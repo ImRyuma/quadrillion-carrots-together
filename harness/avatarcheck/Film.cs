@@ -47,6 +47,7 @@ internal sealed unsafe class Film(AvatarData data)
             ["holdwalk"] = (2, _ => new(3, Tool: 1)),
             ["holdrun"] = (2, _ => new(8, Tool: 1)),
             ["dig"] = (3, t => new(Tool: 1, Use: t is > 0.3f and < 2.6f, Pitch: 25)),
+            ["pullwalk"] = (3, _ => new(3, Tool: 0, Use: true, Pitch: 45)),
             ["pull"] = (3, t => new(Tool: 0, Use: t is > 0.3f and < 2.6f, Pitch: 45)),
         };
         string[] emotes = ["", "wave", "dance", "clap", "laugh", "sit", "sad", "thumbs", "highfive", "pat", "hug", "give", "patted"];

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+Everyone needs this version: it doesn't play together with 1.0.0.
+
+- Fixed: the objectives at the top of the screen only counted what you did yourself. When another player took the key or
+  opened the gate, yours stayed there for good. They now go on for everyone, and a saved world that is stuck goes on by itself.
+- Fixed: collectables, tools lying around (air strike, boomerang), zones entered for the first time and the giant carrot
+  were only taken, open or pulled out for the player who did it.
+- Fixed: pulling the lever that replants lost carrots took the carrots the other players carry for lost ones. It now only
+  works while the host plays alone.
+- Pulling carrots by hand looks new. Others see you squat, bend down and pull with one paw after the other; in first person
+  your paws no longer go into each other.
+
 ## 1.0.0 (2026-12-27)
 
 The first version of **Quadrillion Carrots Together**, which counts from 1.0.0 again. It is made on top of XEDGit's

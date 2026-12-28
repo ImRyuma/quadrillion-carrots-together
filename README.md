@@ -200,6 +200,8 @@ Everyone in the game shares:
 - Coin piles, bought sell points, opened safes
 - Ancient stones / teleports and rabbit holes
 - Chain stones: energy balls fly into the great gate, which opens for everyone
+- The objectives at the top of the screen: a key anyone takes, a gate anyone opens and carrots anyone picks count for everyone
+- Collectables, tools lying around, unlocked zones and the giant carrot with its coins
 - Doors (synced, but untested: no doors found in the current world)
 - Personal inventories: each player has their own, kept with the host's world (below)
 - Carrot boxes: spawning, carrying (the carrier moves it for everyone), selling (only by whoever holds it)
@@ -228,6 +230,7 @@ when you rejoin that world you get your own stuff back, not a copy of the host's
 with an empty inventory. Your copy is also kept on your PC (`qcmp-inventory` in the `QCMP` folder, or in
 `QCMP\client-save` when you join by IP), so if the host
 quits or crashes before saving your latest pickups, you get them back the next time you join (the newer copy wins).
+The bonus of a fountain is for whoever uses it. The lever that replants lost carrots only works while the host plays alone.
 You are recognised by `qcmp-player-id.txt` next to it; keep that file if you move to another PC.
 
 ## When something goes wrong
