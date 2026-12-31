@@ -343,7 +343,8 @@ def test_robotbox(keep: bool = False) -> bool:
                     ok = False
                 time.sleep(1.5)
             took = h.call("box", id=bid, action="robot")
-            _log(f"robot takes the box ({'in the client\'s hands' if held else 'on the ground'}): {took}")
+            where = "in the client's hands" if held else "on the ground"
+            _log(f"robot takes the box ({where}): {took}")
             time.sleep(1.5)
             if took.get("taken"):
                 b = _boxes(c).get(bid)
@@ -544,13 +545,17 @@ def test_creaturesfar(keep: bool = False) -> bool:
         if _creatures(h).get(cid):
             _log("(it was already up before anyone was close)")
         _log(f"client goes to {cid[:8]}, {_dist(tp, me):.0f} m from the host")
-        at = [tp[0] + 7, tp[1] + 1.5, tp[2]]
-        c.call("teleport", pos=at)
-        deadline = time.time() + 25
         a = b = None
-        while time.time() < deadline and not (a and b and b["puppet"]):
-            time.sleep(1)
-            a, b = _creatures(h).get(cid), _creatures(c).get(cid)
+        # A sleeping one only comes up for a player in its field, and it can lie at the edge of that.
+        for x, z in ((7, 0), (-7, 0), (0, 7), (0, -7)):
+            at = [tp[0] + x, tp[1] + 1.5, tp[2] + z]
+            c.call("teleport", pos=at)
+            deadline = time.time() + 10
+            while time.time() < deadline and not (a and b and b["puppet"]):
+                time.sleep(1)
+                a, b = _creatures(h).get(cid), _creatures(c).get(cid)
+            if a and b and b["puppet"]:
+                break
         _log(f"host={a} client={b}")
         if not (a and b and b["puppet"]):
             _log("FAIL: the host doesn't run the creature next to the client")
