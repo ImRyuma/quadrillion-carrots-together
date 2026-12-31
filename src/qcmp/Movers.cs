@@ -116,13 +116,17 @@ internal static unsafe partial class Sync
         BoxTick(dt);
         bool busy = WorldBusy(); // asked once for all of them: none of these ticks loads a world
         if (!busy && _net is { IsHost: true } net) ReleaseHeldBy(id => !net.Peers.ContainsKey(id));
-        if (!busy) { RobotTick(dt); CreatureTick(dt); BossTick(dt); }
+        if (!busy) { TakeBackBoxes(); RobotTick(dt); CreatureTick(dt); BossTick(dt); }
         WalletTick();
         if (!busy) { FieldTick(); ElevatorTick(); PropellerTick(); ObjectivesTick(Unity.RealTime); }
     }
 
     private static void OnStream(byte origin, byte[] payload)
     {
+        // Nothing of the host's world while this game still loads it, as JoinFilter does for events. What is in the scene is
+        // there before the save is in it: a robot bought by us then would not get its state from the save any more. A stream
+        // may lose packets at any time, so what was missed comes again.
+        if (_join != JoinState.Idle || WorldBusy()) return;
         using var r = new BinaryReader(new MemoryStream(payload));
         switch (r.ReadByte())
         {
@@ -136,7 +140,7 @@ internal static unsafe partial class Sync
         }
     }
 
-    private static bool ApplyMoverEvent(Ev kind, BinaryReader r) => ApplyFlightEvent(kind, r) || ApplyBoxEvent(kind, r) || ApplyRobotEvent(kind, r) || ApplyElevatorEvent(kind, r) || ApplyPropellerEvent(kind, r) || ApplyBeaconEvent(kind, r)
+    private static bool ApplyMoverEvent(byte origin, Ev kind, BinaryReader r) => ApplyFlightEvent(kind, r) || ApplyBoxEvent(kind, r) || ApplyRobotEvent(kind, r) || ApplyElevatorEvent(kind, r) || ApplyPropellerEvent(kind, r) || ApplyBeaconEvent(origin, kind, r)
         || ApplyExpansionEvent(kind, r) || ApplyObjectiveEvent(kind, r);
 
     private static bool? HandleMoverCommand(string cmd, JsonElement req, Utf8JsonWriter w)

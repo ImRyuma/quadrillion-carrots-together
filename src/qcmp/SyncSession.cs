@@ -53,6 +53,8 @@ internal static unsafe partial class Sync
         foreach (var nb in NetBoxes.Values)
         {
             var box = Il2Cpp.Target(nb.Handle);
+            // In the hands of a robot in the other game: here no robot has it, so it would stay out of sight for good.
+            ApplyBoxFlags(nb, box, 0);
             if (Unity.Alive(box) && *(byte*)(box + _boxCarriedOff) == 0) SetKinematic(box, false);
             Il2Cpp.Free(nb.Handle);
         }
@@ -80,11 +82,7 @@ internal static unsafe partial class Sync
         {
             if (nb.Owner == MyId || !gone(nb.Owner)) continue;
             var box = Il2Cpp.Target(nb.Handle);
-            if (!Unity.Alive(box)) continue;
-            nb.Owner = MyId;
-            nb.HasTarget = false;
-            SetKinematic(box, false);
-            ClaimBox(nb, box);
+            if (Unity.Alive(box)) TakeOver(nb, box);
         }
         ReleasePropellers(gone);
     }
