@@ -6,7 +6,7 @@ namespace Qcmp;
 /// <summary>
 /// Shared-world game state: hooks local game actions, sends them as reliable events, and replays
 /// other players' events. Deltas only (they commute), so order between players doesn't matter.
-///   - Coins: one shared wallet (EarnCoins / RemoveMoney).
+///   - Coins: one shared wallet (EarnCoins / RemoveMoney, and PlayCoinPickup for chests and coin piles).
 ///   - Fields: shared progress (Field.AddCollect / Field.AddPulled), so completion and rewards happen for everyone.
 /// </summary>
 internal static unsafe partial class Sync
@@ -26,10 +26,11 @@ internal static unsafe partial class Sync
     private static int _invCoinsOff, _invCarrotsOff, _invKeysOff, _fieldIdOff, _fieldTargetOff;
     private static nint _statFloatGet, _statFloatSetExact, _fieldAddCollect, _fieldAddPulled, _fieldGetCollected, _fieldGetPulled,
         _fieldGetTotal, _fieldGetIsUnlocked, _fieldGetIsComplete;
-    private static nint _earnCoinsOrig, _removeMoneyOrig, _addCollectOrig, _addPulledOrig;
+    private static nint _earnCoinsOrig, _removeMoneyOrig, _coinPickupOrig, _addCollectOrig, _addPulledOrig;
     private static nint _findObjectsByType;
 
     public static long EventsSent, EventsApplied;
+    public static double CoinsPaid; // by this player
 
     public static void Init()
     {
@@ -58,6 +59,8 @@ internal static unsafe partial class Sync
             (nint)(delegate* unmanaged<nint, float, nint, void>)&EarnCoinsHook, "Inventory.EarnCoins");
         _removeMoneyOrig = Hooks.Install(Il2Cpp.Method(_inventoryClass, "RemoveMoney", 1),
             (nint)(delegate* unmanaged<nint, float, nint, byte>)&RemoveMoneyHook, "Inventory.RemoveMoney");
+        _coinPickupOrig = Hooks.Install(Il2Cpp.Method(_inventoryClass, "PlayCoinPickup", 6),
+            (nint)(delegate* unmanaged<nint, nint, nint, byte, float, int, nint, nint, float>)&CoinPickupHook, "Inventory.PlayCoinPickup");
         _addCollectOrig = Hooks.Install(_fieldAddCollect,
             (nint)(delegate* unmanaged<nint, int, nint, void>)&AddCollectHook, "Field.AddCollect");
         _addPulledOrig = Hooks.Install(_fieldAddPulled,
@@ -99,8 +102,9 @@ internal static unsafe partial class Sync
         ForgetPropellers();
         ForgetLifts();
         ForgetBoss();
+        ForgetDeeds();
         try { HostWorldChanged(); } catch (Exception e) { Log.Error("RegenerateWorld hook", e); }
-        _ownGiftsKnown = false;
+        OnWorldLoading(save);
         try { ((delegate* unmanaged<nint, nint, nint, nint, void>)_regenerateOrig)(managers, fields, save, method); }
         finally { _loadingDepth--; }
     }
@@ -126,8 +130,11 @@ internal static unsafe partial class Sync
             w.Write((byte)kind);
             body(w);
         }
-        _net.SendEvent(ms.ToArray());
+        var payload = ms.ToArray();
+        _net.SendEvent(payload);
         EventsSent++;
+        if (kind == Ev.CoinsDelta && BitConverter.ToSingle(payload, 1) is < 0 and var paid) CoinsPaid -= paid;
+        NoteDeed(kind, payload);
     }
 
     [UnmanagedCallersOnly]
@@ -147,6 +154,19 @@ internal static unsafe partial class Sync
         try { if (ok != 0 && amount != 0) Send(Ev.CoinsDelta, w => w.Write(-amount)); }
         catch (Exception e) { Log.Error("RemoveMoney hook", e); }
         return ok;
+    }
+
+    /// <summary>
+    /// The coins of a chest or a coin pile (the only two that use this). They go into the wallet at once, the ones that fly
+    /// are only for show, but not through EarnCoins: it's compiled into this method. Returns what it paid.
+    /// </summary>
+    [UnmanagedCallersOnly]
+    private static float CoinPickupHook(nint self, nint source, nint offset, byte chest, float reward, int received, nint done, nint method)
+    {
+        var paid = ((delegate* unmanaged<nint, nint, nint, byte, float, int, nint, nint, float>)_coinPickupOrig)(self, source, offset, chest, reward, received, done, method);
+        try { if (paid != 0) Send(Ev.CoinsDelta, w => w.Write(paid)); }
+        catch (Exception e) { Log.Error("PlayCoinPickup hook", e); }
+        return paid;
     }
 
     [UnmanagedCallersOnly]
@@ -176,6 +196,7 @@ internal static unsafe partial class Sync
             var kind = (Ev)jr.ReadByte();
             if (JoinFilter(origin, kind, jr, payload) || OnCarrotCheck(origin, kind, jr)) return;
         }
+        CheckTwice(origin, payload);
         ApplyEvent(origin, payload);
     }
 
@@ -195,7 +216,7 @@ internal static unsafe partial class Sync
                     var inv = Inventory();
                     if (inv == 0) { Log.Warn($"coins {delta:+0.##;-0.##} from {origin} dropped: no inventory"); return; }
                     var stat = *(nint*)(inv + _invCoinsOff);
-                    double v = Math.Max(0, StatFloat(stat) + delta);
+                    double v = WalletAfter(origin, StatFloat(stat), delta);
                     Il2Cpp.Invoke(_statFloatSetExact, stat, (nint)(&v));
                     break;
                 }
@@ -277,6 +298,8 @@ internal static unsafe partial class Sync
         WriteFieldRepair(w);
         WritePause(w);
         w.WriteNumber("wallet_last_fix", WalletLastFix);
+        w.WriteNumber("coins_paid", Math.Round(CoinsPaid, 3));
+        w.WriteNumber("payments_returned", PaymentsReturned);
         var inv = Inventory();
         if (inv != 0)
         {
