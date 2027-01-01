@@ -319,6 +319,20 @@ def test_carrots(keep: bool = False) -> bool:
             _log(f"  {who} now: {[(m['name'], m['collected']) for m in ctl.call('carrots')['managers']]}")
             time.sleep(3)  # carrots fly before they count as dug up
             ok &= _carrots_converge(h, c, f"after {who} digs")
+        # A blast that every game plays for itself, as those of the boss's carrots: a little apart, each digs up some the other
+        # doesn't. They are told, well before the check every 10 s would find them at its second look.
+        yaw = math.radians(h.call("state")["player"]["yaw"])
+        spots = iter([(yaw + turn, ahead, up) for ahead in (6, 10, 14) for turn in (0.8, -0.8, 1.6, -1.6, 2.4, -2.4) for up in (0, -2, 2)])
+        for what, ctls in (("the host alone", (h,)), ("the client alone", (c,)), ("both, a metre apart", (h, c))):
+            for turn, ahead, up in spots:  # not everywhere do carrots grow
+                for d, ctl in enumerate(ctls, ahead):
+                    ctl.call("dig", pos=[NEAR[0] + math.sin(turn) * d, NEAR[1] + up, NEAR[2] + math.cos(turn) * d], radius=2.0, replay=True)
+                x, y = _carrots(h), _carrots(c)
+                if x != y:
+                    break
+            _log(f"a blast of its own for {what}: {sum(m[1] for m in x)} and {sum(m[1] for m in y)} dug up")
+            ok &= _check(x != y, "other ones in each game at first")
+            ok &= _carrots_converge(h, c, "a moment later", timeout=5)
         after = _carrots(h)
         dug = sum(a[1] for a in after) - sum(b[1] for b in before)
         _log(f"carrots dug in total: {dug}")
