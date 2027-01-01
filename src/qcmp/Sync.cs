@@ -73,6 +73,7 @@ internal static unsafe partial class Sync
         InitJoin();
         InitWorld();
         InitMovers();
+        InitFields();
         InitInteractables();
         InitPlayers();
         InitToolPurchase();
@@ -97,6 +98,7 @@ internal static unsafe partial class Sync
     private static void RegenerateWorldHook(nint managers, nint fields, nint save, nint method)
     {
         _loadingDepth++;
+        _fieldWatch.Clear();
         ForgetLooseCarrots(); // carrot ids repeat from world to world: nothing pending may carry over
         ForgetManagers();
         ForgetPropellers();
@@ -112,6 +114,7 @@ internal static unsafe partial class Sync
     public static void Attach(Net net)
     {
         _net = net;
+        _fieldWatch.Clear(); // nobody looked since the last session
         net.OnEvent = OnEvent;
         net.ShouldRelay = p => !NotRelayed(p) && p[0] is not (Tweaks.EvTweaks or EmoteNode.Event or Mods.Event); // these only ever come from the host itself
         net.OnStream = OnStream;
@@ -237,7 +240,7 @@ internal static unsafe partial class Sync
                     break;
                 }
                 default:
-                    if (!ApplyWorldEvent(kind, r) && !ApplyCreatureEvent(origin, kind, r) && !ApplyBossEvent(origin, kind, r) && !ApplyMoverEvent(kind, r)) { Log.Warn($"unknown event {kind} from {origin}"); return; }
+                    if (!ApplyWorldEvent(kind, r) && !ApplyCreatureEvent(origin, kind, r) && !ApplyBossEvent(origin, kind, r) && !ApplyMoverEvent(origin, kind, r)) { Log.Warn($"unknown event {kind} from {origin}"); return; }
                     break;
             }
             EventsApplied++;
@@ -370,6 +373,9 @@ internal static unsafe partial class Sync
             case "join":
                 RequestWorld();
                 return true;
+            case "save":
+                SaveWorld();
+                return true;
             case "to_menu":
                 // Back to the main menu, as the pause menu's Main Menu button does (the world is saved first).
                 LoadMenu();
@@ -389,6 +395,7 @@ internal static unsafe partial class Sync
                         case "sim_loss": UdpTransport.SimLoss = prop.Value.GetDouble(); break;
                         case "sim_queue_kb": UdpTransport.SimQueueKb = prop.Value.GetInt32(); break;
                         case "join_pad_kb": JoinPadKb = prop.Value.GetInt32(); break;
+                        case "save_slow_ms": Saves.SlowMs = prop.Value.GetInt32(); break;
                     }
                 w.WriteBoolean("auto_join", Mod.AutoJoin);
                 w.WriteNumber("timeout_ms", Net.TimeoutMs);

@@ -258,11 +258,12 @@ internal static unsafe partial class Sync
         return h;
     }
 
-    /// <summary>Robots by a hash of their save id, rebuilt when a robot was destroyed (scene change).</summary>
+    /// <summary>Robots by a hash of their save id, rebuilt when a robot was destroyed (scene change). Not before the world is
+    /// loaded: robots that come with the save, not with the scene, would be missing for good.</summary>
     private static Dictionary<uint, Puppet> RobotTable()
     {
         bool stale = RobotsByKey.Count == 0 || RobotsByKey.Values.Any(p => !Unity.Alive(Il2Cpp.Target(p.Handle)));
-        if (stale && Unity.RealTime >= _nextRobotIndex)
+        if (stale && Unity.RealTime >= _nextRobotIndex && !WorldBusy())
         {
             _nextRobotIndex = Unity.RealTime + 2f;
             foreach (var p in RobotsByKey.Values) Il2Cpp.Free(p.Handle);
@@ -322,7 +323,8 @@ internal static unsafe partial class Sync
         }
     }
 
-    /// <summary>Host: stream working robots. Client: move puppets toward the host's poses.</summary>
+    /// <summary>Everyone: move the robots that someone else runs or carries toward the poses they send. The host, and whoever
+    /// carries a robot: stream their own.</summary>
     public static void RobotTick(float dt)
     {
         if (_net == null) return;
@@ -335,6 +337,7 @@ internal static unsafe partial class Sync
             ScanPurchases(table);
         }
         CarryTick(table, now);
+        MovePuppets(table, dt); // every frame, also for those who send: robots that someone else moves go on meanwhile
         if (_net.IsHost || table.Values.Any(p => p.CarriedBy == MyId))
         {
             if (now < _nextRobotStream) return;
@@ -374,10 +377,7 @@ internal static unsafe partial class Sync
                 }
                 _net.SendStream(ms.ToArray());
             }
-            if (_net.IsHost) MovePuppets(table, dt);
-            return;
         }
-        MovePuppets(table, dt);
     }
 
     private static void MovePuppets(Dictionary<uint, Puppet> table, float dt)

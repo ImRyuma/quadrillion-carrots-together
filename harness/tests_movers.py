@@ -128,6 +128,7 @@ def _box_agree(h, c, bid, what, tol=0.3, timeout=8.0) -> bool:
 
 def test_boxes(keep: bool = False) -> bool:
     """A carrot box spawned, carried, dropped and sold by different players is the same box for both."""
+    from tests import _check  # defined after tests.py imports this module
     ok = True
     hp, cp, h, c = start_pair()
     try:
@@ -141,6 +142,31 @@ def test_boxes(keep: bool = False) -> bool:
             return False
         time.sleep(2)  # falls and settles on the host
         ok &= _box_agree(h, c, bid, "after the host spawned it")
+
+        # Both grab it before either hears of the other, and one lets go at once: it mustn't stay frozen, nobody's, in the air.
+        for who, first, second in (("host", h, c), ("client", c, h)):
+            for ctl in (h, c):
+                ctl.call("tune", sim_kbps=4000, sim_delay_ms=400)
+            time.sleep(1.5)
+            box = _boxes(h)[bid]
+            h.call("teleport", pos=[box["pos"][0] - 1.5, box["pos"][1] + 0.5, box["pos"][2]])
+            c.call("teleport", pos=[box["pos"][0] + 1.5, box["pos"][1] + 0.5, box["pos"][2]])
+            time.sleep(1.5)
+            t0 = time.time()
+            grabs = [ctl.call("box", id=bid, action="carry", animate=False).get("carried") for ctl in (first, second)]
+            let_go = first.call("box", id=bid, action="drop").get("dropped")
+            took = time.time() - t0
+            ok &= _check(grabs == [True, True] and bool(let_go) and took <= 0.4,
+                         f"both grab it at the same time: {grabs}, the {who} lets go: {let_go}, all within {took:.2f} s")
+            time.sleep(1.5)  # each has heard of the other
+            for ctl in (h, c):
+                ctl.call("tune", sim_kbps=0, sim_delay_ms=0)
+            ok &= _box_agree(h, c, bid, f"after both grabbed it and the {who} let go", timeout=12)
+            for ctl in (h, c):
+                if _boxes(ctl)[bid]["carried"]:
+                    ctl.call("box", id=bid, action="drop")
+            time.sleep(2.5)
+            ok &= _box_agree(h, c, bid, "lying again")
 
         # Client walks over, picks it up and carries it 6 m away.
         box = _boxes(c)[bid]
@@ -653,7 +679,8 @@ def test_drops(keep: bool = False) -> bool:
 
 
 def test_robotcarry(keep: bool = False) -> bool:
-    """A robot the host bought can be picked up, carried and put down by the client; the host follows and takes over."""
+    """A robot the host bought can be picked up, carried and put down by the client; the host follows and takes over.
+    Meanwhile the other robots go on moving for the client."""
     ok = True
     hp, cp, h, c = start_pair()
     try:
@@ -674,6 +701,9 @@ def test_robotcarry(keep: bool = False) -> bool:
         h.call("earn", amount=500_000)
         time.sleep(1.5)
         _log(f"host buys robot {rid[:8]} with E: {h.call('robot_call', id=rid, method='Interact')}")
+        others = [r["id"] for r in free if r["id"] != rid][:3]
+        for o in others:
+            h.call("robot_call", id=o, method="Interact")
         # 1.0.8: the client must be able to lift a robot the host is busy running (its copy is a frozen puppet).
         busy = _wait_for(lambda: _robots(h)[0][rid]["state"] not in ("IdleState", ""), 30)
         _log(f"robot state on the host: {_robots(h)[0][rid]['state']} (busy: {busy}); client puppets {_robots(c)[1]['robots_puppeted']}")
@@ -702,6 +732,29 @@ def test_robotcarry(keep: bool = False) -> bool:
         _log(f"carried: client sees it at {cpos}, host at {hpos} ({_dist(cpos, hpos):.2f} m apart)")
         if _dist(cpos, hpos) > 2.0 or _dist(hpos, pos) < 5:
             _log("FAIL: the host's robot didn't follow the client carrying it")
+            ok = False
+        # The robots nobody carries: once one has walked a few metres on the host, the client must have seen it walk.
+        seen, ran = _robots(c)[0], _robots(h)[0]
+
+        from tests import _wait  # defined after tests.py imports this module
+
+        def walked() -> list:
+            now = _robots(h)[0]
+            return [o for o in others if _dist(now[o]["pos"], ran[o]["pos"]) > 3]
+
+        def follows() -> bool:
+            here, there = _robots(c)[0][o]["pos"], _robots(h)[0][o]["pos"]
+            return _dist(here, there) < 1.5 and _dist(here, seen[o]["pos"]) > 1
+
+        if gone := _wait(walked, 60):
+            o = gone[0]
+            good = _wait_for(follows, 6)
+            _log(f"meanwhile robot {o[:8]} is at {_robots(h)[0][o]['pos']} on the host and at {_robots(c)[0][o]['pos']} on the client")
+            if not good:
+                _log("FAIL: the other robots stand still for the client while it carries one")
+                ok = False
+        else:
+            _log("FAIL: no other robot moved on the host (nothing to compare)")
             ok = False
         # Put it down back where the robot was walking (known ground on its navmesh), standing next to it.
         c.call("teleport", pos=[pos[0] + 2.0, pos[1] + 0.5, pos[2]])
@@ -901,6 +954,44 @@ def test_elevator(keep: bool = False) -> bool:
     return bool(ok)
 
 
+def test_elevatorjoin(keep: bool = False) -> bool:
+    """An elevator called while someone is still loading the world goes where it was called: the one who joins doesn't send
+    it back to the floor in their copy of the world."""
+    from tests import _begin_client, _check, _in_gameplay, _start_host  # defined after tests.py imports this module
+    ok = True
+    try:
+        hp, h = _start_host(fresh=True)
+        # One that is switched on: the levers of the others do nothing yet.
+        lift = next((e for e in _lifts(h).values() if e["floors"] >= 2 and e["enabled"]), None)
+        if lift is None:
+            _log("FAIL: no elevator with two floors that is switched on in this world")
+            return False
+        lid, floor = lift["id"], (lift["floor"] + 1) % lift["floors"]
+        sent = h.call("state")["net"]["join"]["worlds_sent"]
+        cp, c = _begin_client()
+        # The world is on its way, with the elevator at its old floor in it.
+        ok &= _check(_wait_for(lambda: h.call("state")["net"]["join"]["worlds_sent"] > sent, 240), "the host sent its world")
+        _log(f"host calls elevator {lid} from floor {lift['floor']} to {floor}: {h.call('elevator_call', id=lid, floor=floor)}")
+        ok &= _check(_wait_for(lambda: _lifts(h)[lid]["floor"] == floor, 2), "the host's elevator is on its way there")
+        early = c.call("state")
+        ok &= _check(not _in_gameplay(early) or early["net"]["join"]["status"] != "joined", "the client is still loading then")
+        calls = c.call("elevators", timeout_ms=60000)["calls_sent"]
+        c.wait_for(lambda s: _in_gameplay(s) and s["net"]["join"]["status"] == "joined", "client joined", timeout=240)
+        same = _wait_for(lambda: _lifts(c)[lid]["floor"] == floor, 15)
+        time.sleep(3)
+        hf, cf, more = _lifts(h)[lid]["floor"], _lifts(c)[lid]["floor"], c.call("elevators")["calls_sent"] - calls
+        ok &= _check(same and hf == floor and cf == floor and more == 0,
+                     f"it stays called to floor {floor}: host {hf}, client {cf}, calls the client made up: {more}")
+    except Exception as e:  # noqa: BLE001
+        _log(f"FAIL: {e}")
+        ok = False
+    finally:
+        if not keep:
+            qc.kill_all()
+    _log("PASS" if ok else "FAIL")
+    return bool(ok)
+
+
 def test_explosion(keep: bool = False) -> bool:
     """A grenade going off is seen and heard by everyone: each side's explosion plays once on the other, never echoed back."""
     ok = True
@@ -1060,7 +1151,22 @@ def test_beacon(keep: bool = False) -> bool:
             ok &= _check(hb.get("robots", 0) > 0, f"the host's robots were sent to the {who}'s beacon")
         if spot_a is None:
             raise RuntimeError("no beacon spot found")
-        spot_a = last
+        # Both place it before either hears of the other: the same one must be left for both, whoever was first.
+        for first, second, one, two in ((h, c, spot_a, spot_b), (c, h, spot_b, spot_a)) if spot_b else ():
+            time.sleep(6)  # the last placement is long past
+            for ctl in (h, c):
+                ctl.call("tune", sim_kbps=4000, sim_delay_ms=400)
+            t0 = time.time()
+            placed = [first.call("beacon_place", pos=one).get("placed"), second.call("beacon_place", pos=two).get("placed")]
+            took = time.time() - t0
+            ok &= _check(placed == [True, True] and took < 0.4, f"both place it at the same time ({placed}, within {took:.2f} s)")
+            time.sleep(2.5)  # there and back
+            for ctl in (h, c):
+                ctl.call("tune", sim_kbps=0, sim_delay_ms=0)
+            same = _wait(lambda: close((hb := beacon(h)).get("pos"), (cb := beacon(c)).get("pos"), 1.0) and hb["lamps"] == cb["lamps"] == 1, timeout=8)
+            _log(f"  host={beacon(h)} client={beacon(c)}")
+            ok &= _check(bool(same), "both games show the same one")
+        spot_a = place_near("host", h, me) or last
         # The crew sets off. Since December 2026 it can't reach the starting yard of a new game (it stops at the foot of
         # it, also with nobody else connected: diag_beacon.py), and the beacon takes only as many robots as it has room for.
         crew = beacon(h)["robots"]
