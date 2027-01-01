@@ -6,14 +6,14 @@ namespace Qcmp;
 /// <summary>
 /// Shared-world game state: hooks local game actions, sends them as reliable events, and replays
 /// other players' events. Deltas only (they commute), so order between players doesn't matter.
-///   - Coins: one shared wallet (EarnCoins / RemoveMoney).
+///   - Coins: one shared wallet (EarnCoins / RemoveMoney, and PlayCoinPickup for chests and coin piles).
 ///   - Fields: shared progress (Field.AddCollect / Field.AddPulled), so completion and rewards happen for everyone.
 /// </summary>
 internal static unsafe partial class Sync
 {
     // Event ids 60-79 belong to Flight.cs, Boxes.cs and Robots.cs (things that move on their own), 34 and 50-59 to
     // Expansion.cs and Boss.cs, 26-29 to Objectives.cs.
-    private enum Ev : byte { CoinsDelta = 1, FieldCollect = 2, FieldPulled = 3, CarrotDug = 4,
+    private enum Ev : byte { CoinsDelta = 1, FieldCollect = 2, CarrotDug = 4, // each needs a rule in Guard.cs
         WorldRequest = 10, WorldSnapshot = 11, WorldChunk = 12, WorldDone = 13,
         GateUnlocked = 20, ChestOpened = 21, FieldKeyClaimed = 22, LooseKeyTaken = 23, ToolUnlocked = 24, UpgradeUnlocked = 25,
         DoorState = 40, HingeDoorState = 41, CoinPileTaken = 42, SellPointUnlocked = 43, TeleportStoneActivated = 44,
@@ -26,10 +26,11 @@ internal static unsafe partial class Sync
     private static int _invCoinsOff, _invCarrotsOff, _invKeysOff, _fieldIdOff, _fieldTargetOff;
     private static nint _statFloatGet, _statFloatSetExact, _fieldAddCollect, _fieldAddPulled, _fieldGetCollected, _fieldGetPulled,
         _fieldGetTotal, _fieldGetIsUnlocked, _fieldGetIsComplete;
-    private static nint _earnCoinsOrig, _removeMoneyOrig, _addCollectOrig, _addPulledOrig;
+    private static nint _earnCoinsOrig, _removeMoneyOrig, _coinPickupOrig, _addCollectOrig, _addPulledOrig;
     private static nint _findObjectsByType;
 
     public static long EventsSent, EventsApplied;
+    public static double CoinsPaid; // by this player
 
     public static void Init()
     {
@@ -58,6 +59,8 @@ internal static unsafe partial class Sync
             (nint)(delegate* unmanaged<nint, float, nint, void>)&EarnCoinsHook, "Inventory.EarnCoins");
         _removeMoneyOrig = Hooks.Install(Il2Cpp.Method(_inventoryClass, "RemoveMoney", 1),
             (nint)(delegate* unmanaged<nint, float, nint, byte>)&RemoveMoneyHook, "Inventory.RemoveMoney");
+        _coinPickupOrig = Hooks.Install(Il2Cpp.Method(_inventoryClass, "PlayCoinPickup", 6),
+            (nint)(delegate* unmanaged<nint, nint, nint, byte, float, int, nint, nint, float>)&CoinPickupHook, "Inventory.PlayCoinPickup");
         _addCollectOrig = Hooks.Install(_fieldAddCollect,
             (nint)(delegate* unmanaged<nint, int, nint, void>)&AddCollectHook, "Field.AddCollect");
         _addPulledOrig = Hooks.Install(_fieldAddPulled,
@@ -70,8 +73,10 @@ internal static unsafe partial class Sync
         InitJoin();
         InitWorld();
         InitMovers();
+        InitFields();
         InitInteractables();
         InitPlayers();
+        InitLoot();
         InitToolPurchase();
         InitPause();
         InitTweaks();
@@ -94,13 +99,16 @@ internal static unsafe partial class Sync
     private static void RegenerateWorldHook(nint managers, nint fields, nint save, nint method)
     {
         _loadingDepth++;
+        _fieldWatch.Clear();
         ForgetLooseCarrots(); // carrot ids repeat from world to world: nothing pending may carry over
         ForgetManagers();
         ForgetPropellers();
         ForgetLifts();
         ForgetBoss();
+        ForgetDeeds();
         try { HostWorldChanged(); } catch (Exception e) { Log.Error("RegenerateWorld hook", e); }
-        _ownGiftsKnown = false;
+        OnWorldLoading(save);
+        try { LeaveOutLoot(save); } catch (Exception e) { Log.Error("loot of the host's world", e); }
         try { ((delegate* unmanaged<nint, nint, nint, nint, void>)_regenerateOrig)(managers, fields, save, method); }
         finally { _loadingDepth--; }
     }
@@ -108,6 +116,8 @@ internal static unsafe partial class Sync
     public static void Attach(Net net)
     {
         _net = net;
+        _fieldWatch.Clear(); // nobody looked since the last session
+        ForgetLootSession();
         net.OnEvent = OnEvent;
         net.ShouldRelay = p => !NotRelayed(p) && p[0] is not (Tweaks.EvTweaks or EmoteNode.Event or Mods.Event); // these only ever come from the host itself
         net.OnStream = OnStream;
@@ -126,8 +136,11 @@ internal static unsafe partial class Sync
             w.Write((byte)kind);
             body(w);
         }
-        _net.SendEvent(ms.ToArray());
+        var payload = ms.ToArray();
+        _net.SendEvent(payload);
         EventsSent++;
+        if (kind == Ev.CoinsDelta && BitConverter.ToSingle(payload, 1) is < 0 and var paid) CoinsPaid -= paid;
+        NoteDeed(kind, payload);
     }
 
     [UnmanagedCallersOnly]
@@ -147,6 +160,19 @@ internal static unsafe partial class Sync
         try { if (ok != 0 && amount != 0) Send(Ev.CoinsDelta, w => w.Write(-amount)); }
         catch (Exception e) { Log.Error("RemoveMoney hook", e); }
         return ok;
+    }
+
+    /// <summary>
+    /// The coins of a chest or a coin pile (the only two that use this). They go into the wallet at once, the ones that fly
+    /// are only for show, but not through EarnCoins: it's compiled into this method. Returns what it paid.
+    /// </summary>
+    [UnmanagedCallersOnly]
+    private static float CoinPickupHook(nint self, nint source, nint offset, byte chest, float reward, int received, nint done, nint method)
+    {
+        var paid = ((delegate* unmanaged<nint, nint, nint, byte, float, int, nint, nint, float>)_coinPickupOrig)(self, source, offset, chest, reward, received, done, method);
+        try { if (paid != 0) Send(Ev.CoinsDelta, w => w.Write(paid)); }
+        catch (Exception e) { Log.Error("PlayCoinPickup hook", e); }
+        return paid;
     }
 
     [UnmanagedCallersOnly]
@@ -176,6 +202,7 @@ internal static unsafe partial class Sync
             var kind = (Ev)jr.ReadByte();
             if (JoinFilter(origin, kind, jr, payload) || OnCarrotCheck(origin, kind, jr)) return;
         }
+        CheckTwice(origin, payload);
         ApplyEvent(origin, payload);
     }
 
@@ -195,17 +222,16 @@ internal static unsafe partial class Sync
                     var inv = Inventory();
                     if (inv == 0) { Log.Warn($"coins {delta:+0.##;-0.##} from {origin} dropped: no inventory"); return; }
                     var stat = *(nint*)(inv + _invCoinsOff);
-                    double v = Math.Max(0, StatFloat(stat) + delta);
+                    double v = WalletAfter(origin, StatFloat(stat), delta);
                     Il2Cpp.Invoke(_statFloatSetExact, stat, (nint)(&v));
                     break;
                 }
                 case Ev.FieldCollect:
-                case Ev.FieldPulled:
                 {
                     int id = r.ReadInt32(), amount = r.ReadInt32();
                     var field = FindField(id);
                     if (field == 0) { Log.Warn($"field {id} not found for {kind}"); return; }
-                    Il2Cpp.Invoke(kind == Ev.FieldCollect ? _fieldAddCollect : _fieldAddPulled, field, (nint)(&amount));
+                    Il2Cpp.Invoke(_fieldAddCollect, field, (nint)(&amount));
                     break;
                 }
                 case Ev.CarrotDug:
@@ -217,7 +243,7 @@ internal static unsafe partial class Sync
                     break;
                 }
                 default:
-                    if (!ApplyWorldEvent(kind, r) && !ApplyCreatureEvent(origin, kind, r) && !ApplyBossEvent(origin, kind, r) && !ApplyMoverEvent(kind, r)) { Log.Warn($"unknown event {kind} from {origin}"); return; }
+                    if (!ApplyWorldEvent(kind, r) && !ApplyCreatureEvent(origin, kind, r) && !ApplyBossEvent(origin, kind, r) && !ApplyMoverEvent(origin, kind, r)) { Log.Warn($"unknown event {kind} from {origin}"); return; }
                     break;
             }
             EventsApplied++;
@@ -277,6 +303,8 @@ internal static unsafe partial class Sync
         WriteFieldRepair(w);
         WritePause(w);
         w.WriteNumber("wallet_last_fix", WalletLastFix);
+        w.WriteNumber("coins_paid", Math.Round(CoinsPaid, 3));
+        w.WriteNumber("payments_returned", PaymentsReturned);
         var inv = Inventory();
         if (inv != 0)
         {
@@ -340,6 +368,35 @@ internal static unsafe partial class Sync
                 finally { _applyingRemote = false; }
                 return true;
             }
+            case "game_error":
+            {
+                // An error of the game's own code within one of our hooks: the price of a robot in a world with nothing in it.
+                var world = _worldServiceClass != 0 ? Il2Cpp.New(_worldServiceClass) : 0;
+                if (world == 0) { w.WriteString("error", "no world"); return false; }
+                int type = 0;
+                float factor = 1;
+                try { Il2Cpp.Invoke(Il2Cpp.Method(_worldServiceClass, "GetRobotPurchasePrice", 2), world, (nint)(&type), (nint)(&factor)); }
+                catch (Il2CppException e) { w.WriteString("threw", e.Message); }
+                GC.Collect();
+                w.WriteNumber("price_depth", _priceDepth); // 0 again when the hook got to its end
+                return true;
+            }
+            case "carrot_bits": // every block of ids with something dug up in it: [dug up, in a chunk, busy], for each manager
+                foreach (var (m, name) in ManagerEntries())
+                    if (ViewOf(m, name) is { } view)
+                    {
+                        w.WriteStartObject(name);
+
+                        foreach (var (key, b) in view.Blocks)
+                        {
+                            if (CarrotView.Hash(b) == 0) continue;
+                            w.WriteStartArray(key.ToString());
+                            foreach (var words in new[] { b.Dug, b.InChunk, b.Busy }) w.WriteStringValue(Convert.ToHexString(System.Runtime.InteropServices.MemoryMarshal.AsBytes<ulong>(words)));
+                            w.WriteEndArray();
+                        }
+                        w.WriteEndObject();
+                    }
+                return true;
             case "carrots":
                 if (req.TryGetProperty("near", out var near))
                     WriteCarrots(w, near.ReadVec(), req.TryGetProperty("radius", out var rad) ? rad.GetSingle() : 20f);
@@ -347,6 +404,9 @@ internal static unsafe partial class Sync
                 return true;
             case "join":
                 RequestWorld();
+                return true;
+            case "save":
+                SaveWorld();
                 return true;
             case "to_menu":
                 // Back to the main menu, as the pause menu's Main Menu button does (the world is saved first).
@@ -367,6 +427,7 @@ internal static unsafe partial class Sync
                         case "sim_loss": UdpTransport.SimLoss = prop.Value.GetDouble(); break;
                         case "sim_queue_kb": UdpTransport.SimQueueKb = prop.Value.GetInt32(); break;
                         case "join_pad_kb": JoinPadKb = prop.Value.GetInt32(); break;
+                        case "save_slow_ms": Saves.SlowMs = prop.Value.GetInt32(); break;
                     }
                 w.WriteBoolean("auto_join", Mod.AutoJoin);
                 w.WriteNumber("timeout_ms", Net.TimeoutMs);
@@ -410,7 +471,8 @@ internal static unsafe partial class Sync
             case "dig":
             {
                 // {"cmd":"dig","pos":[..],"radius":3,"tool":2}: an explosion-style dig; with "tool" (a Tool type) that
-                // tool picks up what it can, as a grenade does with the launcher.
+                // tool picks up what it can, as a grenade does with the launcher. "replay":true: one that every game
+                // plays for itself, like the boss's. "ask":true: all others ask for the boss's carrots just then.
                 nint pickup = 0;
                 if (req.TryGetProperty("tool", out var tt))
                 {
@@ -418,7 +480,14 @@ internal static unsafe partial class Sync
                     pickup = FindAll(_toolClass).FirstOrDefault(t => Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_toolGetType, t)) == type);
                     if (pickup == 0) { w.WriteString("error", $"no tool of type {type}"); return false; }
                 }
-                Dig(req.GetProperty("pos").ReadVec(), req.GetProperty("radius").GetSingle(), pickup, req.TryGetProperty("impulse", out var push) ? push.GetSingle() : 2f);
+                bool was = _applyingRemote;
+                _applyingRemote |= req.TryGetProperty("replay", out var replay) && replay.GetBoolean();
+                try { Dig(req.GetProperty("pos").ReadVec(), req.GetProperty("radius").GetSingle(), pickup, req.TryGetProperty("impulse", out var push) ? push.GetSingle() : 2f); }
+                finally { _applyingRemote = was; }
+                if (req.TryGetProperty("ask", out var ask) && ask.GetBoolean()) ShareLoot(Loot.Keys, LootSharers());
+                w.WriteNumber("untold", LootUntold.Count);
+                _nextFollow = _nextLootLook = 0; // whoever looks after the carrots does it at the worst moment: none is in the air yet
+                w.WriteNumber("waiting", Managers().Sum(m => WaitingToLaunch(m).Count));
                 w.WriteNumber("harvests_sent", HarvestsSent);
                 return true;
             }
@@ -440,23 +509,7 @@ internal static unsafe partial class Sync
                 if (tools.Count == 0) { w.WriteString("error", "no tools"); return false; }
                 for (int n = 0; n < count; n++)
                 {
-                    nint bestM = 0, bestC = 0; int bestI = -1; float bestD = reach;
-                    foreach (var m in Managers())
-                        foreach (var chunk in Il2Cpp.ListItems(*(nint*)(m + _cmbChunkListOff)))
-                        {
-                            if (*(byte*)(chunk + _chunkLooseOnlyOff) != 0) continue;
-                            var (ids, len) = NativeIntList(chunk, _chunkPersistentIdOff);
-                            var qp = *(nint*)(chunk + _chunkQueryPosOff);
-                            if (qp == 0) continue;
-                            var pts = (float*)*(nint*)qp;
-                            for (int i = 0; i < len; i++)
-                            {
-                                float dx = pts[i * 3] - at.X, dz = pts[i * 3 + 2] - at.Z;
-                                float d = MathF.Sqrt(dx * dx + dz * dz);
-                                // Distance first: IsCollected is a managed call, too slow for every carrot in the world.
-                                if (d < bestD && !IsCollected(m, ((int*)ids)[i])) { bestD = d; bestM = m; bestC = chunk; bestI = i; }
-                            }
-                        }
+                    var (bestM, bestC, bestI) = NearestPlanted(at, reach);
                     if (bestI < 0) break;
                     if (first == null) { var q = (float*)*(nint*)*(nint*)(bestC + _chunkQueryPosOff); first = new Vec3(q[bestI * 3], q[bestI * 3 + 1], q[bestI * 3 + 2]); }
                     byte force = 1;
@@ -469,6 +522,25 @@ internal static unsafe partial class Sync
                 w.WriteNumber("picked_up", pickedUp);
                 if (first is Vec3 fp) w.WriteVec("at", fp);
                 w.WriteNumber("tool", Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_toolGetType, tools[ti])));
+                return true;
+            }
+            case "lose_planted":
+            {
+                // Test helper: the planted carrots nearest to a point vanish from this game without anyone being told; dug:
+                // and it takes them for dug up.
+                var at = req.GetProperty("pos").ReadVec();
+                bool dug = req.TryGetProperty("dug", out var dq) && dq.GetBoolean();
+                w.WriteStartArray("lost");
+                for (int n = req.GetProperty("count").GetInt32(); n > 0; n--)
+                {
+                    var (m, chunk, index) = NearestPlanted(at, 8f);
+                    if (index < 0) break;
+                    int pid = ((int*)NativeIntList(chunk, _chunkPersistentIdOff).ptr)[index];
+                    if (dug) { _applyingRemote = true; try { ApplyCarrotDug(ManagerName(m), pid, -1); } finally { _applyingRemote = false; } }
+                    else RemoveFromChunk(chunk, index);
+                    w.WriteNumberValue(pid);
+                }
+                w.WriteEndArray();
                 return true;
             }
             case "field_add":

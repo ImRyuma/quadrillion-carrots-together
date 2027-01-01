@@ -15,13 +15,17 @@ internal static unsafe partial class Sync
     private const byte StreamCarrots = 6;
 
     private static nint _restoreLoose, _dugSaveClass;
-    private static int _dynCollectedOff, _chunkRotationOff, _chunkScaleOff, _chunkFieldIdOff, _bitsetChunksOff, _bitsetCountOff, _bitsetWordsOff;
+    private static int _dynCollectedOff, _dynPosOff, _dynRotOff, _dynScaleOff, _dynFieldOff, _chunkRotationOff, _chunkScaleOff, _chunkFieldIdOff, _bitsetChunksOff, _bitsetCountOff, _bitsetWordsOff;
     private static int _dsPidOff, _dsFieldOff, _dsPosOff, _dsRotOff, _dsScaleOff, _dsInstancedOff;
     public static long CarrotsMovedSent, CarrotsMovedApplied, CheckGhosts, CheckMissing, CheckDug, CheckHostDug, CheckRestored;
 
     private static void InitCarrotCheck()
     {
         _dynCollectedOff = Il2Cpp.FieldOffset(_dynCarrotClass, "IsCollected");
+        _dynPosOff = Il2Cpp.FieldOffset(_dynCarrotClass, "_position");
+        _dynRotOff = Il2Cpp.FieldOffset(_dynCarrotClass, "Rotation");
+        _dynScaleOff = Il2Cpp.FieldOffset(_dynCarrotClass, "Scale");
+        _dynFieldOff = Il2Cpp.FieldOffset(_dynCarrotClass, "FieldId");
         _chunkRotationOff = Il2Cpp.FieldOffset(_chunkClass, "Rotation");
         _chunkScaleOff = Il2Cpp.FieldOffset(_chunkClass, "Scale");
         _chunkFieldIdOff = Il2Cpp.FieldOffset(_chunkClass, "FieldId");
@@ -43,7 +47,7 @@ internal static unsafe partial class Sync
 
     private enum Follow : byte
     {
-        /// <summary>Dug up by something other than a tool or a blast (a robot): the others don't know yet.</summary>
+        /// <summary>Dug up by a robot, or only here by a blast that every game plays for itself (ReplayTick): the others don't know yet.</summary>
         Dug,
         /// <summary>Was lying or got knocked out by a tool: tell the others where it ends up.</summary>
         Moved,
@@ -57,6 +61,9 @@ internal static unsafe partial class Sync
     /// <summary>Carrots another player moved (restore: that the host has and we don't): where they go, once they have
     /// landed here. Placed together, with one walk over the carrots.</summary>
     private static readonly Dictionary<(string name, int pid), (Pose pose, bool restore, float until)> PendingMoves = new();
+    /// <summary>Carrots that lie there for the one who dug them up, but couldn't be knocked out here: the message about where they
+    /// came to rest lays them down.</summary>
+    private static readonly HashSet<(string name, int pid)> NotLaunched = new();
     private static float _nextFollow;
     private const float FollowEvery = 0.1f, FollowSeconds = 120f;
 
@@ -68,34 +75,60 @@ internal static unsafe partial class Sync
         Followed[(name, pid)] = (kind, field, Unity.RealTime + FollowSeconds);
     }
 
-    /// <summary>Ids of the carrots that aren't in a chunk but are in the world: flying, sliding, being raked or lifted.</summary>
+    /// <summary>The game's own list of the carrots that move, some of which are gone already (Moves).</summary>
+    private static ReadOnlySpan<nint> MovingCarrots(nint manager) => Il2Cpp.ListSpan(*(nint*)(manager + _cmbInteractableOff));
+
+    private static bool Moves(nint carrot) => carrot != 0 && *(byte*)(carrot + _dynCollectedOff) == 0;
+
+    /// <summary>Ids of the carrots that aren't in a chunk but are in the world: flying, sliding, being raked or lifted, or about
+    /// to be launched by a blast.</summary>
     private static HashSet<int> LooseMoving(nint manager)
     {
-        var res = new HashSet<int>();
-        foreach (var c in Il2Cpp.ListItems(*(nint*)(manager + _cmbInteractableOff)))
-            if (c != 0 && *(byte*)(c + _dynCollectedOff) == 0 && *(int*)(c + _dynPidOff) is >= 0 and var pid) res.Add(pid);
+        var res = WaitingToLaunch(manager).ToHashSet();
+        foreach (var c in MovingCarrots(manager))
+            if (Moves(c)) res.Add(*(int*)(c + _dynPidOff));
         return res;
     }
 
-    /// <summary>Blast carrots the game has dug up but not launched yet (it spreads them over some frames).</summary>
-    private static int WaitingToLaunch(nint manager)
+    /// <summary>Ids of the carrots a blast has dug up but not launched yet: it spreads that over some frames, and until then they
+    /// are neither in a chunk nor among the MovingCarrots.</summary>
+    private static List<int> WaitingToLaunch(nint manager)
     {
-        var pending = *(nint*)(manager + _cmbPendingExplOff);
-        return pending == 0 ? 0 : Math.Max(0, *(int*)(pending + 0x18) - *(int*)(manager + _cmbNextPendingOff));
+        var res = new List<int>();
+        var (items, count) = Il2Cpp.ListData(*(nint*)(manager + _cmbPendingExplOff));
+        for (int i = *(int*)(manager + _cmbNextPendingOff); i < count; i++) res.Add(*(int*)(items + i * _pendingSize + _pendingPidOff));
+        return res;
     }
 
-    /// <summary>Where the wanted carrots are, in one walk over the chunks.</summary>
-    private static Dictionary<int, (nint chunk, int index)> FindInChunks(nint manager, PidSet wanted)
+    /// <summary>What is looked for is mostly close together, as the ids in a chunk are: this leaves out nearly all chunks, quickly.</summary>
+    private static bool AnyBetween(nint ids, int len, int lo, int hi) => new ReadOnlySpan<int>((void*)ids, len).ContainsAnyInRange(lo, hi);
+
+    /// <summary>Where the wanted carrots lie, in one walk over the chunks. The check looks everywhere: it is there for what went
+    /// wrong, so it doesn't rely on the game's count.</summary>
+    private static Dictionary<int, (nint chunk, int index)> FindInChunks(nint manager, HashSet<int> wanted, bool everywhere = false)
     {
         var res = new Dictionary<int, (nint, int)>();
-        foreach (var chunk in Il2Cpp.ListItems(*(nint*)(manager + _cmbChunkListOff)))
+        if (wanted.Count == 0) return res;
+        var (lo, hi) = (wanted.Min(), wanted.Max());
+        foreach (var chunk in LooseChunks(manager, everywhere))
         {
             if (res.Count == wanted.Count) break;
             var (ptr, len) = NativeIntList(chunk, _chunkPersistentIdOff);
-            for (int i = 0; (i = wanted.IndexIn((int*)ptr, len, i)) >= 0; i++) res[((int*)ptr)[i]] = (chunk, i);
+            if (!AnyBetween(ptr, len, lo, hi)) continue;
+            for (int i = 0; i < len; i++)
+                if (wanted.Contains(((int*)ptr)[i])) res[((int*)ptr)[i]] = (chunk, i);
         }
         return res;
     }
+
+    /// <summary>Where a carrot is that moves (MovingCarrots); PoseAt: that lies in a chunk.</summary>
+    private static Pose PoseOf(nint moving) => new()
+    {
+        Pos = *(Vec3*)(moving + _dynPosOff),
+        Rot = *(Quat*)(moving + _dynRotOff),
+        Scale = *(float*)(moving + _dynScaleOff),
+        Field = *(int*)(moving + _dynFieldOff),
+    };
 
     private static Pose PoseAt(nint chunk, int index)
     {
@@ -138,10 +171,9 @@ internal static unsafe partial class Sync
             var m = ManagerByName(name);
             if (m == 0) continue;
             var moving = LooseMoving(m);
-            bool launching = WaitingToLaunch(m) > 0;
-            var look = new PidSet();
+            var look = new HashSet<int>();
             foreach (var k in Followed.Keys) if (k.name == name && !moving.Contains(k.pid)) look.Add(k.pid);
-            // Those still planted here are left alone below; asking first keeps an id out of the network from sizing the set.
+            // Those still planted here are left alone below.
             foreach (var k in PendingMoves.Keys) if (k.name == name && !moving.Contains(k.pid) && IsCollected(m, k.pid)) look.Add(k.pid);
             var found = look.Count > 0 ? FindInChunks(m, look) : new();
             foreach (var (key, f) in Followed.Where(p => p.Key.name == name).ToList())
@@ -156,7 +188,7 @@ internal static unsafe partial class Sync
                     else Followed.Remove(key);
                     continue;
                 }
-                if (flies || (!lies && launching && f.kind == Follow.Blast))
+                if (flies)
                 {
                     if (now > f.until) Followed.Remove(key); // the check looks after it from here
                     continue;
@@ -164,19 +196,20 @@ internal static unsafe partial class Sync
                 Followed.Remove(key);
                 if (lies)
                 {
+                    GoneForAll.Remove((m, pid));
                     if (f.kind != Follow.Moved) continue;
                     var pose = PoseAt(at.chunk, at.index);
                     Send(EvCarrotMoved, w => { w.Write(name); w.Write(pid); WritePose(w, pose); });
                     CarrotsMovedSent++;
                 }
-                else if (!RemovedForOthers.Remove((m, pid)))
+                else if (GoneForAll.Add((m, pid)))
                 {
                     SendTaken(name, pid);
                     if (f.kind == Follow.Blast) BlastPickupsSent++; else HarvestsSent++;
                 }
             }
             // Last: moving a carrot changes the places found above.
-            var lift = new PidSet();
+            var lift = new HashSet<int>();
             var place = new List<(int pid, Pose pose, bool restore)>();
             foreach (var (key, p) in PendingMoves.Where(p => p.Key.name == name).ToList())
             {
@@ -198,19 +231,14 @@ internal static unsafe partial class Sync
                 if (!restore && !lifted.Contains(pid)) continue; // still planted here
                 RestoreLying(m, pid, pose);
                 if (restore) CheckRestored++; else CarrotsMovedApplied++;
-                if (restore && CheckRestored == 1)
-                {
-                    var one = new PidSet();
-                    one.Add(pid);
-                    if (FindInChunks(m, one).Count == 0 && !LooseMoving(m).Contains(pid))
-                        Log.Warn($"carrot check: carrot {pid} was put back but isn't in the world");
-                }
+                if (restore && CheckRestored == 1 && FindInChunks(m, [pid]).Count == 0 && !LooseMoving(m).Contains(pid))
+                    Log.Warn($"carrot check: carrot {pid} was put back but isn't in the world");
             }
         }
     }
 
-    /// <summary>Lays a dug-up carrot on the ground, as the game does for those in a save.</summary>
-    private static void RestoreLying(nint manager, int pid, Pose pose)
+    /// <summary>Lays a dug-up carrot on the ground, as the game does for those in a save. flies: puts it in the air instead.</summary>
+    private static void RestoreLying(nint manager, int pid, Pose pose, bool flies = false)
     {
         var save = Il2Cpp.New(_dugSaveClass);
         *(int*)(save + _dsPidOff) = pid;
@@ -218,9 +246,9 @@ internal static unsafe partial class Sync
         *(Vec3*)(save + _dsPosOff) = pose.Pos;
         *(Quat*)(save + _dsRotOff) = pose.Rot;
         *(float*)(save + _dsScaleOff) = pose.Scale;
-        *(byte*)(save + _dsInstancedOff) = 1;
+        *(byte*)(save + _dsInstancedOff) = flies ? (byte)0 : (byte)1;
         Il2Cpp.Invoke(_restoreLoose, manager, save, (nint)(&pid));
-        RemovedForOthers.Remove((manager, pid));
+        GoneForAll.Remove((manager, pid));
     }
 
     // ---------------------------------------------------------------- checking
@@ -228,9 +256,12 @@ internal static unsafe partial class Sync
     private static readonly Suspects _suspects = new();
     private static float _nextCheck;
     private static int _checkStart;
-    private static bool _bitsetBad;
+    /// <summary>How often in a row a manager's list of dug-up carrots couldn't be read. After a few times the check stops for
+    /// it: then it's this version of the game, not the moment.</summary>
+    private static readonly Dictionary<string, int> _bitsetMisses = new();
+    private const int MaxBitsetMisses = 5;
     private static int _fixFrame, _fixedPlanted;
-    private static readonly Dictionary<nint, (int frame, CarrotView view)> Views = new();
+    private static readonly Dictionary<nint, (int frame, CarrotView? view)> Views = new(); // null: couldn't be read
     private const float CheckEvery = 10f;
     private const int MaxBlocksPerAnswer = 32, MaxWanted = 200, HashesPerAsk = 110;
 
@@ -238,8 +269,10 @@ internal static unsafe partial class Sync
     {
         Followed.Clear();
         PendingMoves.Clear();
+        NotLaunched.Clear();
         _suspects.Clear();
         Views.Clear();
+        _bitsetMisses.Clear();
     }
 
     /// <summary>The game's CarrotBitSet, read straight from its Dictionary&lt;int, Chunk&gt; (a
@@ -275,16 +308,20 @@ internal static unsafe partial class Sync
 
     private static CarrotView? ViewOf(nint manager, string name)
     {
-        if (_bitsetBad) return null;
+        int misses = _bitsetMisses.GetValueOrDefault(name);
+        if (misses >= MaxBitsetMisses) return null;
         int frame = Unity.FrameCount;
         if (Views.TryGetValue(manager, out var kept) && kept.frame == frame) return kept.view;
         var view = new CarrotView();
         if (!ReadBitSet(*(nint*)(manager + _cmbCollectedOff), view))
         {
-            _bitsetBad = true;
-            Log.Warn("carrot check: can't read this game version's list of dug-up carrots; the check is off");
+            Views[manager] = (frame, null);
+            _bitsetMisses[name] = ++misses;
+            Log.Warn($"carrot check: can't read the list of dug-up carrots of '{name}' " +
+                     (misses < MaxBitsetMisses ? $"({misses}. time in a row), trying again" : "in this game version; the check is off for it"));
             return null;
         }
+        if (misses > 0) _bitsetMisses.Remove(name);
         foreach (var chunk in Il2Cpp.ListItems(*(nint*)(manager + _cmbChunkListOff)))
         {
             var (ptr, len) = NativeIntList(chunk, _chunkPersistentIdOff);
@@ -305,7 +342,7 @@ internal static unsafe partial class Sync
         if (!_net.Peers.Values.Any(p => p.EndPoint != null)) return;
         var sums = new List<(string name, uint sum)>();
         foreach (var (m, name) in ManagerEntries())
-            if (WaitingToLaunch(m) == 0 && ViewOf(m, name) is { } v) sums.Add((name, CarrotView.Total(v.Hashes())));
+            if (ViewOf(m, name) is { } v) sums.Add((name, CarrotView.Total(v.Hashes())));
         if (sums.Count == 0) return;
         var ms = new MemoryStream();
         using (var w = new BinaryWriter(ms))
@@ -330,7 +367,7 @@ internal static unsafe partial class Sync
             var name = r.ReadString();
             uint sum = r.ReadUInt32();
             var m = ManagerByName(name);
-            if (m == 0 || WaitingToLaunch(m) > 0 || ViewOf(m, name) is not { } view) continue;
+            if (m == 0 || ViewOf(m, name) is not { } view) continue;
             var hashes = view.Hashes();
             if (CarrotView.Total(hashes) == sum) continue;
             int from = 0;
@@ -366,11 +403,12 @@ internal static unsafe partial class Sync
             case EvCarrotBlock: FixBlock(m, name, r.ReadInt32(), CarrotView.Read(r)); break;
             case EvCarrotWant:
             {
-                var wanted = new PidSet();
+                var wanted = new HashSet<int>();
                 for (int n = r.ReadUInt16(); n > 0; n--)
-                    if (r.ReadInt32() is var id && IsCollected(m, id)) wanted.Add(id); // also bounds the set
-                foreach (var (pid, (chunk, index)) in FindInChunks(m, wanted))
+                    if (r.ReadInt32() is var id && IsCollected(m, id)) wanted.Add(id);
+                foreach (var (pid, (chunk, index)) in FindInChunks(m, wanted, everywhere: true))
                 {
+                    GoneForAll.Remove((m, pid));
                     var pose = PoseAt(chunk, index);
                     _net.SendEventTo(origin, Packet(EvCarrotRestore, w => { w.Write(name); w.Write(pid); WritePose(w, pose); }));
                 }
@@ -393,7 +431,7 @@ internal static unsafe partial class Sync
         int from = r.ReadInt32(), to = r.ReadInt32();
         var theirs = new Dictionary<int, uint>();
         for (int n = r.ReadUInt16(); n > 0; n--) { int key = r.ReadInt32(); theirs[key] = r.ReadUInt32(); }
-        if (WaitingToLaunch(m) > 0 || ViewOf(m, name) is not { } view) return;
+        if (ViewOf(m, name) is not { } view) return;
         var differing = view.Differing(from, to, theirs);
         // More than fit: not always the same ones.
         int start = differing.Count > MaxBlocksPerAnswer ? _checkStart++ * MaxBlocksPerAnswer % differing.Count : 0;
@@ -412,9 +450,10 @@ internal static unsafe partial class Sync
         float now = Unity.RealTime;
         var wrong = view.Compare(key, host);
         _suspects.Keep(name, key, wrong.ToHashSet());
-        var ghosts = new PidSet();
+        var ghosts = new HashSet<int>();
         var want = new List<int>();
         int dug = 0, hostDug = 0;
+        var done = new List<string>();
         Dictionary<int, (nint chunk, int index)>? places = null; // a walk over the world, and rarely needed
         if (_fixFrame != Unity.FrameCount) { _fixFrame = Unity.FrameCount; _fixedPlanted = 0; }
         foreach (var (pid, what) in wrong)
@@ -422,6 +461,7 @@ internal static unsafe partial class Sync
             if (what == CarrotView.Wrong.Missing && want.Count >= MaxWanted) continue;
             if (what == CarrotView.Wrong.StillPlanted && _fixedPlanted >= 40) continue; // each is a walk over the world
             if (!_suspects.Confirm(name, pid, what, now)) continue;
+            if (done.Count < 6) done.Add($"{pid} {what}");
             switch (what)
             {
                 case CarrotView.Wrong.Ghost: ghosts.Add(pid); break;
@@ -438,20 +478,17 @@ internal static unsafe partial class Sync
                 case CarrotView.Wrong.HostPlanted:
                 {
                     // The host digs it up too. If it lies here it is knocked out there, to lie there as well.
-                    // (-1: the host knows its field.)
-                    if (places == null)
-                    {
-                        var all = new PidSet();
-                        foreach (var (id, _) in wrong) all.Add(id);
-                        places = FindInChunks(m, all);
-                    }
-                    SendDug(name, pid, -1, places.ContainsKey(pid) ? DugDropped : DugPlain);
+                    // (-1: the host knows its field, if it has the carrot.)
+                    places ??= FindInChunks(m, wrong.Where(x => x.Item2 == CarrotView.Wrong.HostPlanted).Select(x => x.Item1).ToHashSet(), everywhere: true);
+                    bool lies = places.TryGetValue(pid, out var at);
+                    SendDug(name, pid, lies ? PoseAt(at.chunk, at.index).Field : -1, lies ? DugDropped : DugPlain);
+                    if (lies) FollowCarrot(name, pid, Follow.Moved); // where it lies, if the host can't knock it out
                     hostDug++;
                     break;
                 }
             }
         }
-        int removed = ghosts.Count > 0 ? RemoveFromChunks(m, ghosts).Count : 0;
+        int removed = ghosts.Count > 0 ? RemoveFromChunks(m, ghosts, everywhere: true).Count : 0;
         if (want.Count > 0) _net!.SendEvent(Packet(EvCarrotWant, w =>
         {
             w.Write(name); w.Write((ushort)want.Count);
@@ -459,6 +496,6 @@ internal static unsafe partial class Sync
         }));
         CheckGhosts += removed; CheckMissing += want.Count; CheckDug += dug; CheckHostDug += hostDug;
         if (removed + want.Count + dug + hostDug > 0)
-            Log.Info($"carrot check: {removed} only here, {want.Count} only at the host's, {dug} still planted here, {hostDug} still planted there (block {key}): put right");
+            Log.Info($"carrot check: {removed} only here, {want.Count} only at the host's, {dug} still planted here, {hostDug} not dug up there (block {key}: {string.Join(", ", done)}): put right");
     }
 }

@@ -236,6 +236,7 @@ def launch(role: str, ctrl: int, tag: str, width: int = 960, height: int = 540, 
         "QCMP_TAG": tag,
         "QCMP_NAME": tag,
         "QCMP_LANG": "en",  # the tests look for the English texts, whatever the game's language is
+        "QCMP_SKIP_INTRO": "1",  # 20 s of every new game
         "QCMP_LOG_DIR": str(run_dir),
         "QCMP_WINDOW": f"{width}x{height}",
         "QCMP_SAVE_DIR": str(run_dir / "saves"),
@@ -268,7 +269,8 @@ def game_pids() -> list[int]:
 
 
 LAUNCHED = RUNS / "launched-pids.txt"
-SCREEN_PREFS = RUNS / "player-screen-prefs.json"
+# One for all worktrees: another one would take the test windows' values for the player's.
+SCREEN_PREFS = MAIN_ROOT / "runs" / "player-screen-prefs.json"
 
 
 def _launched() -> set[int]:
@@ -299,7 +301,10 @@ def kill_all() -> None:
     for pid in game_pids():
         if pid in ours or os.environ.get("QC_FORCE") == "1":
             subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-    alive = set(game_pids())
+    alive, end = set(game_pids()), time.time() + 10
+    while ours & alive and time.time() < end:  # a closing game may still write its window's size
+        time.sleep(0.3)
+        alive = set(game_pids())
     RUNS.mkdir(exist_ok=True)
     LAUNCHED.write_text(" ".join(str(p) for p in ours & alive))
     if not alive:
@@ -361,6 +366,16 @@ def _pid_alive(pid: int) -> bool:
     return f'"{pid}"' in out
 
 
+def _keep_awake(on: bool) -> None:
+    """With the screen off Windows gives the games 4 frames a second. Only input turns it on again."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (3 if on else 0))  # ES_CONTINUOUS, _DISPLAY_ and _SYSTEM_REQUIRED
+        if on:
+            for dy in (1, -1):
+                ctypes.windll.user32.mouse_event(1, 0, dy, 0, 0)  # MOUSEEVENTF_MOVE
+
+
 class test_lock:
     """Only one thread/worktree may run the game at a time: exclusive-create harness/.test.lock in the main repo.
 
@@ -381,6 +396,7 @@ class test_lock:
                 os.write(fd, json.dumps({"pid": os.getpid(), "what": self.what, "root": str(ROOT),
                                          "since": time.strftime("%H:%M:%S")}).encode())
                 os.close(fd)
+                _keep_awake(True)
                 return self
             except FileExistsError:
                 try:
@@ -403,6 +419,7 @@ class test_lock:
     def __exit__(self, *exc):
         if os.environ.get("QC_LOCK_HELD") == "1":
             return False
+        _keep_awake(False)
         try:
             self.path.unlink()
         except OSError:
@@ -420,11 +437,11 @@ def _common_lock_path() -> str:
 # One host and one client are launched once and every test in SHARED_TESTS runs on them, each from a fresh world
 # (tests.py, QC_SHARED=1). OWN_LAUNCH_TESTS start the game with broken settings, so they launch their own copies
 # afterwards; OFFLINE_TESTS need no game at all.
-SHARED_TESTS = ["presence", "economy", "carrots", "tool", "join", "world", "popup", "interactables", "avatar", "inventory",
+SHARED_TESTS = ["presence", "economy", "carrots", "tool", "join", "world", "popup", "interactables", "paytwice", "avatar", "inventory",
                 "purchases", "flight", "boxes", "boxjoin", "robots", "robotcarry", "robotcollect", "propeller", "beacon",
-                "elevator", "hatch", "explosion", "blastpickup", "drops", "fieldsettle", "settlebig", "pause",
-                "robotbox", "creatures", "creaturesfar", "expansion", "objectives", "boss", "chat", "tweaks", "emotes", "bigjoin", "reconnect"]  # reconnect stops the hosting: keep it last
-OWN_LAUNCH_TESTS = ["trio", "safety", "ipjoin", "menu", "looks", "toughness", "ownbody", "mods", "modemotes", "content", "worlds", "race", "handover", "alone", "bossjoin", "lang"]
+                "elevator", "elevatorjoin", "hatch", "explosion", "blastpickup", "drops", "fieldsettle", "settlebig", "pause",
+                "robotbox", "creatures", "creaturesfar", "expansion", "objectives", "boss", "bossloot", "chat", "tweaks", "emotes", "bigjoin", "reconnect"]  # reconnect stops the hosting: keep it last
+OWN_LAUNCH_TESTS = ["trio", "safety", "ipjoin", "door", "menu", "looks", "toughness", "ownbody", "mods", "modemotes", "content", "worlds", "lever", "race", "handover", "robotrest", "alone", "bossjoin", "lang"]
 OFFLINE_TESTS = ["install", "setup"]
 GAME_TESTS = SHARED_TESTS + OWN_LAUNCH_TESTS
 

@@ -9,9 +9,10 @@ namespace Qcmp;
 /// streams: where it is, its phase, its animation, its health. What it does to a player happens in that player's own game:
 /// the host tells when a shock wave goes off and when an exploding carrot is thrown or summoned, and each game works out
 /// whether its player is hit. Hits on the boss go to the host.
-/// Every player beyond the first multiplies its health by 1.5: the game's own numbers stay as they are (they are also
-/// the carrots of its field, and end up in the save), each hit is divided instead, and the health bar shows the product.
-/// The carrots a hit knocks out of it fall in the game of whoever hit it: such carrots have no id to share them by.
+/// Every player in the world beyond the first multiplies its health by 1.5 (the host's boss_players can end that earlier):
+/// the game's own numbers stay as they are (they are also the carrots of its field, and end up in the save), each hit is
+/// divided instead, and the health bar shows the product.
+/// The carrots a hit knocks out of it have no id to share them by: they fall in the host's game, which gives them one (Loot.cs).
 /// The game's names here are the scrambled ones of build 27552034.
 /// shortcut: one boss per world, all this build has; give the stream the boss's save id if a second one appears.
 /// </summary>
@@ -32,11 +33,12 @@ internal static unsafe partial class Sync
         _bossWave, _bossWaveOrig, _bossRing, _bossRingOrig, _bossMusic, _bossStop, _bossRoarStep, _bossBeginPhase, _bossBeginRoar, _bossStun, _bossDefeat,
         _bossChains, _bossHide, _bossPoofSound, _bossPushOut, _bossBlocker, _bossCanBeHit, _bossSimpleHit, _playVfx, _robotBlastOrig, _hudBossOrig,
         _throwCarrotOrig, _throwCarrot, _summonCarrotOrig, _summonCarrot, _chaseOrig, _spillFrom, _spillFromOrig, _spillAt, _spillAtOrig, _fieldRemovePulled, _fieldBegun,
-        _removePulledOrig, _setFloatOrig, _setFloatDampOrig, _setFloat, _instantiateAt, _particlesPlay, _particlesStop;
+        _removePulledOrig, _setFloatOrig, _setFloatDampOrig, _setFloat, _instantiateAt, _particlesPlay, _particlesStop,
+        _bossCanWalk, _bossEndFight, _bossLand;
     private static int _bossPhaseOff, _bossHealthOff, _bossMaxHealthOff, _bossDefenseOff, _bossMaxHitOff, _bossHomeOff, _bossRadiusOff, _bossFieldOff,
         _bossAnimatorOff, _bossAgentOff, _bossAudioOff, _bossStompOff, _bossJumpOff, _bossThrowOff, _bossHealingOff, _bossSummonOff, _bossStepOff,
         _bossChainsOff, _bossRewardedOff, _bossDefeatPosOff, _bossPoofOff, _bossHealFxOff, _stompRingOff, _jumpRingOff, _jumpFlyingOff, _throwPrefabOff,
-        _summonPrefabOff, _healPullOff, _healPointOff, _wildRobotOff, _toolBossDamageOff, _wsActiveBossOff, _wsCarrotsOff, _wsRespawnOff;
+        _summonPrefabOff, _healPullOff, _healPointOff, _wildRobotOff, _toolBossDamageOff, _wsActiveBossOff, _wsCarrotsOff, _wsRespawnOff, _bossFightOff;
     private static int[] _bossVoiceOffs = [];
 
     // Host: who the boss is after. Client: what the host last said about it.
@@ -45,11 +47,11 @@ internal static unsafe partial class Sync
     private static int _bossAnim;
     private static readonly Dictionary<int, float> BossParams = [], BossParamsShown = [];
     private static bool _bossFollowed, _bossAirborne;
-    private static Vec3 _bossPos;
+    private static Vec3 _bossPos, _bossGround; // of the host's; and where it last stood on the ground
     private static Quat _bossRot;
     private static Vec3? _bossLook;
     private static int _bossPlayers = 1;
-    private static byte? _bossHitBy;
+    private static byte? _bossHitBy; // host: whose hit it is, if what it knocks out falls in that player's game (an older version)
 
     private static double _hitSum;
     private static Vec3? _hitPoint;
@@ -58,7 +60,7 @@ internal static unsafe partial class Sync
     private sealed class BossCarrot { public nint Ptr, Handle; public byte Target; }
     private static readonly Dictionary<int, BossCarrot> BossCarrots = [];
     private static int _nextBossCarrot;
-    public static long BossHitsSent, BossHitsTaken, BossWavesSent, BossWavesFelt, BossCarrotsOut, BossLootReceived;
+    public static long BossHitsSent, BossHitsTaken, BossWavesSent, BossWavesFelt, BossCarrotsOut;
 
     private static void InitBoss()
     {
@@ -112,6 +114,10 @@ internal static unsafe partial class Sync
         _bossPushOut = Il2Cpp.Method(k, "doa", 1);
         _bossBlocker = Il2Cpp.Method(k, "dnx", 1);
         _bossStop = Il2Cpp.Method(k, "dri", 1); // ends its attacks and the fight's coroutine
+        _bossCanWalk = Il2Cpp.Method(k, "dnm", 0); // its agent is on, and on the navmesh
+        _bossFightOff = Il2Cpp.FieldOffset(k, "_fight");
+        _bossEndFight = Il2Cpp.Method(k, "drg", 1); // stops it, then the boss goes home, or waits where it is
+        _bossLand = Il2Cpp.Method(jump, "dth", 2);
         _bossCanBeHit = Il2Cpp.Method(k, "get_CanTakeDamage", 0);
         _bossSimpleHit = Il2Cpp.Method(k, "wa", 1);
         _playVfx = Il2Cpp.Method(_worldServiceClass, "bwi", 3);
@@ -221,8 +227,11 @@ internal static unsafe partial class Sync
         return scale;
     }
 
-    private static double BossScaleNow() => BossScale(_net == null ? 1 : _net.IsHost ? 1 + _net.Peers.Values.Count(p => p.HasState && p.Id != _net.MyId)
-        : _net.Connected ? _bossPlayers : 1);
+    /// <summary>Host: how many players its health counts, with this many others in the world. They go by the number the host
+    /// sends, so all have the same health.</summary>
+    private static int BossPlayers(int others) => Math.Min(1 + others, Tweaks.BossPlayers);
+
+    private static double BossScaleNow() => BossScale(_net == null ? 1 : _net.IsHost ? BossPlayers(OtherPlayers().Count) : _net.Connected ? _bossPlayers : 1);
 
     /// <summary>Alone again: the boss is this game's own.</summary>
     private static void ReleaseBoss()
@@ -231,11 +240,21 @@ internal static unsafe partial class Sync
         BossCarrots.Clear();
         if (_bossFollowed && Boss() is not 0 and var boss)
         {
+            LandBoss(boss);
             SetBossAgent(boss, true);
-            byte ghost = 0;
-            if (_bossAirborne) Il2Cpp.Invoke(_bossBlocker, boss, (nint)(&ghost));
+            // The fight ran in the host's game. Without one of its own the game would let the boss stand there until its player
+            // comes to the arena; on its way home it goes on by itself, or fights the player who is there.
+            byte home = 1;
+            if (PhaseOf(boss) is BossPhase.Fighting or BossPhase.Healing) Il2Cpp.Invoke(_bossEndFight, boss, (nint)(&home));
         }
         _bossFollowed = _bossAirborne = false;
+    }
+
+    /// <summary>Client: out of the air to where the host's boss last stood, as the game does with a jump it breaks off.</summary>
+    private static void LandBoss(nint boss)
+    {
+        var at = _bossGround;
+        Il2Cpp.Invoke(_bossLand, *(nint*)(boss + _bossJumpOff), boss, (nint)(&at));
     }
 
     private static void ForgetBoss()
@@ -318,7 +337,7 @@ internal static unsafe partial class Sync
         finally
         {
             PlayerSeemsAt = was;
-            if (respawn != 0) *(nint*)(world + _wsRespawnOff) = respawn;
+            if (respawn != 0) Il2Cpp.SetRef(world, _wsRespawnOff, respawn);
         }
     }
 
@@ -408,7 +427,7 @@ internal static unsafe partial class Sync
         BossHitsSent++;
     }
 
-    /// <summary>Host: a hit by another player, counted from where they stand; the carrots it knocks out are theirs.</summary>
+    /// <summary>Host: a hit by another player, counted from where they stand.</summary>
     private static void BossHitFrom(byte origin, float size, Vec3? point, Vec3 dir)
     {
         var boss = Boss();
@@ -416,7 +435,7 @@ internal static unsafe partial class Sync
         var (wasAt, wasRemote) = (PlayerSeemsAt, _applyingRemote);
         var p = MaybeVec3.Of(point);
         PlayerSeemsAt = hitter.pos;
-        _bossHitBy = origin;
+        _bossHitBy = _net!.Peers.TryGetValue(origin, out var peer) && peer.SharesLoot ? null : origin;
         _applyingRemote = false; // what comes of it (the field's count) is the host's news, for everyone
         try
         {
@@ -689,7 +708,7 @@ internal static unsafe partial class Sync
         TrackBossCarrot(id, carrot, r.ReadByte());
         var robotId = r.ReadString();
         Il2Cpp.Invoke(_summonCarrot, carrot, (nint)(&radius), boss);
-        var robot = robotId == "" ? 0 : FindAll(_robotClass).FirstOrDefault(b => RobotId(b) == robotId);
+        var robot = robotId == "" ? 0 : FindRobot(robotId);
         Il2Cpp.SetRef(carrot, _wildRobotOff, robot);
     }
 
@@ -787,7 +806,7 @@ internal static unsafe partial class Sync
         {
             w.Write(StreamBoss);
             w.Write((byte)PhaseOf(boss));
-            w.Write((byte)(1 + _net!.Peers.Values.Count(p => p.HasState && p.Id != _net.MyId)));
+            w.Write((byte)BossPlayers(OtherPlayers().Count));
             w.Write(*(int*)(boss + _bossHealthOff));
             w.Write((byte)((*(byte*)(*(nint*)(boss + _bossJumpOff) + _jumpFlyingOff) != 0 ? 1 : 0) | (*(byte*)(boss + _bossRewardedOff) != 0 ? 2 : 0) | (look.Get() != null ? 4 : 0)));
             WriteVec(w, Unity.GetPosition(t));
@@ -798,7 +817,7 @@ internal static unsafe partial class Sync
             w.Write((byte)Math.Min(BossParams.Count, 32));
             foreach (var (id, value) in BossParams.Take(32)) { w.Write(id); w.Write(value); }
         }
-        _net.SendStream(ms.ToArray());
+        _net!.SendStream(ms.ToArray());
     }
 
     private static void OnBossStream(byte origin, BinaryReader r)
@@ -829,7 +848,10 @@ internal static unsafe partial class Sync
             byte no = 0;
             Il2Cpp.Invoke(_bossStop, boss, (nint)(&no)); // a fight of our own, if it was in one
             SetBossAgent(boss, false);
+            _bossGround = Pos(boss);
         }
+        bool flying = (flags & 1) != 0;
+        if (!flying) _bossGround = _bossPos;
         if (phase != mine) BossEnters(boss, phase);
         if (phase == BossPhase.Defeated) return;
         if (phase == BossPhase.Healing && health > *(int*)(boss + _bossHealthOff)) BossHealed(boss);
@@ -840,7 +862,6 @@ internal static unsafe partial class Sync
             float fade = 0.15f;
             Il2Cpp.Invoke(_bossAnimate, boss, (nint)(&anim), (nint)(&fade)); // its hook notes _bossAnim
         }
-        bool flying = (flags & 1) != 0;
         if (flying == _bossAirborne) return;
         _bossAirborne = flying;
         if (!flying && Mod.LivePlayer() is not 0 and var player) Il2Cpp.Invoke(_bossPushOut, boss, player); // landed on top of us
@@ -862,7 +883,7 @@ internal static unsafe partial class Sync
             case BossPhase.Awakening or BossPhase.RecoveringFromStun: Il2Cpp.Invoke(_bossBeginPhase, boss, (nint)(&p)); break;
             case BossPhase.Roaring: *(int*)(boss + _bossPhaseOff) = p; Il2Cpp.Invoke(_bossBeginRoar, boss); break;
             case BossPhase.Stunned: Il2Cpp.Invoke(_bossStun, boss); break;
-            case BossPhase.Defeated: Il2Cpp.Invoke(_bossDefeat, boss); break;
+            case BossPhase.Defeated: LandBoss(boss); Il2Cpp.Invoke(_bossDefeat, boss); break; // it stays where it falls
             default: *(int*)(boss + _bossPhaseOff) = p; break;
         }
     }
@@ -955,7 +976,6 @@ internal static unsafe partial class Sync
                 if (atPlace) Il2Cpp.Invoke(_spillAt, carrots, (nint)(&at), (nint)(&dir), (nint)(&count), (nint)how, (nint)(how + 1), (nint)(how + 2), fields);
                 else Il2Cpp.Invoke(_spillFrom, carrots, Unity.ComponentTransform(boss), (nint)(&dir), (nint)(&count), (nint)how, (nint)(how + 1), (nint)(how + 2),
                     (nint)(how + 3), (nint)(how + 4), fields);
-                BossLootReceived += count;
                 break;
             }
             case EvBossField:
@@ -996,14 +1016,17 @@ internal static unsafe partial class Sync
         w.WriteNumber("health", *(int*)(boss + _bossHealthOff));
         w.WriteNumber("max_health", *(int*)(boss + _bossMaxHealthOff));
         w.WriteNumber("scale", BossScaleNow());
-        w.WriteStartArray("scales"); // for 1 to 5 players
-        for (int n = 1; n <= 5; n++) w.WriteNumberValue(BossScale(n));
+        w.WriteStartArray("scales"); // for 1 to 7 players
+        for (int n = 1; n <= 7; n++) w.WriteNumberValue(BossScale(BossPlayers(n - 1)));
         w.WriteEndArray();
         w.WriteVec("pos", Pos(boss));
         w.WriteVec("home", *(Vec3*)(boss + _bossHomeOff));
         w.WriteNumber("radius", *(float*)(boss + _bossRadiusOff));
         w.WriteNumber("target", _bossTarget);
         w.WriteNumber("anim", _bossAnim);
+        w.WriteBoolean("flying", _bossAirborne); // on a client
+        w.WriteBoolean("on_ground", Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_bossCanWalk, boss)) != 0);
+        w.WriteBoolean("fighting", *(nint*)(boss + _bossFightOff) != 0);
         w.WriteBoolean("bar", world != 0 && *(nint*)(world + _wsActiveBossOff) == boss);
         w.WriteBoolean("rewarded", *(byte*)(boss + _bossRewardedOff) != 0);
         w.WriteBoolean("agent", Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(_agentGetEnabled, *(nint*)(boss + _bossAgentOff))) != 0);
@@ -1013,7 +1036,6 @@ internal static unsafe partial class Sync
         w.WriteNumber("waves_sent", BossWavesSent);
         w.WriteNumber("waves_felt", BossWavesFelt);
         w.WriteNumber("carrots_out", BossCarrotsOut);
-        w.WriteNumber("loot", BossLootReceived);
         if (*(nint*)(boss + _bossFieldOff) is not 0 and var field)
             w.WriteNumber("field_pulled", Il2Cpp.UnboxValue<int>(Il2Cpp.Invoke(_fieldGetPulled, field)));
         return true;

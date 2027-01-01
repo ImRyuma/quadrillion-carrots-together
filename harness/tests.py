@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import qc
 import winshot
@@ -24,7 +25,7 @@ _S: dict = {}
 _real_kill_all, _real_launch = qc.kill_all, qc.launch
 SHARED_ENV = {"QCMP_TIMEOUT": "4"}
 DEFAULT_TUNE = {"timeout": 4, "field_settle": 120, "field_settle_big": 300, "sim_kbps": 0, "sim_delay_ms": 0,
-                "sim_loss": 0, "join_pad_kb": 0}
+                "sim_loss": 0, "join_pad_kb": 0, "save_slow_ms": 0}
 
 
 def _shared_kill_all() -> None:
@@ -70,10 +71,10 @@ def _to_menu(ctl, name: str) -> None:
     s = ctl.call("state")
     if s.get("scene") == "Menu":
         return
-    for attempt in range(3):
+    for attempt in range(9):  # the game ignores it in the first moments of a world
         ctl.call("to_menu")
         try:
-            ctl.wait_for(lambda s: s.get("scene") == "Menu", f"{name} back at the main menu", timeout=60)
+            ctl.wait_for(lambda s: s.get("scene") == "Menu", f"{name} back at the main menu", timeout=20)
             time.sleep(1.5)  # the menu takes a moment before it accepts New Game / Continue
             return
         except TimeoutError:
@@ -87,8 +88,7 @@ def _shared_reset():
     for ctl in (h, c):
         _tune(ctl, **DEFAULT_TUNE)
     _tune(c, auto_join=False)
-    _to_menu(c, "client")
-    _to_menu(h, "host")
+    _both(lambda: _to_menu(h, "host"), lambda: _to_menu(c, "client"))
     return hp, cp, h, c
 
 
@@ -112,15 +112,24 @@ def _peer(state: dict, pid: int) -> dict | None:
     return None
 
 
+def _both(host, client) -> None:
+    """Runs the same step for the host and the client side by side; what goes wrong in either is raised here."""
+    with ThreadPoolExecutor(2) as pool:
+        for step in [pool.submit(host), pool.submit(client)]:
+            step.result()
+
+
+def _new_games(hp, cp, h, c) -> None:
+    """A new game in both copies. It starts seated on a chair; E stands up (input is ignored until the intro finishes)."""
+    _both(lambda: (_new_game(h, "host"), _stand_up("host", hp, h)), lambda: (_new_game(c, "client"), _stand_up("client", cp, c)))
+
+
 def start_pair(fresh: bool = True):
     """Launch host + client, get both into gameplay. Returns (host_proc, client_proc, host_ctl, client_ctl).
     In a shared run: both copies back to the menu and into a new game each (the same fresh world)."""
     if SHARED:
         hp, cp, h, c = _shared_reset()
-        for name, ctl in (("host", h), ("client", c)):
-            _new_game(ctl, name)
-        for name, proc, ctl in (("host", hp, h), ("client", cp, c)):
-            _stand_up(name, proc, ctl)
+        _new_games(hp, cp, h, c)
         return hp, cp, h, c
     qc.kill_all()
     time.sleep(1)
@@ -139,11 +148,7 @@ def start_pair(fresh: bool = True):
     for name, ctl in (("host", h), ("client", c)):
         ctl.wait_for(lambda s: s.get("scene") == "Menu", f"{name} main menu", timeout=120)
         _log(f"{name}: at main menu")
-    for name, ctl in (("host", h), ("client", c)):
-        _new_game(ctl, name)
-    # A new game starts seated on a chair; E stands up (input is ignored until the intro finishes).
-    for name, proc, ctl in (("host", hp, h), ("client", cp, c)):
-        _stand_up(name, proc, ctl)
+    _new_games(hp, cp, h, c)
     return hp, cp, h, c
 
 
@@ -192,6 +197,11 @@ def test_presence(keep: bool = False) -> bool:
 
 def _world(ctl) -> dict:
     return ctl.call("state")["world"]
+
+
+def _sold(ctl) -> int:
+    """How many carrots of the first field (35) are sold in this game's world."""
+    return sum(f["sold"] for f in _world(ctl)["fields"] if f["id"] == 35)
 
 
 def _converge(h, c, key_fn, what: str, timeout: float = 5.0) -> bool:
@@ -309,6 +319,20 @@ def test_carrots(keep: bool = False) -> bool:
             _log(f"  {who} now: {[(m['name'], m['collected']) for m in ctl.call('carrots')['managers']]}")
             time.sleep(3)  # carrots fly before they count as dug up
             ok &= _carrots_converge(h, c, f"after {who} digs")
+        # A blast that every game plays for itself, as those of the boss's carrots: a little apart, each digs up some the other
+        # doesn't. They are told, well before the check every 10 s would find them at its second look.
+        yaw = math.radians(h.call("state")["player"]["yaw"])
+        spots = iter([(yaw + turn, ahead, up) for ahead in (6, 10, 14) for turn in (0.8, -0.8, 1.6, -1.6, 2.4, -2.4) for up in (0, -2, 2)])
+        for what, ctls in (("the host alone", (h,)), ("the client alone", (c,)), ("both, a metre apart", (h, c))):
+            for turn, ahead, up in spots:  # not everywhere do carrots grow
+                for d, ctl in enumerate(ctls, ahead):
+                    ctl.call("dig", pos=[NEAR[0] + math.sin(turn) * d, NEAR[1] + up, NEAR[2] + math.cos(turn) * d], radius=2.0, replay=True)
+                x, y = _carrots(h), _carrots(c)
+                if x != y:
+                    break
+            _log(f"a blast of its own for {what}: {sum(m[1] for m in x)} and {sum(m[1] for m in y)} dug up")
+            ok &= _check(x != y, "other ones in each game at first")
+            ok &= _carrots_converge(h, c, "a moment later", timeout=5)
         after = _carrots(h)
         dug = sum(a[1] for a in after) - sum(b[1] for b in before)
         _log(f"carrots dug in total: {dug}")
@@ -411,6 +435,20 @@ def _in_gameplay(s) -> bool:
     return s.get("player") is not None and s.get("scene") not in ("Bootstrap", "Menu")
 
 
+def _joined(s) -> bool:
+    """In the world of the host."""
+    return _in_gameplay(s) and (s.get("net") or {}).get("join", {}).get("status") == "joined"
+
+
+def _open_gates(h, n: int = 6) -> None:
+    """The host opens the gates nearest to it: robots work, and can be put down, only in fields that are open."""
+    h.call("add_key", amount=30)
+    me = h.call("state")["player"]["pos"]
+    for g in sorted(h.call("list", kind="gate")["items"], key=lambda g: _dist(g["pos"], me))[:n]:
+        h.call("interact", kind="gate", id=g["id"])
+        time.sleep(0.2)
+
+
 def _new_game(ctl, name: str) -> None:
     """Press New Game; the menu can ignore a press that comes too early, so retry until the load starts."""
     for attempt in range(6):
@@ -429,7 +467,8 @@ def _new_game(ctl, name: str) -> None:
 
 
 def test_join(keep: bool = False) -> bool:
-    """A client that starts later loads the host's world (with progress already made) and stays in sync."""
+    """A client that starts later loads the host's world (with progress already made) and stays in sync, also when the
+    host's game saves by itself just before and just after the save made for the client."""
     global NEAR
     ok = True
     qc.kill_all()
@@ -457,7 +496,7 @@ def test_join(keep: bool = False) -> bool:
         h.call("earn", amount=5)
         h.call("field_add", id=35, amount=1)
         _log("host earned 5 and sold 1 during the join")
-        s = c.wait_for(lambda s: _in_gameplay(s) and s["net"]["join"]["status"] == "joined",
+        s = c.wait_for(_joined,
                        "client joined", timeout=180)
         _log(f"client joined: {s['net']['join']} pos={s['player']['pos']}")
         f35 = lambda w: next(((f["sold"], f["pulled"]) for f in w["fields"] if f["id"] == 35), None)
@@ -476,6 +515,26 @@ def test_join(keep: bool = False) -> bool:
         ok &= _carrots_converge(h, c, "after client digs")
         for i, (tag, proc) in enumerate((("host", hp), ("client", cp))):
             winshot.capture_png(winshot.main_window(proc.pid), str(qc.RUNS / tag / "join.png"))
+
+        # Again, while an autosave is being written: the client must not get that one, what is sold after it is missing there.
+        # And when the client's own is being written, the next one waits already: it must not get that either, what is sold
+        # in between is in there and also comes as an event.
+        _tune(c, auto_join=False)
+        _to_menu(c, "client")
+        sold = f35(_world(h))[0]
+        _tune(h, save_slow_ms=3000)
+        h.call("save")
+        c.call("join")
+        h.call("field_add", id=35, amount=1)
+        c.wait_for(lambda s: s["net"]["join"]["status"] == "receiving", "the save made for the client", timeout=30, interval=0.1)
+        h.call("save")
+        h.call("field_add", id=35, amount=2)
+        time.sleep(0.5)  # the client's is on its slow way to the disk, the next one goes fast
+        _tune(h, save_slow_ms=0)
+        c.wait_for(_joined, "client joined again", timeout=180)
+        ok &= _check(f35(_world(h))[0] == sold + 3, f"field 35 on the host: {sold} and 3 more")
+        ok &= _converge(h, c, f35, "field 35 after a join between two autosaves", timeout=10)
+        _tune(c, auto_join=True)
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e}")
         ok = False
@@ -531,10 +590,14 @@ def test_world(keep: bool = False) -> bool:
         coins0 = _world(c)["coins"]
         _log(f"client opens chest {chest['id']}")
         c.call("interact", kind="chest", id=chest["id"])
-        time.sleep(3)  # coin pickup animation
+        time.sleep(3)  # long enough for the host's total, which takes back what the host never heard of
         ok &= _objects_converge(h, c, "chests_open", "open chests")
         ok &= _converge(h, c, lambda w: w.get("coins"), "coins after the chest", timeout=10)
-        _log(f"chest paid {_world(c)['coins'] - coins0} coins")
+        paid = _world(c)["coins"] - coins0
+        _log(f"chest paid {paid} coins")
+        if paid <= 0:
+            _log("FAIL: the client's chest paid nothing into the shared wallet")
+            ok = False
 
         for who, ctl, uid in (("client", c, "PlayerUpgrades/SprintUpgrade"), ("host", h, "PlayerUpgrades/JumpUpgrade"),
                               ("host", h, "PlayerUpgrades/SprintUpgrade")):
@@ -852,7 +915,7 @@ def test_ipjoin(keep: bool = False) -> bool:
         check(s["scene"] == "Menu" and s["mp"]["phase"] == "Idle", "the client stays at the main menu, out of the game")
         check(bool(_wait_until(lambda: _peer(h.call("state"), 1) is None, 10)), "the host sees the client leave")
         c.call("mp_join_ip", address="127.0.0.1")
-        c.wait_for(lambda s: (s.get("net") or {}).get("join", {}).get("status") == "joined" and _in_gameplay(s), "client joined again", timeout=120)
+        c.wait_for(_joined, "client joined again", timeout=120)
 
         # The host stops hosting: the client hears it and keeps playing alone.
         h.call("mp_leave")
@@ -941,17 +1004,22 @@ def _start_host(fresh: bool):
         _new_game(h, "host")
         _stand_up("host", hp, h)
     else:
-        for attempt in range(6):
-            time.sleep(2)
-            h.call("call", **{"class": "QuadrillionCarrots.UI.MenuScreen", "method": "OnContinueButton"})
-            try:
-                h.wait_for(lambda s: s.get("scene") != "Menu", "host leaving the menu", timeout=20)
-                break
-            except Exception:  # noqa: BLE001
-                _log(f"host: Continue press {attempt + 1} ignored, retrying")
-        h.wait_for(_in_gameplay, "host in gameplay", timeout=180)
-        _log("host: continued its saved world")
+        _continue_game(h)
     return hp, h
+
+
+def _continue_game(h) -> None:
+    """The host presses Continue at the main menu, until it is in its saved world."""
+    for attempt in range(6):
+        time.sleep(2)
+        h.call("call", **{"class": "QuadrillionCarrots.UI.MenuScreen", "method": "OnContinueButton"})
+        try:
+            h.wait_for(lambda s: s.get("scene") != "Menu", "host leaving the menu", timeout=20)
+            break
+        except Exception:  # noqa: BLE001
+            _log(f"host: Continue press {attempt + 1} ignored, retrying")
+    h.wait_for(_in_gameplay, "host in gameplay", timeout=180)
+    _log("host: continued its saved world")
 
 
 def _begin_client():
@@ -970,7 +1038,7 @@ def _begin_client():
 def _start_client():
     """Client (auto-join from the main menu) until it has loaded the host's world."""
     cp, c = _begin_client()
-    s = c.wait_for(lambda s: _in_gameplay(s) and (s.get("net") or {}).get("join", {}).get("status") == "joined",
+    s = c.wait_for(_joined,
                    "client joined", timeout=240)
     time.sleep(1.5)  # inventory applied and first report sent
     return cp, c
@@ -993,7 +1061,8 @@ def _wait(pred, timeout: float = 10.0, interval: float = 0.5):
 
 
 def test_inventory(keep: bool = False) -> bool:
-    """Each player keeps their own carrots/keys: stored in the host's save, restored on rejoin, safe if the host quits."""
+    """Each player keeps their own carrots/keys: stored in the host's save, restored on rejoin, safe if the host quits. A key
+    whose gate is closed again in the world they come back to is there again."""
     ok = True
     qc.kill_all()
     time.sleep(1)
@@ -1041,7 +1110,7 @@ def test_inventory(keep: bool = False) -> bool:
         ok &= _check(ci["player_id"] == pid, "same player id after restarting")
         ok &= _check(sum(ci["carrots_by_field"]) == 4, f"carrots per field restored too: {ci['carrots_by_field']}")
 
-        # 4. The host quits before its copy is up to date: the client's local copy wins on the next join.
+        # 4. The host quits before its copy is up to date: on the next join the client has the most of both copies.
         c.call("add_key", amount=1)
         ok &= _check(bool(_wait(lambda: h.call("players")["players"].get(pid, {}).get("keys") == 3)), "host saw keys=3")
         _kill_proc(hp)
@@ -1049,18 +1118,91 @@ def test_inventory(keep: bool = False) -> bool:
         from pathlib import Path as _P
         sp = _P(path)
         data = _json.loads(sp.read_text())
-        data["players"][pid].update(keys=1, carrots=0, rev=1)  # as if the host died before writing the last changes
+        # As if the host died before writing the last changes: carrots picked up, and a key used.
+        data["players"][pid].update(keys=4, carrots=0, carrots_by_field=[], rev=1)
         sp.write_text(_json.dumps(data))
         _kill_proc(cp)
         hp, h = _start_host(fresh=False)
         cp, c = _start_client()
         ci = _inv(c)
-        ok &= _check(ci["source"] == "local" and ci["carrots"] == 4 and ci["keys"] == 3,
-                     f"client's local copy wins (source={ci['source']} carrots={ci['carrots']} keys={ci['keys']})")
-        stored = _wait(lambda: (p := h.call("players")["players"].get(pid)) and p["keys"] == 3 and p)
+        ok &= _check(ci["source"] == "both" and ci["carrots"] == 4 and ci["keys"] == 4 and sum(ci["carrots_by_field"]) == 4,
+                     f"the client's carrots and the host's keys (source={ci['source']} carrots={ci['carrots']} keys={ci['keys']})")
+        stored = _wait(lambda: (p := h.call("players")["players"].get(pid)) and p["keys"] == 4 and p["carrots"] == 4 and p)
         ok &= _check(bool(stored), f"host's copy repaired from the client: {stored}")
         hi = _inv(h)
         ok &= _check(hi["carrots"] == 5 and hi["keys"] == 3, f"host still has its own carrots=5 keys=3 ({hi['carrots']}/{hi['keys']})")
+
+        # 5. The connection breaks while the client goes on: nothing it does from then on reaches the host's world.
+        def is_open(ctl) -> bool:
+            return gate in _objects(ctl)["gates_unlocked"]
+
+        def comes_back(r0: int) -> None:
+            """The client notices that it is cut off, and gets through again."""
+            c.wait_for(lambda s: s["net"].get("lost"), "client notices", timeout=30)
+            _tune(c, sim_kbps=0, sim_loss=0)
+            c.wait_for(lambda s: s["net"]["reconnects"] > r0 and _joined(s), "client is back", timeout=240)
+            time.sleep(1.5)
+
+        me = h.call("state")["player"]["pos"]
+        gate = sorted((g for g in h.call("list", kind="gate")["items"] if not g["unlocked"]), key=lambda g: _dist(g["pos"], me))[0]["id"]
+        r0 = c.call("state")["net"]["reconnects"]
+        for ctl in (h, c):
+            _tune(ctl, timeout=4)
+        _tune(c, sim_kbps=100_000, sim_loss=1)
+        c.call("interact", kind="gate", id=gate)
+        time.sleep(1)  # written to the client's own file
+        c.call("collect", field=35, amount=2)
+        time.sleep(0.5)
+        ci = _inv(c)
+        ok &= _check(is_open(c) and ci["keys"] == 3 and not is_open(h), f"cut off, the client opens a gate and picks up carrots (keys={ci['keys']} carrots={ci['carrots']})")
+        comes_back(r0)
+        ci = _inv(c)
+        ok &= _check(not is_open(h) and not is_open(c), "the gate is closed again")
+        ok &= _check(ci["source"] == "host" and ci["keys"] == 4 and ci["carrots"] == 4, f"and its key is back (source={ci['source']} keys={ci['keys']} carrots={ci['carrots']})")
+
+        # The connection breaks in the middle of a sale: out of the bag, not paid yet. The carrots are back, or they are sold.
+        point = min((s for s in h.call("list2", kind="sellpoint")["items"] if s["unlocked"]), key=lambda s: _dist(s["pos"], me))
+        beside = [p + d for p, d in zip(point["pos"], (2, 1, 2))]
+        hosts_copy = lambda: h.call("players")["players"][pid]["carrots"]
+        c.call("teleport", pos=beside)
+        time.sleep(1.5)
+        c.call("collect", field=35, amount=20)
+        ok &= _check(bool(_wait(lambda: hosts_copy() == 24)), "the host knows about 20 more")
+        before, r0 = _sold(h), c.call("state")["net"]["reconnects"]
+        c.call("use", kind="sellpoint", id=point["id"])
+        time.sleep(0.3)  # the next report has gone out
+        ci = _inv(c)
+        _tune(c, sim_kbps=100_000, sim_loss=1)
+        ok &= _check(ci["carrots"] == 0 and ci["selling"] == 24, f"cut off in the middle of a sale ({ci['carrots']} in the bag, {ci['selling']} being sold)")
+        comes_back(r0)
+        ci, paid = _inv(c), _sold(h) - before
+        ok &= _check(ci["carrots"] + paid == 24 and sum(ci["carrots_by_field"]) == ci["carrots"], f"back with {ci['carrots']} carrots, {paid} sold: none is lost ({ci['carrots_by_field']})")
+        # With the connection up it is paid once, and the host's copy follows.
+        before, coins = _sold(h), _world(h)["coins"]
+        c.call("teleport", pos=beside)
+        time.sleep(1.5)
+        n = _inv(c)["carrots"]
+        c.call("use", kind="sellpoint", id=point["id"])
+        ok &= _check(bool(_wait(lambda: _sold(h) - before == n and hosts_copy() == 0)) and n > 0,
+                     f"sold again: {_sold(h) - before} of {n}, {_world(h)['coins'] - coins:.1f} coins, {hosts_copy()} left in the host's copy")
+        c.call("collect", field=35, amount=4)
+        ok &= _check(bool(_wait(lambda: hosts_copy() == 4)), "four new ones for what follows")
+
+        # 6. The host crashes after the gate was opened: its world is the last saved one. The client keeps what it picked up,
+        # and has its key again if the gate is closed.
+        if not SHARED:
+            c.call("interact", kind="gate", id=gate)
+            c.call("collect", field=35, amount=2)
+            ok &= _check(bool(_wait(lambda: is_open(h) and (p := h.call("players")["players"][pid])["keys"] == 3 and p["carrots"] == 6)),
+                         "opened again, the host knows about gate, key and carrots")
+            _kill_proc(hp)
+            _kill_proc(cp)
+            hp, h = _start_host(fresh=False)
+            cp, c = _start_client()
+            ci, opened = _inv(c), is_open(h)
+            ok &= _check(ci["keys"] == (3 if opened else 4) and ci["carrots"] == 6,
+                         f"the key fits the gate after the crash, and the carrots are still there (source={ci['source']} open={opened} keys={ci['keys']} carrots={ci['carrots']})")
+            ok &= _check(is_open(c) == opened, "the same gate for both")
         for tag, proc in (("host", hp), ("client", cp)):
             winshot.capture_png(winshot.main_window(proc.pid), str(qc.RUNS / tag / "inventory.png"))
     except Exception as e:  # noqa: BLE001
@@ -1189,6 +1331,7 @@ def test_purchases(keep: bool = False) -> bool:
 from tests_safety import *  # noqa: E402,F401,F403  reconnecting, bad settings, mod off, install/uninstall
 from tests_chat import *  # noqa: E402,F401,F403  chat and versions
 from tests_release import *  # noqa: E402,F401,F403  propellers, robots collecting drops, big joins, big field gaps, hatches
+from tests_twice import *  # noqa: E402,F401,F403  both players buy or open the same thing at once
 from tests_avatar import *  # noqa: E402,F401,F403  other players' figures, scene probe
 from tests_emotes import *  # noqa: E402,F401,F403  emotes, interactions, giving carrots
 from tests_menu import *  # noqa: E402,F401,F403  the Multiplayer screen with real keys and clicks, the figures
@@ -1198,3 +1341,4 @@ from tests_content import *  # noqa: E402,F401,F403  pictures, models and sounds
 from tests_modemotes import *  # noqa: E402,F401,F403  emotes, sounds and messages of mods, with a second player
 from tests_mods import *  # noqa: E402,F401,F403  the Mods page, same-mods check
 from tests_worlds import *  # noqa: E402,F401,F403  worlds that change under a session, players who go away
+from tests_door import *  # noqa: E402,F401,F403  the password of a game hosted by IP address, removing players

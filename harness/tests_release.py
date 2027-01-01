@@ -12,7 +12,8 @@ import time
 import qc
 import winshot
 from tests import (HOST_CTRL, CLIENT_CTRL, _log, _peer, start_pair, _dist, _world, _check, _wait,
-                   _start_host, _start_client, _in_gameplay)
+                   _start_host, _start_client, _open_gates)
+from tests_safety import _mod_log
 
 
 def _finish(ok, keep):
@@ -259,10 +260,7 @@ def test_robotcollect(keep: bool = False) -> bool:
         # Collector robots (type 2) gather lying carrots in the unlocked fields of their work zone (the zone where
         # they stand when bought). Open some gates, buy collectors, and drop carrots in a field of a buyer's zone.
         me = h.call("state")["player"]["pos"]
-        h.call("add_key", amount=30)
-        for g in sorted(h.call("list", kind="gate")["items"], key=lambda g: _dist(g["pos"], me))[:6]:
-            h.call("interact", kind="gate", id=g["id"])
-            time.sleep(0.3)
+        _open_gates(h)
         robots = [r for r in h.call("entities", timeout_ms=15000)["robots"] if r["id"] and not r["purchased"]]
         collectors = sorted((r for r in robots if r["type"] == 2), key=lambda r: _dist(r["pos"], me))[:4]
         for r in collectors:
@@ -308,8 +306,8 @@ def test_robotcollect(keep: bool = False) -> bool:
                 break
         a, b = _flight(c, at), _flight(h, at)
         hc = h.call("carrots", timeout_ms=15000)
-        _log(f"after the robots: client lying {a['lying']}, host lying {b['lying']} (was {start}); host robot pickups sent "
-             f"{hc.get('robot_pickups_sent')}, Robot.CollectCarrot calls {hc.get('robot_collects')}")
+        _log(f"after the robots: client lying {a['lying']}, host lying {b['lying']} (was {start}); Robot.CollectCarrot calls "
+             f"{hc.get('robot_collects')}")
         ok &= _check(gone, "the host's robots collected the client's dropped carrots")
         ok &= _check(bool(_wait(lambda: _flight(c, at)["lying"] == 0, timeout=10)), "and they're gone for the client too")
     except Exception as e:  # noqa: BLE001
@@ -338,9 +336,7 @@ def test_bigjoin(keep: bool = False) -> bool:
         _log(f"client joined in {took:.0f} s (incl. launch); host join stats {j}")
         ok &= _check(j.get("worlds_sent", 0) >= 1, "the host sent the world once")
         ok &= _check(c.call("state")["net"]["join"]["status"] == "joined", "the client finished joining")
-        log = (qc.RUNS / "host").glob("qcmp*.log")
-        text = "\n".join(p.read_text(errors="replace") for p in log)
-        prog = [l for l in text.splitlines() if "transfer" in l.lower() or "sending the world" in l]
+        prog = [l for l in _mod_log("host").splitlines() if "transfer" in l.lower() or "sending the world" in l]
         for line in prog[-6:]:
             _log("  host log: " + line.strip()[:200])
         # Still connected and in sync after the big transfer, on the same slow link.
@@ -365,29 +361,46 @@ def test_bigjoin(keep: bool = False) -> bool:
 # ---------------------------------------------------------------- fields short by many carrots (1.0.9)
 
 def test_settlebig(keep: bool = False) -> bool:
-    """A field with every carrot pulled but far more than a handful unsold waits the longer delay, then settles for both."""
+    """A field with every carrot pulled but far more than a handful lost waits the longer delay, then settles for both. The
+    carrots that lie around or that a player carries aren't lost: they stay to be sold."""
     ok = True
-    hp, cp, h, c = start_pair()
     try:
+        hp, h = _start_host(fresh=True)
+        cp, c = _start_client()  # in the host's world: only then the host knows what the client carries
         h.call("tune", field_settle=8, field_settle_big=30)
         settled0 = _world(h).get("fields_settled", 0)
         c.wait_for(lambda s: (p := _peer(s, 0)) is not None and p["in_game"], "client sees host", 30)
         field = max((f for f in _world(h)["fields"] if f["unlocked"] and f["total"] > 0 and f["sold"] < f["total"] - 60),
                     key=lambda f: f["total"])
         fid, total = field["id"], field["total"]
-        short = max(40, total // 100)
-        h.call("field_add", id=fid, amount=total - field["pulled"], kind="pulled")
-        h.call("field_add", id=fid, amount=total - short - field["sold"])
-        _log(f"field {fid}: {total} pulled, {total - short} sold ({short} lost: more than a handful)")
+        at = lambda ctl: next(f for f in _world(ctl)["fields"] if f["id"] == fid)
+        older = field["pulled"] - field["sold"]  # in a shared run some may lie around already
+        c.call("set_inv", carrots=0)
+        res = h.call("pull_drop", pos=h.call("state")["player"]["pos"], radius=60, count=8, timeout_ms=30000)  # a field's own place can be far from its carrots
+        lying = at(h)["pulled"] - field["pulled"]
+        carried = c.call("collect", field=fid, amount=4)["inventory"]["carrots_by_field"][fid]
+        kept = lying + carried
+        ok &= _check(lying > 1 and carried == 4, f"{lying} carrots of field {fid} lie around, the client carries {carried} ({res.get('pulled')} knocked out)")
+        lost = max(40, total // 100)
+        sold = total - lost - kept - older
+        h.call("field_add", id=fid, amount=total - at(h)["pulled"], kind="pulled")
+        h.call("field_add", id=fid, amount=sold - at(h)["sold"])
+        _log(f"field {fid}: {total} pulled, {sold} sold (at least {lost} lost: more than a handful)")
         t0 = time.time()
         time.sleep(18)  # past the short delay (8 s + a 5 s check), well short of 30 s
-        hf = next(f for f in _world(h)["fields"] if f["id"] == fid)
-        ok &= _check(hf["sold"] == total - short, f"not settled after {time.time() - t0:.0f} s (sold {hf['sold']})")
-        done = _wait(lambda: all(next(f for f in _world(x)["fields"] if f["id"] == fid)["sold"] == total for x in (h, c)), timeout=40, interval=2)
+        ok &= _check(at(h)["sold"] == sold, f"not settled after {time.time() - t0:.0f} s (sold {at(h)['sold']})")
+        done = _wait(lambda: at(h)["sold"] > sold and at(h)["sold"] == at(c)["sold"], timeout=40, interval=2)
+        left = total - at(h)["sold"]
         _log(f"settled after {time.time() - t0:.0f} s")
         ok &= _check(bool(done), "the big gap settled on both sides")
+        ok &= _check(kept <= left <= kept + older, f"without the {kept} that lie around or are carried ({left} still to be sold)")
+        h.call("tune", field_settle=5, field_settle_big=5)  # the longer delay is proven: were they lost, they'd go soon now
+        time.sleep(17)  # a check every 5 s, 5 s without progress, and one more check
+        ok &= _check(at(h)["sold"] == total - left, f"those stay to be sold ({total - at(h)['sold']} missing)")
+        h.call("field_add", id=fid, amount=left)
+        c.call("set_inv", carrots=0)
         ok &= _check(_world(h).get("fields_settled", 0) - settled0 == 1, f"one field settled ({_world(h).get('fields_settled')} in all)")
-        ok &= _check(bool(_wait(lambda: next(f for f in _world(c)["fields"] if f["id"] == fid)["complete"], 10)), "the field is complete for the client")
+        ok &= _check(bool(_wait(lambda: at(c)["complete"], 10)), "the field is complete for the client once they're sold")
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e}")
         ok = False
