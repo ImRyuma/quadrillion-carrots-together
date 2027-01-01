@@ -70,9 +70,21 @@ public static unsafe class Mod
     /// Not with save_dir set: that is there to keep a copy of the game away from the player's own.</summary>
     private static void NormalSaves()
     {
-        if (_cfg.SaveDirSet || _getSystemPathOrig != 0) return;
+        if (_cfg.SaveDirSet) return;
         try { Saves.Guard("", false); }
         catch (Exception e) { Log.Error("save guard", e); }
+    }
+
+    /// <summary>The start failed. Half a mod is worse than none: without the hooks of the saves, a client would take its own
+    /// world for the host's, and the guard wouldn't let it save. So the game runs without us.</summary>
+    private static void StandAside()
+    {
+        if (_cfg.SaveDirSet) { Hooks.GoLive(); return; } // whatever there is of the redirect, and the guard stays
+        if (!Hooks.AllOff()) return;
+        NormalSaves();
+        try { _net?.Dispose(); }
+        catch (Exception e) { Log.Error("session", e); }
+        Log.Info("the game runs without the mod");
     }
 
     private static nint _runtimeInvokeOrig;
@@ -128,6 +140,7 @@ public static unsafe class Mod
         try
         {
             Log.Info("first il2cpp_runtime_invoke: initializing on main thread");
+            Hooks.Collect();
             Il2Cpp.LoadImages();
             Log.Info($"{Il2Cpp.ImageNames.Count()} assemblies loaded");
 
@@ -157,6 +170,11 @@ public static unsafe class Mod
             Sync.Init();
 
             if (_cfg.ControlPort > 0) _control = new Control(_cfg.ControlPort, HandleCommand);
+            if (_cfg.SkipIntro)
+            {
+                try { Intro.Init(); }
+                catch (Exception e) { Log.Error("the intro can't be skipped", e); }
+            }
             if (_cfg.Role != "off")
             {
                 Tweaks.Init(_cfg, Path.Combine(_modDir, "qcmp.ini"));
@@ -177,6 +195,7 @@ public static unsafe class Mod
                 catch (Exception e) { Log.Error("own body unavailable", e); }
             }
             else Session.InitSavesOnly(_cfg);
+            if (!Hooks.GoLive()) throw new InvalidOperationException("not all hooks went live");
             Mods.UseContent = files => { ModSounds.Reset(); return Content.Use(files); };
             if (_cfg.Role != "off") Mods.LoadEnabled(_modDir); // before the first Hello, which says which mods run
             _ready = true;
@@ -185,7 +204,7 @@ public static unsafe class Mod
         catch (Exception e)
         {
             Log.Error("boot failed", e);
-            NormalSaves();
+            StandAside();
         }
     }
 
@@ -248,7 +267,7 @@ public static unsafe class Mod
     }
 
     private static readonly HashSet<string> Logged = new();
-    private static void LogOnce(string where, Exception e)
+    internal static void LogOnce(string where, Exception e)
     {
         if (Logged.Add(where + e.Message)) Log.Error(where, e);
     }
@@ -279,6 +298,7 @@ public static unsafe class Mod
 
         Mods.Locked = _scene != "Menu" || Session.Net is { } n && (n.IsHost ? n.Peers.Count > 0 : n.Connected);
         _control?.Pump();
+        long start = System.Diagnostics.Stopwatch.GetTimestamp(), t = start;
         Mods.Tick();
         Content.Tick();
         ModSounds.Tick();
@@ -289,10 +309,12 @@ public static unsafe class Mod
             Menu.PreviewTick();
             Menu.ChatTick();
         }
+        t = Cost.Lap(Cost.Part.Menu, t);
 
         if (_net != null)
         {
             _net.Pump();
+            t = Cost.Lap(Cost.Part.Net, t);
             var player = LivePlayer();
             if (now - _lastSend >= 1f / _cfg.SendRateHz)
             {
@@ -307,9 +329,11 @@ public static unsafe class Mod
                     _net.SendLocalState(default, 0, 0, 0);
             }
             UpdateAvatars(dt);
+            t = Cost.Lap(Cost.Part.Players, t);
             Sync.JoinTick(_scene, player != 0);
             Emotes.Tick();
             if (player != 0) Sync.MoversTick(dt);
+            Cost.Lap(Cost.Part.World, t);
         }
         else if (Avatars.Count > 0)
         {
@@ -317,6 +341,7 @@ public static unsafe class Mod
             foreach (var av in Avatars.Values) av.Destroy();
             Avatars.Clear();
         }
+        Cost.Lap(Cost.Part.All, start);
     }
 
     [Flags]
@@ -646,6 +671,9 @@ public static unsafe class Mod
                 return true;
             case "tweaks":
                 return Tweaks.HandleCommand(req, w);
+            case "cost":
+                Cost.Write(w);
+                return true;
             case "locale": // {"cmd":"locale","code":"ja"}: the game's language, as its own Settings change it
                 Menu.SetLocale(req.GetProperty("code").GetString()!);
                 return true;

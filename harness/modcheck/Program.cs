@@ -16,15 +16,28 @@ unsafe static class Check
 
     [UnmanagedCallersOnly] static int Double(int x) => x * 2;
     static readonly HashSet<nint> Hooked = new();
-    static readonly List<nint> Disabled = new();
+    static readonly List<nint> Removed = new();
+    static readonly SortedSet<nint> Live = new(), WereLive = new();
+    static int _steps; // how often hooks went live
     [UnmanagedCallersOnly] static int Create(nint target, nint detour, nint* original)
     {
         if (!Hooked.Add(target)) return 3;
         *original = target;
         return 0;
     }
-    [UnmanagedCallersOnly] static int Enable(nint target) => 0;
-    [UnmanagedCallersOnly] static int Disable(nint target) { Disabled.Add(target); return 0; }
+    [UnmanagedCallersOnly] static int Enable(nint target) // 0: all there are, also those turned off before, as MinHook does
+    {
+        _steps++;
+        foreach (var t in target == 0 ? [.. Hooked] : new[] { target })
+        {
+            if (t == Il2Cpp.LateUpdate && Environment.GetEnvironmentVariable("QCMOD_TEST") == "stuck") return 10; // MH_ERROR_MEMORY_PROTECT
+            Live.Add(t);
+            WereLive.Add(t);
+        }
+        return 0;
+    }
+    [UnmanagedCallersOnly] static int Remove(nint target) { Removed.Add(target); Hooked.Remove(target); Live.Remove(target); return 0; }
+    static string Names(IEnumerable<nint> targets) => string.Join(",", targets.Select(t => t == Il2Cpp.Code ? "Update" : Il2Cpp.Methods.First(m => m.Value == t).Key).Order());
 
     static string Manifest(string name, string version = "1.0.0") =>
         $$"""{"name":"{{name}}","version_number":"{{version}}","description":"","website_url":"","dependencies":[]}""";
@@ -62,11 +75,25 @@ unsafe static class Check
     {
         _dir = dir;
         _mods = Path.Combine(dir, "mods");
-        Hooks.Api = new HostApi { Version = 2, CreateHook = &Create, EnableHook = &Enable, DisableHook = &Disable };
+        Hooks.Api = new HostApi { Version = 2, CreateHook = &Create, EnableHook = &Enable, RemoveHook = &Remove };
         Il2Cpp.Code = (nint)(delegate* unmanaged<int, int>)&Double;
         Environment.SetEnvironmentVariable("QCMP_LOG_DIR", Path.Combine(dir, "logs"));
         Log.Init(dir, "check");
+        Mods.UseContent = p => { _given = p; return true; };
         Mods.LoadEnabled(dir);
+    }
+
+    static ContentFiles.Pack _given = new();
+
+    /// <summary>Puts the pictures in the game as Content does, which dies at the one that QCMOD_TEST names ("all": after them).</summary>
+    static void PutIn()
+    {
+        var mode = Environment.GetEnvironmentVariable("QCMOD_TEST");
+        void At(string name) { if (name == mode) { Process.GetCurrentProcess().Kill(); Thread.Sleep(-1); } }
+        foreach (var (name, file) in _given.Textures) { Mods.Trying(file); At(name); }
+        Mods.Trying(null);
+        At("all");
+        Mods.Tried();
     }
 
     static int Child(string what)
@@ -94,6 +121,14 @@ unsafe static class Check
                     text = Page();
                     Console.WriteLine($"{button}: {Mods.Loaded.Count} loaded, {now.Count} files, A is {now.Textures.GetValueOrDefault("A")?.Length}, restart {text.Contains("Restart the game")}, taken {text.Contains("already replaces")}");
                 }
+                break;
+            case "put-in":
+                PutIn();
+                break;
+            case "put-in-two": // another copy of the game is at it
+                using (new FileStream(Path.Combine(_mods, ".loading"), FileMode.Create, FileAccess.Write, FileShare.None)) PutIn();
+                Console.WriteLine($"the other's marker is there: {File.Exists(Path.Combine(_mods, ".loading"))}");
+                File.Delete(Path.Combine(_mods, ".loading"));
                 break;
             case "locked":
                 var on = _items.First(i => i.label.StartsWith("[ON]"));
@@ -137,7 +172,8 @@ unsafe static class Check
         }
         Console.WriteLine(text);
         foreach (var i in _items) Console.WriteLine(i.label);
-        Console.WriteLine($"LOADED {string.Join(",", Mods.Loaded.Select(z => z.Name))} DISABLED {Disabled.Count}");
+        Console.WriteLine($"LOADED {string.Join(",", Mods.Loaded.Select(z => z.Name))} REMOVED {Removed.Count}");
+        Console.WriteLine($"HOOKS {Names(Live)} EVER {Names(WereLive)} STEPS {_steps}");
         return 0;
     }
 
@@ -244,7 +280,7 @@ unsafe static class Check
             ("files\\hello.txt", Text("hello")), ("files/a.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
         Run("enable-all");
         t = Run("frames").text;
-        Is(t.Contains("LOADED Test DISABLED 0"), "every API function (BOM manifest, backslash names): " + t.ReplaceLineEndings(" | "));
+        Is(t.Contains("LOADED Test REMOVED 0"), "every API function (BOM manifest, backslash names): " + t.ReplaceLineEndings(" | "));
         Is(Logs().Contains("[Test] testmod frame"), "frame callback");
         t = Run("talk").text;
         Is(t.Contains("to 1: 100, to 2: 99, first 5C000100") && Logs().Contains("sent 99 more") && !Logs().Contains("send is wrong"), "messages: to one, to all, no more than 100 a second: " + t.ReplaceLineEndings(" | "));
@@ -261,7 +297,7 @@ unsafe static class Check
         File.Delete(Path.Combine(_mods, "A-Test.zip"));
 
         t = Run("frames", "fail").text;
-        Is(t.Contains("it reported error 7") && t.Contains("LOADED  DISABLED 1"), "failed init: named, not loaded, its hook is off");
+        Is(t.Contains("it reported error 7") && t.Contains("LOADED  REMOVED 2"), "failed init: named, not loaded, its hooks are off");
         Zip("Hello2.zip", ("manifest.json", Text(Manifest("Zed"))), ("z.dll", original));
         Run("enable-all", "fail");
         var (code, _) = Run("list", "crash");
@@ -272,6 +308,20 @@ unsafe static class Check
         using (new FileStream(Path.Combine(_mods, ".loading"), FileMode.Create, FileAccess.Write, FileShare.None))
             Is(Run("list").text.Contains("another copy of the game") , "a marker held by a running game isn't a crash");
         File.Delete(Path.Combine(_mods, ".loading"));
+
+        // ---- hooks: all of a mod in one step, and none of one that fails
+        Fresh("hooks");
+        Zip("Test.zip", ("manifest.json", Text(Manifest("Test"))), ("a.dll", _dll), ("files/hello.txt", Text("hello")), ("files/a.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
+        Zip("ZSecond.zip", ("manifest.json", Text(Manifest("ZSecond"))), ("a.dll", _dll));
+        Run("enable-all");
+        t = Run("list").text;
+        Is(t.Contains("LOADED Test,ZSecond ") && t.Contains("HOOKS LateUpdate,Other,Update EVER LateUpdate,Other,Update STEPS 2"), "three hooks of two mods: one step each");
+        t = Run("frames").text;
+        Is(t.Contains("HOOKS LateUpdate,Later,Other,Update EVER") && t.Contains("STEPS 3"), "a hook made later is live at once");
+        t = Run("list", "fail").text;
+        Is(t.Contains("LOADED ZSecond ") && t.Contains("HOOKS Other EVER Other STEPS"), "a mod that fails: its hooks never go live, not with the next mod's either");
+        t = Run("list", "stuck").text;
+        Is(t.Contains("Test 1.0.0: couldn't be loaded") && t.Contains("LOADED ZSecond ") && t.Contains("HOOKS Other EVER"), "one of its hooks can't go live: that mod is off, the other one runs");
 
         Fresh("dlls");
         Zip("NoExport.zip", ("manifest.json", Text(Manifest("NoExport"))), ("a.dll", File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "version.dll"))));
@@ -334,6 +384,26 @@ unsafe static class Check
         Run("enable-all");
         t = Run("list").text;
         Is(t.Contains("LOADED Paint,Second ") && t.Contains("another mod already replaces A"), "two mods for the same picture: the first one counts, and the page says so");
+
+        // ---- one that takes the game down once its files are put in it
+        fresh("content-crash");
+        var marker = Path.Combine(_mods, ".loading");
+        Zip("Paint.zip", m, ("textures/A.png", Png(4, 4)));
+        Zip("Second.zip", ("manifest.json", Text(Manifest("Second"))), ("textures/B.png", Png(4, 4)), ("textures/C.png", Png(4, 4)));
+        Zip("Third.zip", ("manifest.json", Text(Manifest("Third"))), ("emotes/a.json", Text("""{"name":"Z"}""")));
+        Run("enable-all");
+        t = Run("put-in").text;
+        Is(t.Contains("LOADED Paint,Second,Third ") && !File.Exists(marker), "content that does no harm leaves no marker");
+        t = Run("put-in-two").text;
+        Is(t.Contains("the other's marker is there: True") && t.Contains("LOADED Paint,Second,Third "), "two copies of the game at once: the content still goes in: " + t.ReplaceLineEndings(" | "));
+        Is(Run("put-in", "C").code != 0 && File.Exists(marker), "a picture that crashes the game leaves the marker");
+        t = Run("list").text;
+        Is(t.Contains("Second 1.0.0 crashed the game") && !t.Contains("Paint 1.0.0 crashed") && t.Contains("[OFF] Second") && t.Contains("LOADED Paint,Third "), "next start: the mod it is from is off and named, the others load");
+        t = Run("enable-all").text;
+        Is(!t.Contains("crashed the game") && t.Contains("LOADED Paint,Third,Second ") && !File.Exists(marker), "it can be turned on again");
+        Is(Run("put-in", "all").code != 0 && File.Exists(marker), "a crash once all of them are in");
+        t = Run("list").text;
+        Is(t.Contains("Paint 1.0.0, Second 1.0.0 crashed the game") && t.Contains("LOADED Third "), "next start: all that brought something are off: " + t.ReplaceLineEndings(" | "));
         fresh("emotes");
         string bow = """{"name":"Bow","sound":"b.wav"}""";
         Zip("B.zip", ("manifest.json", Text(Manifest("B"))), ("emotes/b.json", Text(bow)), ("emotes/a.json", Text("""{"name":"Ask","with":"ask"}""")), ("emotes/b.wav", Wav(1, 1, 8000, 16, [0, 0x40])));
@@ -466,11 +536,13 @@ namespace Qcmp
 {
     internal static class Il2Cpp
     {
-        public static nint Code; // the "native code" of the one method there is
+        public static nint Code; // the "native code" of Update
         public static nint Class(string image, string ns, string name) => name == "Known" ? 0x100 : throw new InvalidOperationException("class not found");
-        public static nint Method(nint klass, string name, int argc) => name == "Update" ? 0x200 : throw new InvalidOperationException("method not found");
+        public const nint LateUpdate = 0x201;
+        public static readonly Dictionary<string, nint> Methods = new() { ["Update"] = 0x200, ["LateUpdate"] = LateUpdate, ["Other"] = 0x202, ["Later"] = 0x203 };
+        public static nint Method(nint klass, string name, int argc) => Methods.TryGetValue(name, out var m) ? m : throw new InvalidOperationException("method not found");
         public static int FieldOffset(nint klass, string name) => name == "_speed" ? 24 : throw new InvalidOperationException("field not found");
-        public static nint MethodPointer(nint method) => Code;
+        public static nint MethodPointer(nint method) => method == Methods["Update"] ? Code : method;
     }
     internal enum MsgType : byte { Event = 6 } // for Reliable.cs
     internal struct Vec3(float x, float y, float z) { public float X = x, Y = y, Z = z; }

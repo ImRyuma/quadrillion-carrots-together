@@ -22,8 +22,9 @@ internal static unsafe partial class Sync
         public byte Owner;
         public nint Handle;
         public Vec3 Target; public Quat TargetRot; public bool HasTarget; public float TargetAt;
-        public Vec3 SentPos; public Quat SentRot; public float SentAt = -10f; public byte SentFlags;
+        public Vec3 SentPos; public Quat SentRot; public float SentAt = -10f, MovedAt = -10f; public byte SentFlags;
         public bool Held, Hidden; // someone else's: in their hands; inside a robot
+        public float LostAt = -10f; // when someone else took it from us
     }
 
     private static readonly Dictionary<int, NetBox> NetBoxes = new();
@@ -34,7 +35,7 @@ internal static unsafe partial class Sync
     private const byte BoxHeld = 1, BoxInRobot = 2; // flags in the stream
     private static nint _boxTargetableOrig, _boxTargetValidOrig, _boxRobotPickupOrig, _boxStopCarrying;
     private static int _boxRigidbodyOff, _wsCarrotBoxesOff, _invCarriedBoxOff;
-    public static long BoxesSpawnedRemotely, BoxPosesApplied, BoxSalesBlocked;
+    public static long BoxesSpawnedRemotely, BoxPosesApplied, BoxPosesSent, BoxSalesBlocked;
 
     private static void InitBoxes()
     {
@@ -96,23 +97,7 @@ internal static unsafe partial class Sync
         Il2Cpp.Invoke(_rbSetKinematic, rb, (nint)(&v));
     }
 
-    private static int[] ByField(nint box)
-    {
-        var arr = Il2Cpp.Invoke(_boxGetByField, box);
-        if (arr == 0) return [];
-        long n = *(long*)(arr + 0x18);
-        var res = new int[n];
-        for (long i = 0; i < n; i++) res[i] = *(int*)(arr + 0x20 + i * 4);
-        return res;
-    }
-
-    private static nint IntArray(int[] values)
-    {
-        var newArray = (delegate* unmanaged<nint, nuint, nint>)Il2Cpp.Export("il2cpp_array_new");
-        var arr = newArray(Il2Cpp.Class("mscorlib", "System", "Int32"), (nuint)values.Length);
-        for (int i = 0; i < values.Length; i++) *(int*)(arr + 0x20 + i * 4) = values[i];
-        return arr;
-    }
+    private static int[] ByField(nint box) => Il2Cpp.IntArray(Il2Cpp.Invoke(_boxGetByField, box)) ?? [];
 
     private static void WriteInts(BinaryWriter w, int[] v) { w.Write((ushort)v.Length); foreach (var x in v) w.Write(x); }
     private static int[] ReadInts(BinaryReader r) { var v = new int[r.ReadUInt16()]; for (int i = 0; i < v.Length; i++) v[i] = r.ReadInt32(); return v; }
@@ -182,6 +167,7 @@ internal static unsafe partial class Sync
         byte me = MyId, flags = BoxFlags(box);
         var fields = ByField(box);
         Send(EvBoxOwner, w => { w.Write(id); w.Write(me); w.Write(amount); WriteInts(w, fields); w.Write(flags); });
+        nb.SentFlags = 255; // and where it is at once, as after any change: who had it before waits for that (TakeBackBoxes)
     }
 
     /// <summary>A box a player carries stays visible in their hands; one a robot carries is turned off.</summary>
@@ -279,6 +265,7 @@ internal static unsafe partial class Sync
             ScaleSale(before);
             float delta = (float)(LocalCoins() - before);
             if (delta != 0) Send(Ev.CoinsDelta, w => w.Write(delta));
+            _nextInvCheckMs = 0; // paid: the report without the carrots goes out together with that
         }
         catch (Exception e) { Log.Error("CompleteSale hook", e); }
         return ok;
@@ -328,7 +315,7 @@ internal static unsafe partial class Sync
                 var noMotion = stackalloc byte[256]; // an empty DropMotion?
                 new Span<byte>(noMotion, 256).Clear();
                 _applyingBox = true;
-                try { box = Il2Cpp.Invoke(_spawnBoxAt, world, (nint)(&p), (nint)(&q), (nint)(&amount), fields.Length > 0 ? IntArray(fields) : 0, (nint)noMotion); }
+                try { box = Il2Cpp.Invoke(_spawnBoxAt, world, (nint)(&p), (nint)(&q), (nint)(&amount), fields.Length > 0 ? Il2Cpp.NewIntArray(fields) : 0, (nint)noMotion); }
                 finally { _applyingBox = false; }
                 if (box == 0) { Log.Warn($"box {id:X}: spawn failed"); return true; }
                 var nb = Register(box, id, (byte)(id >> 24));
@@ -368,13 +355,14 @@ internal static unsafe partial class Sync
                     }
                     ReleaseFromHands(box);
                 }
+                if (owner != MyId && nb.Owner == MyId) nb.LostAt = Unity.RealTime;
                 nb.Owner = owner;
                 if (owner != MyId && Unity.Alive(box))
                 {
                     SetKinematic(box, true);
                     ApplyBoxFlags(nb, box, flags);
                     if (*(int*)(box + _boxAmountOff) != amount)
-                        Il2Cpp.Invoke(_boxSetCarrots, box, (nint)(&amount), fields.Length > 0 ? IntArray(fields) : 0);
+                        Il2Cpp.Invoke(_boxSetCarrots, box, (nint)(&amount), fields.Length > 0 ? Il2Cpp.NewIntArray(fields) : 0);
                 }
                 return true;
             }
@@ -409,6 +397,34 @@ internal static unsafe partial class Sync
         return false;
     }
 
+    /// <summary>Two players who grab a box at the same moment each hear of the other after their own grab. If one has let go
+    /// of it by then, each takes the other for the owner, and the box hangs in the air for everyone. A real owner sends
+    /// where it is at least once a second at first: from one who doesn't, whoever had it before takes it back. The lower
+    /// player id does so earlier, or the two would only swap it again.</summary>
+    private static void TakeBackBoxes()
+    {
+        float now = Unity.RealTime;
+        foreach (var nb in NetBoxes.Values)
+        {
+            if (nb.Owner == MyId || now - nb.LostAt > 5f) continue;
+            if (now - Math.Max(nb.LostAt, nb.TargetAt) < (MyId < nb.Owner ? 2.5f : 3.5f)) continue;
+            var box = Il2Cpp.Target(nb.Handle);
+            if (!Unity.Alive(box)) continue;
+            Log.Info($"box {nb.Id:X}: player {nb.Owner} took it but doesn't have it, taking it back");
+            ApplyBoxFlags(nb, box, 0);
+            TakeOver(nb, box);
+        }
+    }
+
+    /// <summary>Someone else's box is ours from now on, and falls to the ground here.</summary>
+    private static void TakeOver(NetBox nb, nint box)
+    {
+        nb.Owner = MyId;
+        nb.HasTarget = false;
+        SetKinematic(box, false);
+        ClaimBox(nb, box);
+    }
+
     // ---------------------------------------------------------------- pose stream
 
     private static float _nextBoxStream;
@@ -437,10 +453,13 @@ internal static unsafe partial class Sync
             if (mine)
             {
                 var p = Unity.GetPosition(t); var q = Unity.GetRotation(t);
-                bool moved = p.DistanceTo(nb.SentPos) > 0.01f || MathF.Abs(Dot(q, nb.SentRot)) < 0.9999f;
                 byte flags = BoxFlags(box);
-                if (!moved && flags == nb.SentFlags && now - nb.SentAt < 1f) continue;
+                if (Moved(p, q, nb.SentPos, nb.SentRot) || flags != nb.SentFlags) nb.MovedAt = now;
+                // One that lies still is sent again in case a packet got lost: every second at first, later every 5. A newcomer
+                // has the boxes where they were when the world was saved.
+                else if (now - nb.SentAt < (now - nb.MovedAt < 5f || now < _newcomerUntil ? 1f : 5f)) continue;
                 nb.SentPos = p; nb.SentRot = q; nb.SentAt = now; nb.SentFlags = flags;
+                BoxPosesSent++;
                 (outgoing ??= new()).Add((nb.Id, p, q, flags));
             }
             else
@@ -489,6 +508,8 @@ internal static unsafe partial class Sync
         }
     }
 
+    private static bool Moved(Vec3 p, Quat q, Vec3 sentPos, Quat sentRot) => p.DistanceTo(sentPos) > 0.01f || MathF.Abs(Dot(q, sentRot)) < 0.9999f;
+
     private static float Dot(Quat a, Quat b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W;
 
     private static Quat Nlerp(Quat a, Quat b, float t)
@@ -518,8 +539,10 @@ internal static unsafe partial class Sync
             w.WriteEndObject();
         }
         w.WriteEndArray();
+        w.WriteNumber("boxes_hidden", WorldBoxes().Count(b => !Flag(_goActiveSelf, Unity.ComponentGameObject(b))));
         w.WriteNumber("boxes_spawned_remotely", BoxesSpawnedRemotely);
         w.WriteNumber("box_poses_applied", BoxPosesApplied);
+        w.WriteNumber("box_poses_sent", BoxPosesSent);
         w.WriteNumber("box_sales_blocked", BoxSalesBlocked);
     }
 
@@ -530,17 +553,26 @@ internal static unsafe partial class Sync
             case "spawn_box":
             {
                 // {"cmd":"spawn_box","pos":[x,y,z],"amount":10}: through the game's own spawn (as a full inventory does).
+                // "fields":{"35":4} instead of the amount: carrots of these fields.
                 var world = Il2Cpp.Invoke(_gameGetWorld, 0);
                 var p = req.GetProperty("pos").ReadVec();
                 var q = new Quat(0, 0, 0, 1);
                 int amount = req.TryGetProperty("amount", out var a) ? a.GetInt32() : 10;
-                var box = Il2Cpp.Invoke(Il2Cpp.Method(_worldServiceClass, "SpawnCarrotBox", 4), world, (nint)(&p), (nint)(&q), (nint)(&amount), 0);
+                nint fields = 0;
+                if (req.TryGetProperty("fields", out var of))
+                {
+                    var counts = Il2Cpp.IntArray(Il2Cpp.Invoke(_cargoByField, world))!; // one for every field
+                    Array.Clear(counts);
+                    foreach (var f in of.EnumerateObject()) counts[int.Parse(f.Name)] = f.Value.GetInt32();
+                    (amount, fields) = (counts.Sum(), Il2Cpp.NewIntArray(counts));
+                }
+                var box = Il2Cpp.Invoke(Il2Cpp.Method(_worldServiceClass, "SpawnCarrotBox", 4), world, (nint)(&p), (nint)(&q), (nint)(&amount), fields);
                 w.WriteNumber("id", box != 0 && BoxByPtr.TryGetValue(box, out var nb) ? nb.Id : -1);
                 return true;
             }
             case "box":
             {
-                // {"cmd":"box","id":N,"action":"carry|drop|robot|despawn|sell"}
+                // {"cmd":"box","id":N,"action":"carry|drop|robot|despawn|sell"}; "animate":false: carried at once
                 int id = req.GetProperty("id").GetInt32();
                 if (!NetBoxes.TryGetValue(id, out var nb)) { w.WriteString("error", $"no box {id}"); return false; }
                 var box = Il2Cpp.Target(nb.Handle);
@@ -549,8 +581,8 @@ internal static unsafe partial class Sync
                 {
                     case "carry":
                     {
-                        byte yes = 1;
-                        var ok = Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(Il2Cpp.Method(_inventoryClass, "TryCarryBox", 2), inv, box, (nint)(&yes)));
+                        byte animate = req.TryGetProperty("animate", out var an) && !an.GetBoolean() ? (byte)0 : (byte)1;
+                        var ok = Il2Cpp.UnboxValue<byte>(Il2Cpp.Invoke(Il2Cpp.Method(_inventoryClass, "TryCarryBox", 2), inv, box, (nint)(&animate)));
                         w.WriteBoolean("carried", ok != 0);
                         break;
                     }
