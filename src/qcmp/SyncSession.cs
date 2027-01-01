@@ -7,7 +7,6 @@ internal static unsafe partial class Sync
     public static void Detach()
     {
         Emotes.Stop(); // while the inventory still counts as this session's
-        if (_playersChanged) SavePlayers();
         if (_net != null) { _net.OnEvent = null; _net.OnReconnected = null; }
         _resync = false;
         _net = null;
@@ -22,6 +21,7 @@ internal static unsafe partial class Sync
         _awaitingFile.Clear();
         _haveWorld.Clear();
         _joinPlayerIds.Clear();
+        ForgetDeeds();
         try { if (!WorldBusy()) ReleaseAll(); }
         catch (Exception e) { Log.Error("letting go of what the others ran", e); }
     }
