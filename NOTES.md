@@ -32,8 +32,18 @@ is game-derived and stays out of the repository.
 - Expansion (Expansion.cs): rafts, bridges, targets and wild exploding carrots are one-way changes, sent once by save id.
   A wild carrot that wakes is told too (whom it runs at, from where); each game runs the chase, that player's game says when it goes off.
 - Boss (Boss.cs): the host runs it (same position trick, another target every 8 s); clients follow phase, pose, animation
-  and health, and send their hits. Health stays in the game's own units: hits are divided by 1.5^(players-1), so the save
+  and health, and send their hits. Health stays in the game's own units: hits are divided by 1.5^(players-1) (players: the host's boss_players at most), so the save
   and the health bar need no change. Carrots knocked out have no save id, so they exist only in the hitter's game.
+  A client's boss has the phase of a fight but not the coroutine the game runs it with. Who leaves
+  gets both sorted by the game itself: out of a jump to the ground (`BossShockwaveAttack.dth`), then on its way home (`drg`),
+  from where `Update` starts a new fight if the player is near. Left in Fighting without one it stands still for good.
+- Lever for lost carrots (Lever.cs): `WorldService.ReplantLostCarrots` plants what lies around, then the cargo of boxes and
+  robots, then what is missing (`Pulled` - sold - pending sales - `GetCarrotCargoByField` - lying), then dead mandragoras. The
+  others' carrots are added to that cargo. A carrot that is planted again can't be told by the carrot check, so the host drops
+  everyone (`HostWorldChanged`) and they load the world again; the revision of what they had is raised, so that copy counts.
+- Sales take half a second (`WorldService.BeginSale` to `CompleteSale`). A save has those under way in `PendingSales`, and
+  `RecoverPendingSales` ends them while a world loads: paid, and added to the field's sold carrots. A joiner empties that list, as
+  it gets the end of the host's sales as events (Join.cs).
 - Drones: the game ships no `DroneSwarm` (not in the scene, not in loaded assets; only a `Robot_Drone` CollectorDrone prefab), so there is nothing to sync.
 
 

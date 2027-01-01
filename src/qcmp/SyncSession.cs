@@ -7,21 +7,17 @@ internal static unsafe partial class Sync
     public static void Detach()
     {
         Emotes.Stop(); // while the inventory still counts as this session's
-        if (_playersChanged) SavePlayers();
         if (_net != null) { _net.OnEvent = null; _net.OnReconnected = null; }
         _resync = false;
         _net = null;
+        WriteLocalInv(); // the game may be closing
         _join = JoinState.Idle;
         _incoming = null;
         _buffered.Clear();
         _continueAtFrame = 0;
         JoinStatus = "idle";
         WorldBytesReceived = 0;
-        _joinRequests.Clear();
-        _awaitingCapture.Clear();
-        _awaitingFile.Clear();
-        _haveWorld.Clear();
-        _joinPlayerIds.Clear();
+        ForgetDeeds();
         try { if (!WorldBusy()) ReleaseAll(); }
         catch (Exception e) { Log.Error("letting go of what the others ran", e); }
     }
@@ -53,6 +49,8 @@ internal static unsafe partial class Sync
         foreach (var nb in NetBoxes.Values)
         {
             var box = Il2Cpp.Target(nb.Handle);
+            // In the hands of a robot in the other game: here no robot has it, so it would stay out of sight for good.
+            ApplyBoxFlags(nb, box, 0);
             if (Unity.Alive(box) && *(byte*)(box + _boxCarriedOff) == 0) SetKinematic(box, false);
             Il2Cpp.Free(nb.Handle);
         }
@@ -80,11 +78,7 @@ internal static unsafe partial class Sync
         {
             if (nb.Owner == MyId || !gone(nb.Owner)) continue;
             var box = Il2Cpp.Target(nb.Handle);
-            if (!Unity.Alive(box)) continue;
-            nb.Owner = MyId;
-            nb.HasTarget = false;
-            SetKinematic(box, false);
-            ClaimBox(nb, box);
+            if (Unity.Alive(box)) TakeOver(nb, box);
         }
         ReleasePropellers(gone);
     }

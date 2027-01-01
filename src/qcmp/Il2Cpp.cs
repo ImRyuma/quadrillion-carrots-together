@@ -107,15 +107,11 @@ internal static unsafe class Il2Cpp
     }
 
     /// <summary>Elements of a System.Collections.Generic.List of reference types.</summary>
-    public static List<nint> ListItems(nint list)
-    {
-        if (list == 0) return [];
-        var items = *(nint*)(list + 0x10);
-        int size = *(int*)(list + 0x18);
-        var result = new List<nint>(size);
-        for (int i = 0; i < size; i++) result.Add(*(nint*)(items + 0x20 + i * 8));
-        return result;
-    }
+    public static List<nint> ListItems(nint list) => [.. ListSpan(list)];
+
+    /// <summary>The same in place, without a copy: only while nothing changes the list.</summary>
+    public static ReadOnlySpan<nint> ListSpan(nint list) =>
+        list == 0 ? default : new((void*)(*(nint*)(list + 0x10) + 0x20), *(int*)(list + 0x18));
 
     /// <summary>Elements of a reference-type array.</summary>
     public static List<nint> ArrayItems(nint arr)
@@ -125,6 +121,21 @@ internal static unsafe class Il2Cpp
         var list = new List<nint>((int)n);
         for (long i = 0; i < n; i++) list.Add(*(nint*)(arr + 0x20 + i * 8));
         return list;
+    }
+
+    /// <summary>
+    /// Elements of an array that nothing but us has, such as what a search of Unity's found. The garbage collector doesn't
+    /// see a list of ours, and may drop the managed object of a Transform, a renderer, a picture... in the middle of a loop
+    /// (not one of the game's own components: Unity holds those). This holds the array until the loop is over.
+    /// </summary>
+    public static IEnumerable<nint> HeldItems(nint arr)
+    {
+        return Items(arr == 0 ? 0 : Pin(arr)); // now, not when the loop starts
+        static IEnumerable<nint> Items(nint handle)
+        {
+            try { foreach (var item in ArrayItems(Target(handle))) yield return item; }
+            finally { Free(handle); }
+        }
     }
 
     /// <summary>Elements of an int[] (null array → null).</summary>
@@ -315,7 +326,10 @@ internal static unsafe class Il2Cpp
     public static ReadOnlySpan<char> Chars(nint str) => new((char*)(str + 0x14), *(int*)(str + 0x10));
 
     // Unity 6 IL2CPP: GC handles are pointer-sized (Il2CppGCHandle).
-    /// <summary>Stores a reference in an object's field, telling the garbage collector.</summary>
+    /// <summary>
+    /// Stores a reference in an object's field, telling the garbage collector: it works a bit at a time, and frees what is
+    /// only used by a field that it looked at before. Clearing one, with a plain 0, needs no telling.
+    /// </summary>
     public static void SetRef(nint obj, int offset, nint value) =>
         ((delegate* unmanaged<nint, nint, nint, void>)Proc("il2cpp_gc_wbarrier_set_field"))(obj, obj + offset, value);
 

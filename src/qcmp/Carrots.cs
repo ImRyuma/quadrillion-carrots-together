@@ -157,14 +157,11 @@ internal static unsafe partial class Sync
     /// the chunk of the last one found: carrots dug one after another mostly come from the same place.</summary>
     private static (nint chunk, int index) FindCarrot(nint manager, int pid)
     {
-        var list = *(nint*)(manager + _cmbChunkListOff);
-        if (list == 0) return (0, -1);
-        var items = *(nint*)(list + 0x10); // as Il2Cpp.ListItems, without the copy
-        int size = *(int*)(list + 0x18);
-        for (int n = 0; n < size; n++)
+        var chunks = Il2Cpp.ListSpan(*(nint*)(manager + _cmbChunkListOff));
+        for (int n = 0; n < chunks.Length; n++)
         {
-            int c = (_lastChunkFound + n) % size;
-            var chunk = *(nint*)(items + 0x20 + c * 8);
+            int c = (_lastChunkFound + n) % chunks.Length;
+            var chunk = chunks[c];
             var (ptr, len) = NativeIntList(chunk, _chunkPersistentIdOff);
             int index = new ReadOnlySpan<int>((void*)ptr, len).IndexOf(pid);
             if (index < 0) continue;
@@ -172,6 +169,14 @@ internal static unsafe partial class Sync
             return (chunk, index);
         }
         return (0, -1);
+    }
+
+    /// <summary>Takes a carrot off the ground, as if it had never been there. The last one of the chunk moves to its place.</summary>
+    private static void RemoveFromChunk(nint chunk, int index)
+    {
+        Il2Cpp.Invoke(_removeAt, chunk, (nint)(&index));
+        *(byte*)(chunk + _chunkRenderDirtyOff) = 1;
+        *(byte*)(chunk + _chunkSaveDirtyOff) = 1;
     }
 
     /// <summary>NativeList&lt;int&gt; field: pointer to UnsafeList&lt;int&gt; { int* Ptr; int Length; ... }.</summary>
@@ -278,14 +283,16 @@ internal static unsafe partial class Sync
                 if (before >= 0 && inv != 0 && LocalCarrotCount() > before)
                     SetStatInt(*(nint*)(inv + _invCarrotsOff), before);
                 CarrotsDroppedApplied++;
-                return; // RemoveCarrotAt ran SaveDugUpCarrot itself
+                if (IsCollected(manager, pid)) return; // RemoveCarrotAt ran SaveDugUpCarrot itself
+                // Now and then the game doesn't dig it up. For the one who did it is out of the ground, so here too.
+                (chunk, index) = FindCarrot(manager, pid);
+                Log.Info($"carrot {pid}: not knocked out here, {(chunk != 0 ? "still in the ground" : "in no chunk any more")}");
             }
-            Il2Cpp.Invoke(_removeAt, chunk, (nint)(&index));
-            *(byte*)(chunk + _chunkRenderDirtyOff) = 1;
-            *(byte*)(chunk + _chunkSaveDirtyOff) = 1;
+            if (chunk != 0) RemoveFromChunk(chunk, index);
             CarrotsRemovedRemotely++;
         }
         else CarrotsNotFound++;
+        if (how == DugDropped) NotLaunched.Add((managerName, pid));
         Il2Cpp.Invoke(_saveDugUpCarrot, manager, (nint)(&pid), (nint)(&fieldId));
     }
 
@@ -295,6 +302,29 @@ internal static unsafe partial class Sync
         float up = 2f, torque = 1f, damage = 1000f;
         foreach (var m in Managers())
             Il2Cpp.Invoke(_digUpInRadius, m, (nint)(&pos), (nint)(&radius), (nint)(&impulse), (nint)(&up), (nint)(&torque), tool, (nint)(&damage));
+    }
+
+    /// <summary>Test helper: the planted carrot nearest to a point (index -1: none within reach).</summary>
+    private static (nint manager, nint chunk, int index) NearestPlanted(Vec3 at, float reach)
+    {
+        (nint, nint, int) best = (0, 0, -1);
+        foreach (var m in Managers())
+            foreach (var chunk in Il2Cpp.ListItems(*(nint*)(m + _cmbChunkListOff)))
+            {
+                if (*(byte*)(chunk + _chunkLooseOnlyOff) != 0) continue;
+                var (ids, len) = NativeIntList(chunk, _chunkPersistentIdOff);
+                var qp = *(nint*)(chunk + _chunkQueryPosOff);
+                if (qp == 0) continue;
+                var pts = (float*)*(nint*)qp;
+                for (int i = 0; i < len; i++)
+                {
+                    float dx = pts[i * 3] - at.X, dz = pts[i * 3 + 2] - at.Z;
+                    float d = MathF.Sqrt(dx * dx + dz * dz);
+                    // Distance first: IsCollected is a managed call, too slow for every carrot in the world.
+                    if (d < reach && !IsCollected(m, ((int*)ids)[i])) { reach = d; best = (m, chunk, i); }
+                }
+            }
+        return best;
     }
 
     /// <summary>

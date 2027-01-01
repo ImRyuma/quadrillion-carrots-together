@@ -10,10 +10,16 @@ namespace Qcmp;
 ///   - The host keeps every client's inventory in a sidecar next to its world save,
 ///     Game/qcmp-players-&lt;RunId&gt;.json (RunId is the game's own id for a run, so a New Game starts clean).
 ///   - After the world file, the host sends the client its stored inventory (InvAssign). The client also keeps
-///     its own copy (qcmp-inventory/&lt;RunId&gt;.json in its save folder) so its progress survives the host quitting
-///     before it saved; whichever copy has the higher revision wins. A player new to this world starts empty.
-///   - While playing, the client reports every change to the host (InvReport, not relayed to other clients),
-///     which writes the sidecar straight away.
+///     its own copy (qcmp-inventory/&lt;RunId&gt;.json in its save folder), in case the host's is lost or too old:
+///     if its own has the higher revision, it gets the most of both. A player new to this world starts empty.
+///   - While playing, the client reports every change to the host (InvReport, not relayed to other clients).
+///   - An inventory goes with one state of the world: the key is spent and the gate is open, or neither. The reports
+///     come in one line with the events, so the host's copy fits its running world, and it is written together with
+///     the world save. While that world runs on, the host's copy counts, not the client's newer one: the client may
+///     have done things that never arrived. After a crash the host loads an older world: what a player used up since
+///     then is there again, and what they picked up since then they keep (it's in the world again, too).
+///   - A sale takes the carrots out of the bag half a second before it pays. Until then they are reported as still in it,
+///     or they would be gone without coins if the connection broke in between.
 /// </summary>
 internal static unsafe partial class Sync
 {
@@ -26,10 +32,33 @@ internal static unsafe partial class Sync
         public int Carrots, Mandragoras, Ultimate, Keys;
         public int[] ByField = [];
         public List<Gift> Gifts = []; // carrots on their way to or from another player (EmoteNode.cs)
+        public bool InWorld; // host: reported since the world that runs here was loaded, so it fits that world
 
         public bool SameAs(PlayerInv o) => Carrots == o.Carrots && Mandragoras == o.Mandragoras && Ultimate == o.Ultimate
             && Keys == o.Keys && ByField.AsSpan().SequenceEqual(o.ByField)
             && Gifts.Count == o.Gifts.Count && Gifts.Zip(o.Gifts).All(p => p.First.SameAs(p.Second));
+
+        /// <summary>This copy, with whatever the other has more of.</summary>
+        public PlayerInv WithMoreOf(PlayerInv o) => Combine(o, Math.Max);
+
+        /// <summary>This copy, with whatever the other has besides.</summary>
+        public PlayerInv WithAllOf(PlayerInv o) => Combine(o, (a, b) => a + b);
+
+        private PlayerInv Combine(PlayerInv o, Func<int, int, int> of)
+        {
+            var fields = new int[Math.Max(ByField.Length, o.ByField.Length)];
+            for (int f = 0; f < fields.Length; f++) fields[f] = of(ByField.ElementAtOrDefault(f), o.ByField.ElementAtOrDefault(f));
+            return new PlayerInv
+            {
+                Rev = Math.Max(Rev, o.Rev), Name = Name, ByField = fields, Gifts = Gifts,
+                Carrots = fields.Sum() + of(Carrots - ByField.Sum(), o.Carrots - o.ByField.Sum()), // and those of no field
+                Mandragoras = of(Mandragoras, o.Mandragoras), Ultimate = of(Ultimate, o.Ultimate), Keys = of(Keys, o.Keys),
+            };
+        }
+
+        /// <summary>Makes this copy newer than the player's own. That one counts up by one per change from the last one it was
+        /// given: the time in ms is always ahead of that.</summary>
+        public void Outrank() => Rev = Math.Max(Rev + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
         public void Write(BinaryWriter w)
         {
@@ -81,15 +110,15 @@ internal static unsafe partial class Sync
     }
 
     private static nint _invCapture, _invRestore, _worldSaveClass;
-    private static int _isCarrotsOff, _isByFieldOff, _isMandragorasOff, _isUltimateOff, _isKeysOff, _isMoneyOff, _runIdOff;
+    private static int _isCarrotsOff, _isByFieldOff, _isMandragorasOff, _isUltimateOff, _isKeysOff, _isMoneyOff, _runIdOff, _statisticsOff, _playSecondsOff;
 
     // host
     private static string _runId = "";
     private static readonly Dictionary<string, PlayerInv> _players = new();      // player id -> inventory
-    private static string _playersRunId = "";                                    // the run _players and the gifts belong to
-    private static List<Gift> _savedGifts = [];                                  // the host's own, as in its last saved world
-    private static bool _ownGiftsKnown;                                          // ... and taken over since the world was loaded
-    private static readonly Dictionary<byte, string> _joinPlayerIds = new();     // net id -> player id (from WorldRequest)
+    private static string _playersRunId = "";                                    // the run _players and the gifts belong to; "" until they are read
+    private static readonly List<Saved> _saves = [];                             // what went with the last world saves, newest first
+    private static double _loadedAt = double.NaN;                                // Saved.At of the save this world was loaded from
+
     public static long InvReportsStored;
 
     // client
@@ -99,7 +128,7 @@ internal static unsafe partial class Sync
     private static bool _assigned, _invApplied;
     private static PlayerInv? _lastSent;
     private static long _invRev, _nextInvCheckMs;
-    public static string InvSource = "none";  // where the client's inventory came from: local | host | fresh
+    public static string InvSource = "none";  // where the client's inventory came from: local | host | both | fresh
 
     private static void InitPlayers()
     {
@@ -113,8 +142,15 @@ internal static unsafe partial class Sync
         _isUltimateOff = Il2Cpp.FieldOffset(isave, "UltimatePoints");
         _isKeysOff = Il2Cpp.FieldOffset(isave, "Keys");
         _isMoneyOff = Il2Cpp.FieldOffset(isave, "Money");
+        _wsSalesOff = Il2Cpp.FieldOffset(_worldServiceClass, "_pendingSales");
+        _wsFieldsOff = Il2Cpp.FieldOffset(_worldServiceClass, "<Fields>k__BackingField");
+        var sale = Il2Cpp.Class(asm, ns, "PendingSaleSave");
+        _saleAmountOff = Il2Cpp.FieldOffset(sale, "Amount");
+        _saleFieldsOff = Il2Cpp.FieldOffset(sale, "Fields");
         _worldSaveClass = Il2Cpp.Class(asm, ns, "WorldSave");
         _runIdOff = Il2Cpp.FieldOffset(_worldSaveClass, "RunId");
+        _statisticsOff = Il2Cpp.FieldOffset(_worldSaveClass, "Statistics");
+        _playSecondsOff = Il2Cpp.FieldOffset(Il2Cpp.Class(asm, ns, "StatisticsSave"), "TotalPlaySeconds");
     }
 
     private static bool NotRelayed(byte[] payload) => payload.Length > 0 && (payload[0] == EvInvReport || payload[0] == (byte)Ev.WorldRequest || payload[0] == (byte)EvElevatorCall
@@ -136,8 +172,27 @@ internal static unsafe partial class Sync
             Carrots = *(int*)(s + _isCarrotsOff), Mandragoras = *(int*)(s + _isMandragorasOff),
             Ultimate = *(int*)(s + _isUltimateOff), Keys = *(int*)(s + _isKeysOff),
             ByField = Il2Cpp.IntArray(*(nint*)(s + _isByFieldOff)) ?? [],
-            Gifts = _net is { IsHost: false } ? [.. Emotes.Node.Gifts] : [], // the host's own are in _savedGifts
+            Gifts = _net is { IsHost: false } ? [.. Emotes.Node.Gifts] : [], // the host's own are in Saved.Gifts
         };
+    }
+
+    private static int _wsSalesOff, _wsFieldsOff, _saleAmountOff, _saleFieldsOff;
+
+    /// <summary>Client: the inventory for the host's copy, with the carrots that are being sold but not paid yet.</summary>
+    private static PlayerInv? CaptureWithSales()
+    {
+        var p = CaptureInv();
+        var world = Il2Cpp.Invoke(_gameGetWorld, 0);
+        if (p == null || world == 0 || DictEntries(*(nint*)(world + _wsSalesOff)) is not { Count: > 0 } sales) return p;
+        var fields = Il2Cpp.ListItems(*(nint*)(world + _wsFieldsOff)).Select(SaveId).ToList(); // in the order of ByField
+        var selling = new PlayerInv { ByField = new int[fields.Count] };
+        foreach (var (_, sale) in sales)
+        {
+            selling.Carrots += *(int*)(sale + _saleAmountOff);
+            foreach (var (id, n) in DictEntries(*(nint*)(sale + _saleFieldsOff))) // string -> int: the lower half of n
+                if (fields.IndexOf(Il2Cpp.ReadString(id) ?? "") is >= 0 and var f) selling.ByField[f] += (int)n;
+        }
+        return p.WithAllOf(selling);
     }
 
     /// <summary>Puts this player's own stuff into the game's inventory, keeping the shared wallet as it is.</summary>
@@ -153,7 +208,7 @@ internal static unsafe partial class Sync
         *(int*)(s + _isMandragorasOff) = p.Mandragoras;
         *(int*)(s + _isUltimateOff) = p.Ultimate;
         *(int*)(s + _isKeysOff) = p.Keys;
-        *(nint*)(s + _isByFieldOff) = Il2Cpp.NewIntArray(byField);
+        Il2Cpp.SetRef(s, _isByFieldOff, Il2Cpp.NewIntArray(byField));
         var was = _applyingRemote;
         _applyingRemote = true; // Restore must not look like local coin activity
         try { Il2Cpp.Invoke(_invRestore, inv, s); }
@@ -163,22 +218,45 @@ internal static unsafe partial class Sync
 
     // ---------------------------------------------------------------- run id (both sides)
 
-    /// <summary>Called for every world capture (save). Remembers the run id and, on the host, loads its sidecar.</summary>
+    /// <summary>How long a saved world has been played: tells the saves of a run apart.</summary>
+    private static double PlaySeconds(nint worldSave)
+    {
+        var stats = worldSave == 0 ? 0 : *(nint*)(worldSave + _statisticsOff);
+        return stats == 0 ? double.NaN : *(double*)(stats + _playSecondsOff);
+    }
+
+    /// <summary>A world is being loaded. What the others had in the last one doesn't go with it, also when it's the
+    /// same run: they may have played on after it was saved.</summary>
+    private static void OnWorldLoading(nint worldSave)
+    {
+        _playersRunId = "";
+        _players.Clear();
+        _saves.Clear();
+        _loadedAt = PlaySeconds(worldSave);
+        if (worldSave == 0) return; // a new world: which one is known once it is saved
+        _runId = RunIdOf(worldSave);
+        if (_net is not { IsHost: false }) LoadPlayers();
+    }
+
+    private static string RunIdOf(nint worldSave) => new Guid(new ReadOnlySpan<byte>((void*)(worldSave + _runIdOff), 16)).ToString("N");
+
+    /// <summary>Called for every world capture (save). Remembers the run id and, on the host, keeps what the others have
+    /// together with the save.</summary>
     private static void OnWorldCaptured(nint worldSave)
     {
         if (worldSave == 0) return;
-        var id = new Guid(new ReadOnlySpan<byte>((void*)(worldSave + _runIdOff), 16)).ToString("N");
+        var id = RunIdOf(worldSave);
         if (id != _runId) Log.Info($"players: world run id {id}");
         _runId = id;
-        // After hosting too: what came back when the session ended is in this save.
-        if (_net == null ? !_ownGiftsKnown || _playersRunId != id : !_net.IsHost) return;
-        // Also when hosting starts in a world that was saved before: its inventories haven't been read yet.
+        // While playing alone too: what the others have goes with this save as well.
+        if (_net is { IsHost: false }) return;
         if (_playersRunId != id) LoadPlayers();
-        if (!_ownGiftsKnown) Emotes.Node.Gifts = [.. _savedGifts];
-        _ownGiftsKnown = true;
-        var gifts = Emotes.Node.Gifts;
-        if (gifts.Count == _savedGifts.Count && gifts.Zip(_savedGifts).All(p => p.First.SameAs(p.Second))) return;
-        _savedGifts = [.. gifts]; // the save being made has the carrots that go with these
+        _saves.Insert(0, new Saved
+        {
+            At = PlaySeconds(worldSave), Players = new(_players), Gifts = [.. Emotes.Node.Gifts],
+            Deals = Emotes.Node.Deals.Select(d => d.Copy()).ToList(),
+        });
+        if (_saves.Count > KeptSaves) _saves.RemoveAt(KeptSaves);
         SavePlayers();
     }
 
@@ -186,24 +264,68 @@ internal static unsafe partial class Sync
 
     private static string PlayersPath => Path.Combine(Path.GetDirectoryName(Mod.WorldSavePath)!, $"qcmp-players-{_runId}.json");
 
+    /// <summary>The sidecar is written when the world is captured, the world itself a little later: if the game goes down in
+    /// between, or that write fails, it's the save before that is loaded again.</summary>
+    private const int KeptSaves = 3;
+
+    /// <summary>What goes with one save of the world: the others' inventories, and the gifts on their way.</summary>
+    private sealed class Saved
+    {
+        public double At; // PlaySeconds of that save; NaN: not known (a file of 1.0.2 or older)
+        public Dictionary<string, PlayerInv> Players = new();
+        public List<Gift> Gifts = []; // the host's own
+        public List<Deal> Deals = [];
+
+        public void WriteJson(Utf8JsonWriter w)
+        {
+            if (!double.IsNaN(At)) w.WriteNumber("play_seconds", At);
+            w.WriteStartObject("players");
+            foreach (var (id, p) in Players)
+            {
+                w.WriteStartObject(id);
+                p.WriteJson(w);
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+            WriteGifts(w, "host_gifts", Gifts);
+            if (Deals.Count == 0) return;
+            w.WriteStartArray("deals");
+            foreach (var d in Deals) d.WriteJson(w);
+            w.WriteEndArray();
+        }
+
+        public static Saved FromJson(JsonElement e)
+        {
+            var s = new Saved { At = e.TryGetProperty("play_seconds", out var at) ? at.GetDouble() : double.NaN, Gifts = Gift.ListFrom(e, "host_gifts") };
+            foreach (var p in e.GetProperty("players").EnumerateObject()) s.Players[p.Name] = PlayerInv.FromJson(p.Value);
+            if (e.TryGetProperty("deals", out var deals)) s.Deals = deals.EnumerateArray().Select(Deal.FromJson).ToList();
+            return s;
+        }
+    }
+
     private static void LoadPlayers()
     {
         // Reports that came in before we knew the run. Those of another run stay out of this one.
         var pending = _playersRunId.Length == 0 ? new Dictionary<string, PlayerInv>(_players) : new();
         _playersRunId = _runId;
         _players.Clear();
-        _savedGifts = [];
+        _saves.Clear();
+        Emotes.Node.Gifts = [];
         Emotes.Node.Deals = [];
         try
         {
             if (File.Exists(PlayersPath))
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(PlayersPath));
-                foreach (var e in doc.RootElement.GetProperty("players").EnumerateObject())
-                    _players[e.Name] = PlayerInv.FromJson(e.Value);
-                _savedGifts = Gift.ListFrom(doc.RootElement, "host_gifts");
-                if (doc.RootElement.TryGetProperty("deals", out var deals)) Emotes.Node.Deals = deals.EnumerateArray().Select(Deal.FromJson).ToList();
-                Log.Info($"players: loaded {_players.Count} inventories from {PlayersPath}");
+                var all = new List<Saved> { Saved.FromJson(doc.RootElement) };
+                if (doc.RootElement.TryGetProperty("before", out var before)) all.AddRange(before.EnumerateArray().Select(Saved.FromJson));
+                var fits = all.Find(s => s.At == _loadedAt);
+                var use = fits ?? all[0]; // an older mod hosted this world, or a backup was put back: the last that is known
+                foreach (var (id, p) in use.Players) _players[id] = p;
+                Emotes.Node.Gifts = [.. use.Gifts];
+                Emotes.Node.Deals = use.Deals.Select(d => d.Copy()).ToList();
+                if (fits != null) _saves.Add(fits);
+                Log.Info($"players: loaded {_players.Count} inventories from {PlayersPath}, " + (fits != null ? "saved with this world" : "not saved with this world"));
             }
         }
         catch (Exception e)
@@ -213,24 +335,13 @@ internal static unsafe partial class Sync
         }
         foreach (var (k, v) in pending)
             if (!_players.TryGetValue(k, out var old) || v.Rev >= old.Rev) _players[k] = v;
-        if (pending.Count > 0) SavePlayers();
     }
 
-    private static bool _playersChanged;
-    private static long _nextPlayersSaveMs;
-
-    /// <summary>Host: the players' reports go to disk together, once a second at most.</summary>
-    private static void PlayersTick()
-    {
-        if (!_playersChanged || NowMs < _nextPlayersSaveMs) return;
-        _nextPlayersSaveMs = NowMs + 1000;
-        SavePlayers();
-    }
-
+    /// <summary>Only ever what goes with a saved world. Newer reports wait for the next save: without it, they would come
+    /// back in a world where none of it happened.</summary>
     private static void SavePlayers()
     {
-        _playersChanged = false;
-        if (_runId.Length == 0 || _playersRunId != _runId) return; // written once the run is known (first save capture)
+        if (_saves[0] is { Players.Count: 0, Gifts.Count: 0, Deals.Count: 0 } && !File.Exists(PlayersPath)) return; // nobody else was ever here
         try
         {
             var ms = new MemoryStream();
@@ -238,16 +349,10 @@ internal static unsafe partial class Sync
             {
                 w.WriteStartObject();
                 w.WriteString("run_id", _runId);
-                w.WriteStartObject("players");
-                foreach (var (id, p) in _players) { w.WriteStartObject(id); p.WriteJson(w); w.WriteEndObject(); }
-                w.WriteEndObject();
-                WriteGifts(w, "host_gifts", _savedGifts);
-                if (Emotes.Node.Deals.Count > 0)
-                {
-                    w.WriteStartArray("deals");
-                    foreach (var d in Emotes.Node.Deals) d.WriteJson(w);
-                    w.WriteEndArray();
-                }
+                _saves[0].WriteJson(w); // where 1.0.2 and older look, too
+                w.WriteStartArray("before");
+                foreach (var s in _saves.Skip(1)) { w.WriteStartObject(); s.WriteJson(w); w.WriteEndObject(); }
+                w.WriteEndArray();
                 w.WriteEndObject();
             }
             var tmp = PlayersPath + ".tmp";
@@ -265,30 +370,39 @@ internal static unsafe partial class Sync
         w.WriteEndArray();
     }
 
+    /// <summary>Host: what this player has, as far as it was told.</summary>
+    private static PlayerInv? InvOf(Peer peer) => peer.PlayerId is { } id ? _players.GetValueOrDefault(id) : null;
+
     /// <summary>Host: after a client's world went out, tell it which run this is and what it owned here.</summary>
-    private static void SendInventoryAssignment(byte peer)
+    private static void SendInventoryAssignment(Peer peer)
     {
-        _joinPlayerIds.TryGetValue(peer, out var pid);
-        PlayerInv? stored = pid != null && _players.TryGetValue(pid, out var p) ? p : null;
-        _net!.SendEventTo(peer, Packet((Ev)EvInvAssign, w =>
+        var stored = InvOf(peer);
+        // This world only went on since the player's last report: that's what they get. If the world was loaded since then,
+        // the client's own copy may be newer than the world: it decides, by the higher revision.
+        if (stored is { InWorld: true }) stored.Outrank();
+        _net!.SendEventTo(peer.Id, Packet((Ev)EvInvAssign, w =>
         {
             w.Write(_runId);
             w.Write(stored != null);
             stored?.Write(w);
         }));
-        Log.Info($"players: assigned {(stored == null ? "a fresh inventory" : $"stored inventory rev {stored.Rev}")} to player {peer} ({pid ?? "no id"})");
+        Log.Info($"players: assigned {(stored == null ? "a fresh inventory" : $"stored inventory rev {stored.Rev}{(stored.InWorld ? "" : ", or its own if that is newer")}")} to player {peer.Id} ({peer.PlayerId ?? "no id"})");
     }
 
     private static void OnInvReport(byte origin, BinaryReader r)
     {
         if (!_net!.IsHost) return;
         r.ReadString(); // its id again: what counts is the one it joined with, or it could write over someone else's
-        if (!_joinPlayerIds.TryGetValue(origin, out var pid)) return;
+        if (!_net.Peers.TryGetValue(origin, out var peer) || peer.PlayerId is not { } pid) return;
         var inv = PlayerInv.Read(r);
         if (_players.TryGetValue(pid, out var old) && old.Rev > inv.Rev) return;
+        inv.InWorld = true;
         _players[pid] = inv;
         InvReportsStored++;
-        _playersChanged = true;
+        if (old is { InWorld: true } || _saves.Count == 0) return;
+        // The first one says what the player came with, before doing anything here: that goes with the saves so far, too.
+        foreach (var s in _saves) s.Players[pid] = inv;
+        SavePlayers();
     }
 
     // ---------------------------------------------------------------- client
@@ -320,6 +434,7 @@ internal static unsafe partial class Sync
 
     private static PlayerInv? LoadLocalInv(string runId)
     {
+        WriteLocalInv();
         try
         {
             var path = LocalInvPath(runId);
@@ -330,24 +445,41 @@ internal static unsafe partial class Sync
         catch (Exception e) { Log.Error("players: reading the local inventory", e); return null; }
     }
 
+    private sealed record LocalInv(string Path, byte[] Json);
+    private static LocalInv? _unwrittenInv; // the newest copy, until it's on disk
+    private static readonly object _localInvGate = new();
+
+    /// <summary>The file is written on another thread, at once: a write takes 1 to 20 ms, and while harvesting there are
+    /// four a second.</summary>
     private static void SaveLocalInv(PlayerInv p)
     {
-        try
+        var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
         {
-            var path = LocalInvPath(_assignedRunId);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var ms = new MemoryStream();
-            using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
-            {
-                w.WriteStartObject();
-                w.WriteString("run_id", _assignedRunId);
-                p.WriteJson(w);
-                w.WriteEndObject();
-            }
-            File.WriteAllBytes(path + ".tmp", ms.ToArray());
-            File.Move(path + ".tmp", path, overwrite: true);
+            w.WriteStartObject();
+            w.WriteString("run_id", _assignedRunId);
+            p.WriteJson(w);
+            w.WriteEndObject();
         }
-        catch (Exception e) { Log.Error("players: writing the local inventory", e); }
+        // One still waiting has its writer on the way, who takes the newest.
+        if (Interlocked.Exchange(ref _unwrittenInv, new(LocalInvPath(_assignedRunId), ms.ToArray())) == null)
+            ThreadPool.QueueUserWorkItem(_ => WriteLocalInv());
+    }
+
+    /// <summary>Any thread: when it returns, the newest copy is on disk. On a slow disk the ones in between are left out.</summary>
+    private static void WriteLocalInv()
+    {
+        lock (_localInvGate)
+        {
+            if (Interlocked.Exchange(ref _unwrittenInv, null) is not { } inv) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(inv.Path)!);
+                File.WriteAllBytes(inv.Path + ".tmp", inv.Json);
+                File.Move(inv.Path + ".tmp", inv.Path, overwrite: true);
+            }
+            catch (Exception e) { Log.Error("players: writing the local inventory", e); }
+        }
     }
 
     private static void OnInvAssign(BinaryReader r)
@@ -373,9 +505,11 @@ internal static unsafe partial class Sync
         if (!_assigned) { Log.Warn("players: the host sent no inventory assignment; keeping the world's inventory"); return; }
         var local = _assignedRunId.Length > 0 ? LoadLocalInv(_assignedRunId) : null;
         PlayerInv chosen;
-        if (local != null && (_assignedInv == null || local.Rev >= _assignedInv.Rev)) { chosen = local; InvSource = "local"; }
-        else if (_assignedInv != null) { chosen = _assignedInv; InvSource = "host"; }
-        else { chosen = new PlayerInv(); InvSource = "fresh"; }
+        if (_assignedInv == null) (chosen, InvSource) = local != null ? (local, "local") : (new PlayerInv(), "fresh");
+        else if (local == null || local.Rev <= _assignedInv.Rev) (chosen, InvSource) = (_assignedInv, "host");
+        // The host loaded an older world: what this player used up since then is there again (a key, and its gate is closed),
+        // and what they picked up since then stays theirs. Gifts are as in that world.
+        else (chosen, InvSource) = (_assignedInv.WithMoreOf(local), "both");
         if (!ApplyInv(chosen)) { Log.Warn("players: no inventory to apply to"); return; }
         Emotes.Node.Gifts = [.. chosen.Gifts];
         _invRev = chosen.Rev;
@@ -394,7 +528,7 @@ internal static unsafe partial class Sync
         if (!_invApplied || !inGameplay || NowMs < _nextInvCheckMs) return;
         _nextInvCheckMs = NowMs + 250;
         if (WorldBusy()) return;
-        var cur = CaptureInv();
+        var cur = CaptureWithSales();
         if (cur == null || (_lastSent != null && cur.SameAs(_lastSent))) return;
         StoreInventory(cur);
     }
@@ -414,7 +548,7 @@ internal static unsafe partial class Sync
     private static nint _invCollectCarrot, _invRemoveCarrots, _invCanCollect;
 
     /// <summary>This player's own inventory is in the game, and it's known which gifts go with it.</summary>
-    public static bool InventoryReady() => _net != null && (_net.IsHost ? _ownGiftsKnown : _invApplied && _join == JoinState.Idle && !_resync) && Mod.InGameplay
+    public static bool InventoryReady() => _net != null && (_net.IsHost ? _playersRunId.Length > 0 : _invApplied && _join == JoinState.Idle && !_resync) && Mod.InGameplay
         && _loadingDepth == 0 && !WorldBusy() && Inventory() != 0;
 
     public static string PlayerKey => _net!.IsHost ? "" : PlayerId;
@@ -423,10 +557,10 @@ internal static unsafe partial class Sync
     /// its world save (OnWorldCaptured).</summary>
     public static void CommitInventory()
     {
-        if (_net is { IsHost: false } && CaptureInv() is { } cur) StoreInventory(cur);
+        if (_net is not { IsHost: false } || CaptureWithSales() is not { } cur) return;
+        StoreInventory(cur);
+        WriteLocalInv(); // on disk before the others hear of the gift
     }
-
-    public static void SaveDeals() => SavePlayers();
 
     public static bool HasRoom()
     {
@@ -519,6 +653,7 @@ internal static unsafe partial class Sync
             w.WriteString("player_id", PlayerId);
             w.WriteString("source", InvSource);
             w.WriteNumber("local_rev", _invRev);
+            w.WriteNumber("selling", (CaptureWithSales()?.Carrots ?? 0) - (cur?.Carrots ?? 0));
         }
         w.WriteEndObject();
     }
@@ -562,6 +697,7 @@ internal static unsafe partial class Sync
                 {
                     p.Carrots = c.GetInt32();
                     // Keep the per-field breakdown consistent: put the difference on the first field.
+                    if (p.Carrots == 0) Array.Clear(p.ByField);
                     if (p.ByField.Length > 0) p.ByField[0] = Math.Max(0, p.ByField[0] + p.Carrots - p.ByField.Sum());
                 }
                 if (req.TryGetProperty("keys", out var k)) p.Keys = k.GetInt32();
