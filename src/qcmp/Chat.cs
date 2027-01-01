@@ -75,14 +75,16 @@ internal static unsafe class Chat
         Revision++;
     }
 
-    /// <summary>One line of plain text: no control characters, at most MaxLength characters.</summary>
+    /// <summary>One line of plain text: no control characters, line breaks or marks that turn the direction of what follows,
+    /// at most MaxLength characters.</summary>
     public static string Clean(string s)
     {
         var sb = new StringBuilder(Math.Min(s.Length, MaxLength));
         foreach (var ch in s)
         {
             if (sb.Length >= MaxLength) break;
-            sb.Append(char.IsControl(ch) ? ' ' : ch);
+            if (ch is '\u200E' or '\u200F' or '\u061C' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069')) continue;
+            sb.Append(char.IsControl(ch) || ch is '\u2028' or '\u2029' ? ' ' : ch);
         }
         return sb.ToString().Trim();
     }
@@ -140,24 +142,32 @@ internal static unsafe class Chat
     public static bool IsOpen => _open && !_field;
     public static string Draft => _draft;
 
-    // The Multiplayer panel's address box uses the same typing: the game's input is off while it's open, Enter
-    // hands the text to FieldDone, Esc cancels.
+    // The Multiplayer panel's boxes for an address and for a password use the same typing: the game's input is off while
+    // one is open, Enter hands the text to FieldDone, Esc cancels.
+    public enum Box { Address, Password }
     public static bool FieldOpen => _open && _field;
+    /// <summary>Which box is open, or was the last one.</summary>
+    public static Box Field { get; private set; }
+    public static bool Typing(Box box) => FieldOpen && Field == box;
     public static volatile string? FieldDone;
     private static volatile bool _field, _fieldFresh;
-    private const int FieldMax = 64;
+    public const int FieldMax = 64;
 
-    public static void OpenField(string initial)
+    public static void OpenField(Box box, string initial)
     {
         if (_open) Close();
+        Field = box;
         _draft = initial.Length <= FieldMax ? initial : "";
         _field = true;
-        _fieldFresh = _draft.Length > 0; // the remembered address: typing replaces it, as if it were selected
+        _fieldFresh = _draft.Length > 0; // what was there before: typing replaces it, as if it were selected
         _open = true;
         Revision++;
     }
 
-    private static bool FieldChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or ':' or '-' or '[' or ']';
+    /// <summary>A friend can type any password the host may have. The host's own is written to qcmp.ini, where # and ; can start
+    /// a comment.</summary>
+    private static bool FieldChar(char c) => Field == Box.Password ? !char.IsControl(c) && (c is not ('#' or ';') || Session.Net is { IsHost: false })
+        : char.IsAsciiLetterOrDigit(c) || c is '.' or ':' or '-' or '[' or ']';
 
     private static volatile bool _open, _canOpen, _walking; // _walking: also without a session
     private static string _draft = "";
@@ -171,14 +181,20 @@ internal static unsafe class Chat
     /// <summary>Every frame, main thread: hooks the window once, keeps the game's input off while typing.</summary>
     public static void Tick(bool panelOpen)
     {
-        if (_broken) return;
+        if (_broken)
+        {
+            // Broken while typing (in the window's messages): nobody else would give the game its keyboard and mouse back.
+            try { if (_devicesOff) SetGameInput(true); }
+            catch (Exception e) { Log.Error("chat: game input", e); }
+            return;
+        }
         try
         {
             if (_hwnd == 0) Hook();
             WatchPlayers();
             SendPending();
             var net = Session.Net;
-            bool inWorld = net != null && Mod.InGameplay && !panelOpen;
+            bool inWorld = net != null && Mod.InGameplay && !panelOpen && !Menu.ChatBroken; // no typing, no wheel that nobody can see
             bool free = inWorld && net!.Connected && (CursorLocked() || Emotes.WheelOpen);
             _canOpen = free && Tweaks.ChatOn;
             Emotes.SetFree(free && !_open);
@@ -254,7 +270,7 @@ internal static unsafe class Chat
     // ---------------------------------------------------------------- the game window's messages
 
     private const int GWLP_WNDPROC = -4;
-    private const uint WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_CHAR = 0x102, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
+    private const uint WM_KILLFOCUS = 0x08, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_CHAR = 0x102, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
     private const int VK_RETURN = 0x0D, VK_ESCAPE = 0x1B;
 
     [DllImport("user32.dll")] private static extern bool EnumWindows(delegate* unmanaged<nint, nint, int> cb, nint lParam);
@@ -315,6 +331,7 @@ internal static unsafe class Chat
     /// <summary>True when the message is ours (the game doesn't see it).</summary>
     private static bool Handle(uint msg, int key)
     {
+        if (msg == WM_KILLFOCUS) { Emotes.LostFocus(); _closeOnKeyUp = 0; return false; }
         if (!_open)
         {
             if (_closeOnKeyUp != 0 && msg == WM_KEYUP && key == _closeOnKeyUp) { _closeOnKeyUp = 0; return true; }
@@ -353,7 +370,8 @@ internal static unsafe class Chat
     /// <summary>The emote wheel closed with this key: the game's input stays off until it's up again.</summary>
     public static void SwallowUntilUp(int key) => _closeOnKeyUp = key;
 
-    public static void KeyForTest(int key) { Handle(WM_KEYDOWN, key); Handle(WM_KEYUP, key); }
+    /// <summary>away: the player switches to another window with the key still down.</summary>
+    public static void KeyForTest(int key, bool away = false) { Handle(WM_KEYDOWN, key); Handle(away ? WM_KILLFOCUS : WM_KEYUP, key); }
 
     /// <summary>Test hooks: a typed character, and Enter, as the window would send them.</summary>
     public static void TypeForTest(char c) => Handle(WM_CHAR, c);

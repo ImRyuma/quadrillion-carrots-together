@@ -40,15 +40,24 @@ def test_objectives(keep: bool = False) -> bool:
             same(f"objective {condition} by the {tag}")
         # A real gate, opened by the client with a key: the objective is done for the host too.
         c.call("add_key")
-        gate = next(g for g in c.call("list", kind="gate")["items"] if not g["unlocked"])
-        for x, z in ((0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)):  # it only opens from the side of a zone that is open
-            if x or z:
-                c.call("teleport", pos=[gate["pos"][0] + x, gate["pos"][1] + 1, gate["pos"][2] + z])
-                time.sleep(0.5)
-            c.call("interact", kind="gate", id=gate["id"])
-            if next(g for g in c.call("list", kind="gate")["items"] if g["id"] == gate["id"])["unlocked"]:
-                break
-        _log(f"gate {gate['id']} opened from {x}, {z}, client: {get(c)['steps']}")
+        me = c.call("state")["player"]["pos"]
+
+        def opened(gate) -> bool:
+            for x, z in ((0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)):  # it only opens from the side of a zone that is open
+                if x or z:
+                    c.call("teleport", pos=[gate["pos"][0] + x, gate["pos"][1] + 1, gate["pos"][2] + z])
+                    time.sleep(0.5)
+                c.call("interact", kind="gate", id=gate["id"])
+                if next(g for g in c.call("list", kind="gate")["items"] if g["id"] == gate["id"])["unlocked"]:
+                    _log(f"gate {gate['id']} opened from {x}, {z}, client: {get(c)['steps']}")
+                    return True
+            return False
+
+        # Many gates lie between two zones that are both closed: those near the start don't.
+        gates = sorted((g for g in c.call("list", kind="gate")["items"] if not g["unlocked"]), key=lambda g: _dist(g["pos"], me))
+        if not any(opened(g) for g in gates[:6]):
+            _log("FAIL: none of the six nearest gates opens")
+            ok = False
         same("a gate opened by the client")
         if get(h)["steps"].get("unlock-gate") != 1:
             _log("FAIL: opening a gate didn't count")
@@ -189,6 +198,7 @@ def test_trio(keep: bool = False) -> bool:
         time.sleep(2)
         h.call("mp_host_ip")
         tests._new_game(h, "host")
+        tests._stand_up("host", None, h)  # a friend who joins stands: for them that objective is done
         for tag, ctl in list(zip(tags, ctls))[1:]:
             ctl.call("mp_join_ip", address="127.0.0.1")
             ctl.wait_for(lambda s: (s.get("net") or {}).get("join", {}).get("status") == "joined" and tests._in_gameplay(s), f"{tag} joined", timeout=120)
@@ -206,8 +216,12 @@ def test_trio(keep: bool = False) -> bool:
             others = [p for p in players if p[1] is not who]
 
             i, at = spawns[n * 3]["id"], spawns[n * 3]["pos"]
-            who.call("teleport", pos=[at[0] + 5, at[1] + 1.5, at[2]])
-            check(until(lambda: i in _creatures(who), 15), f"{tag} finds mandragora {i[-6:]}")
+            for x, z in ((5, 0), (-5, 0), (0, 5), (0, -5)):  # it only comes up for a player in its field, and may lie at the edge
+                who.call("teleport", pos=[at[0] + x, at[1] + 1.5, at[2] + z])
+                time.sleep(2)  # one that is still there from before goes, if this isn't in its field
+                if until(lambda: i in _creatures(who), 6):
+                    break
+            check(i in _creatures(who), f"{tag} finds mandragora {i[-6:]}")
             for x, z in ((95, 0), (-95, 0), (0, 95), (0, -95)):  # near it, not in its field: their games don't bring it up themselves
                 for far in (True, False):
                     for _, ctl in others:
@@ -219,6 +233,8 @@ def test_trio(keep: bool = False) -> bool:
             scares = lambda: [ctl.call("entities", timeout_ms=15000)["screamers_shown"] for ctl in ctls]
             had = scares()
             who.call("creature", id=i, action="hit", damage=1, lethal=False)
+            for _, ctl in others:  # past 100 m the game lets go of it, and it may run away from them
+                ctl.call("teleport", pos=[at[0] + x * 0.6, at[1] + 20, at[2] + z * 0.6])
             same = {t: 0 for t, _ in others}
             for _ in range(6):
                 time.sleep(0.6)
@@ -231,6 +247,22 @@ def test_trio(keep: bool = False) -> bool:
             got = [b - a for a, b in zip(had, scares())]
             on = who.call("entities", timeout_ms=15000)["screamer_on"]
             check(got == [int(on and ctl is who) for ctl in ctls], f"the jump scare is for the {tag} alone: {got} (the game has it turned {'on' if on else 'off'})")
+
+            if who is not h:  # the host runs it, wherever it is itself
+                i, at = spawns[n * 3 + 1]["id"], spawns[n * 3 + 1]["pos"]
+                t, away = next(p for p in others if p[1] is not h)
+                far = next(s["pos"] for s in spawns if _dist(s["pos"], at) > 200)
+                away.call("teleport", pos=[far[0], far[1] + 1.5, far[2]])
+                for x, z in ((5, 0), (-5, 0), (0, 5), (0, -5)):  # it only comes up for a player in its field, and may lie at the edge
+                    who.call("teleport", pos=[at[0] + x, at[1] + 1.5, at[2] + z])
+                    apart, up = until(lambda: i in _creatures(who) and i not in _creatures(away), 8), 0
+                    if apart:
+                        break
+                for _ in range(10 if apart else 0):
+                    who.call("creature", id=i, action="hit", damage=0.1, lethal=False)
+                    time.sleep(0.1)
+                    up += i in _creatures(away)
+                check(apart and not up, f"a mandragora hit by the {tag} doesn't come up for the {t}, who is far away: {up} of 10 times")
 
             i, at = wild[n * 5]
             who.call("teleport", pos=[at[0] + 14, at[1] + 2, at[2]])
@@ -299,8 +331,14 @@ def test_boss(keep: bool = False) -> bool:
         home, full = b["home"], b["max_health"]
         if abs(b["scale"] - 1.5) > 0.001:
             fail(f"two players should make its health x1.5, not x{b['scale']}")
-        if [round(s, 4) for s in b["scales"]] != [1, 1.5, 2.25, 3.375, 5.0625]:
-            fail(f"health for 1 to 5 players: {b['scales']}")
+        for limit in (5, 1, 17):  # the host's boss_players; with 17 it never stops
+            h.call("tweaks", set={"boss_players": limit})
+            want = [1.5 ** (min(n, limit) - 1) for n in range(1, 8)]
+            scales = h.call("boss")["scales"]
+            if any(abs(s - w) > 0.001 for s, w in zip(scales, want, strict=True)):
+                fail(f"boss_players {limit}: health for 1 to 7 players: {scales}")
+            if not tests._wait(lambda: all(abs(ctl.call("boss")["scale"] - want[1]) < 0.001 for ctl in (h, c)), interval=0.2):
+                fail(f"boss_players {limit}: the two in the game have x{h.call('boss')['scale']} and x{c.call('boss')['scale']}")
         h.call("teleport", pos=[home[0] + 14, home[1] + 2, home[2]])
         c.call("teleport", pos=[home[0] - 14, home[1] + 2, home[2]])
         time.sleep(1.5)
@@ -427,8 +465,22 @@ def test_bossjoin(keep: bool = False) -> bool:
         time.sleep(1.5)
         h.call("boss_wake")
         cp, c = tests._begin_client()
-        c.wait_for(lambda s: tests._in_gameplay(s) and s["net"]["join"]["status"] == "joined", "client joined", timeout=180)
+        loading, early = 0, 0  # looks at the host while the client is connected but not in the world yet
+
+        def in_world(s):
+            nonlocal loading, early
+            scale = h.call("boss")["scale"]
+            others = [p for p in h.call("state")["net"]["peers"] if p["id"] != 0]
+            if others and not any(p["in_game"] for p in others):
+                loading += 1
+                early += scale != 1
+            return tests._in_gameplay(s) and s["net"]["join"]["status"] == "joined"
+
+        c.wait_for(in_world, "client joined", timeout=180)
         joined = c.call("boss")
+        _log(f"while the client was loading: {loading} looks, {early} with more health")
+        if early:
+            fail("a player who isn't in the world yet makes the boss tougher")
         tests._stand_up("client", cp, c)
         c.call("teleport", pos=[home[0] - 14, home[1] + 2, home[2]])
         time.sleep(6)

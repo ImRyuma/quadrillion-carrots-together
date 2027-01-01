@@ -8,8 +8,8 @@ import time
 import qc
 import winshot
 from tests import (HOST_CTRL, CLIENT_CTRL, SHARED_ENV, _begin_client, _carrots, _carrots_converge, _check, _converge, _dist,
-                   _in_gameplay, _log, _new_game, _start_client, _start_host, _to_menu, _wait, _world, start_pair)
-from tests_movers import _boxes, _robots
+                   _in_gameplay, _inv, _log, _new_game, _start_client, _start_host, _to_menu, _wait, _world, start_pair)
+from tests_movers import _boxes, _flight, _robots
 
 
 def _joined(s) -> bool:
@@ -20,9 +20,71 @@ def _dug(ctl) -> int:
     return sum(m["collected"] for m in ctl.call("carrots")["managers"])
 
 
+def _bag(inv: dict) -> dict:
+    """The carrots in an inventory: how many of which field."""
+    return {f: n for f, n in enumerate(inv.get("carrots_by_field", [])) if n}
+
+
+def _pulled(ctl) -> dict:
+    return {f["id"]: f["pulled"] for f in _world(ctl)["fields"] if f["pulled"]}
+
+
+def _blast_into_bag(ctl, spots) -> list:
+    """Blasts carrots out of the ground, at one spot after the other, until the player's first tool takes some of them into
+    the bag. Returns where that was."""
+    for spot in spots:
+        at = ctl.call("pull_drop", pos=spot, radius=3, timeout_ms=30000).get("at")  # a carrot: as high as the ground is there
+        had = _inv(ctl)["carrots"]
+        if at and ctl.call("dig", pos=at, radius=2.5, tool=0).get("ok") and _wait(lambda: _inv(ctl)["carrots"] > had, 3):
+            return at
+    raise RuntimeError("no blasted carrots in the bag")
+
+
+def _lever(h, c) -> bool:
+    """The lever for lost carrots: it plants what lies around and what is lost, but nothing that the friend carries, who gets
+    the changed world. Both are in the host's world, and nothing is dug in it."""
+    ok = True
+    x, y, z = h.call("state")["player"]["pos"]
+    loose = c.call("pull_drop", pos=[x, y, z], radius=10, count=3, timeout_ms=30000)["at"]  # nobody picks these up
+    mine = _blast_into_bag(c, [[x, y, z - 6], [x - 6, y, z], [x - 6, y, z - 6]])
+    theirs = _blast_into_bag(h, [[x + 6, y, z], [x, y, z + 6], [x + 6, y, z + 6]])
+    time.sleep(8)  # the rest lands
+    kept, lost = _bag(_inv(c)), _bag(_inv(h))
+    h.call("set_inv", carrots=0)
+    pid = _inv(c)["player_id"]
+    ok &= _check(bool(_wait(lambda: _bag(h.call("players")["players"].get(pid, {})) == kept)), f"the host knows what the friend carries: {kept}")
+    out = sum(_pulled(h).values())
+    lying = _flight(h, loose)["lying"]
+    ok &= _check(not _bag(_inv(h)) and out > sum(kept.values()) and lying > 0, f"{out} carrots are out of the ground: some lie there, the host lost {lost}")
+
+    ok &= _check(c.call("lever")["back"] == 0 and sum(_pulled(h).values()) == out, "nothing happens when the friend pulls the lever")
+    before = c.call("state")["net"]["reconnects"]
+    back = h.call("lever")["back"]
+    ok &= _check(back == out - sum(kept.values()), f"the lever plants all but the friend's: {back} of {out}")
+    ok &= _check(_pulled(h) == kept, f"only what the friend carries is out of the ground: {_pulled(h)}")
+    ok &= _check(bool(_wait(lambda: not _joined(c.call("state")), 15, 0.1)), "the friend leaves the old world")
+    ok &= _check(h.call("lever")["back"] == 0, "pulled again while the friend is away: those carrots aren't planted either")
+
+    c.wait_for(lambda s: s["net"]["reconnects"] > before and _joined(s), "the friend in the changed world", timeout=180)
+    ok &= _check(bool(_wait(lambda: _bag(_inv(c)) == kept, 5)), f"the friend still has the same carrots: {_bag(_inv(c))}")
+    time.sleep(25)  # two carrot checks: what is planted again must stay in the ground
+    ok &= _check(_pulled(h) == kept and _pulled(c) == kept, f"still so in both games: {_pulled(h)} and {_pulled(c)}")
+    for at in (loose, mine, theirs):
+        a, b = _flight(h, at), _flight(c, at)
+        same = all(a[k] == b[k] for k in ("in_ground", "ground_hash", "lying"))
+        ok &= _check(same and a["lying"] == 0, f"the same carrots in the ground, none lying: {a['in_ground']} and {b['in_ground']}")
+    ok &= _carrots_converge(h, c, "after the lever")
+    was = c.call("state")["net"]["reconnects"]
+    ok &= _check(h.call("lever")["back"] == 0, "nothing left to plant")
+    time.sleep(3)
+    s = c.call("state")
+    return ok & _check(_joined(s) and s["net"]["reconnects"] == was, "then nobody has to load the world again")
+
+
 def test_worlds(keep: bool = False) -> bool:
-    """A friend who starts a world of its own while waiting for the host's, and a host who starts another world while a
-    friend plays: nothing from the wrong world reaches the host's save, and both end up in the host's world."""
+    """A friend who starts a world of its own while waiting for the host's, a host who starts another world while a friend
+    plays, and one who changes it with the lever for lost carrots: nothing from the wrong world reaches the host's save, and
+    both end up in the host's world."""
     ok = True
     qc.kill_all()
     time.sleep(1)
@@ -65,6 +127,9 @@ def test_worlds(keep: bool = False) -> bool:
         ok &= _carrots_converge(h, c, "in the new world")
         c.call("earn", amount=7)
         ok &= _converge(h, c, lambda w: w.get("coins"), "coins in the new world")
+
+        # 3. The host changes that world with the lever for lost carrots.
+        ok &= _lever(h, c)
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False
@@ -113,8 +178,40 @@ def test_race(keep: bool = False) -> bool:
     return bool(ok)
 
 
+def _take_over(hp, h, cp) -> bool:
+    """The client left four carrots and two keys behind: the host takes them over in the Multiplayer screen, and the client
+    starts with nothing when it is back."""
+    from tests import _inv, _kill_proc, _mp
+    take = "Take over an absent player's things"
+
+    def buttons() -> list[str]:
+        return _mp(h).get("panel_buttons") or []
+
+    had = _inv(h)
+    winshot.key(winshot.main_window(hp.pid), 0x1B)  # Escape: the pause menu
+    ok = _check(bool(_wait(lambda: take in buttons())), f"what the client had is on offer ({buttons()})")
+    h.call("mp_button", label=take)  # opens the screen: the list is only there while that is
+    ok &= _check(bool(_wait(lambda: _mp(h).get("panel_open"))), "the screen opens")
+    h.call("mp_press", label=take)
+    line = _wait(lambda: next((b for b in buttons() if "Carrots: 4, Keys: 2" in b), None))
+    ok &= _check(bool(line), f"the list says what there is ({buttons()})")
+    time.sleep(1)
+    winshot.capture_png(winshot.main_window(hp.pid), str(qc.RUNS / "host" / "absent.png"))
+    h.call("mp_press", label=line)
+    i = _inv(h)
+    of35 = lambda inv: dict(enumerate(inv["carrots_by_field"])).get(35, 0)  # empty until the first carrot
+    ok &= _check((i["carrots"], i["keys"]) == (had["carrots"] + 4, had["keys"] + 2) and of35(i) == of35(had) + 4,
+                 f"the host has them (carrots {had['carrots']} -> {i['carrots']}, keys {had['keys']} -> {i['keys']})")
+    ok &= _check(bool(_wait(lambda: _mp(h).get("panel_open") and not {take, line} & set(buttons()))), f"nothing is left to take over ({buttons()})")
+    _kill_proc(cp)
+    i = _inv(_start_client()[1])  # its own file still has everything: the host's empty copy counts
+    return ok & _check(i["source"] == "host" and i["carrots"] == 0 and i["keys"] == 0,
+                       f"the client is back with nothing (source={i['source']} carrots={i['carrots']} keys={i['keys']})")
+
+
 def test_handover(keep: bool = False) -> bool:
-    """Boxes and robots in the hands of a player who goes away, and a robot lifted by two at once."""
+    """Boxes and robots in the hands of a player who goes away, what that player had, and a robot lifted by two at once."""
+    from tests import _inv, _mp
     ok = True
     try:
         hp, h = _start_host(fresh=True)
@@ -159,6 +256,11 @@ def test_handover(keep: bool = False) -> bool:
         at = c.call("state")["player"]["pos"]
         bid = c.call("spawn_box", pos=[at[0] + 2, at[1] + 1.5, at[2] + 2], amount=9)["id"]
         ok &= _check(bool(_wait(lambda: bid in _boxes(h), 5)), f"the client's box {bid:#x} is there for the host")
+        c.call("collect", field=35, amount=4)
+        c.call("add_key", amount=2)
+        pid = _inv(c)["player_id"]
+        ok &= _check(bool(_wait(lambda: (p := h.call("players")["players"].get(pid)) and (p["carrots"], p["keys"]) == (4, 2), 5)), "the host knows what the client has")
+        ok &= _check(not any("absent" in b for b in _mp(h).get("panel_buttons") or []), "nobody is absent")
         c.call("tune", auto_join=False)
         _to_menu(c, "client")
         c.call("mp_leave")
@@ -170,11 +272,16 @@ def test_handover(keep: bool = False) -> bool:
         h.call("teleport", pos=[b[0] + 1.5, b[1] + 0.5, b[2]])
         time.sleep(1)
         ok &= _check(h.call("box", id=bid, action="carry").get("carried") is True, "the host can lift it")
-        h.call("teleport", pos=[p[0] + 4, p[1] + 1, p[2] + 4])
-        time.sleep(1)
-        h.call("box", id=bid, action="drop")
+        for x, z in ((4, 4), (-4, 4), (4, -4), (-4, -4)):  # there isn't room for a box everywhere
+            h.call("teleport", pos=[p[0] + x, p[1] + 1, p[2] + z])
+            time.sleep(1)
+            if h.call("box", id=bid, action="drop").get("dropped"):
+                break
         time.sleep(1)
         ok &= _check(h.call("box", id=bid, action="sell").get("sold") is True, "and sell it")
+
+        # 3. What the client had in its pockets.
+        ok &= _take_over(hp, h, cp)
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False
@@ -217,14 +324,36 @@ def test_alone(keep: bool = False) -> bool:
         time.sleep(1)
         h.call("robot_call", id=rid, method="Interact")
         ok &= _check(bool(_wait(lambda: _robots(c)[1]["robots_puppeted"] > 0, 15)), "the client follows the host's robot")
+        # The client loads that world a few times more. The host's robot works all the while, which must not touch the
+        # client's before the save is in it. The moment for that is short: once is often not enough to see it.
+        log = max((qc.RUNS / "client").glob("qcmp*.log"), key=lambda p: p.stat().st_mtime)
+        early = []
+        for _ in range(4):
+            seen = log.stat().st_size
+            c.call("tune", auto_join=False)
+            _to_menu(c, "client")
+            c.call("tune", auto_join=True)
+            c.wait_for(_joined, "client in the host's world again", timeout=180)
+            lines = log.read_bytes()[seen:].decode(errors="replace").splitlines()
+            start, end = (next(i for i, l in enumerate(lines) if what in l) for what in ("join: pressed Continue", "join: world loaded"))
+            early += [l for l in lines[start:end] if "now follows" in l]
+        ok &= _check(not early, f"no robot follows the host's before the world is loaded: {early}")
+        ok &= _check(bool(_wait(lambda: _robots(c)[1]["robots_puppeted"] > 0, 15)), "but it does afterwards")
+        # Without work that robot stands at its waiting place by now. A new one has to walk there first.
+        rid = next(r for r in free if r["id"] != rid and r["type"] != 2)["id"]
+        h.call("robot_call", id=rid, method="Interact")
+        ok &= _check(bool(_wait(lambda: _robots(c)[1]["robots_puppeted"] > 1, 15)), "and so does the next one")
         bid = h.call("spawn_box", pos=[me[0] + 2, me[1] + 1.5, me[2] + 2], amount=9)["id"]
         ok &= _check(bool(_wait(lambda: bid in _boxes(c), 5)), "the host's box is there for the client")
+        took = h.call("box", id=bid, action="robot")
+        ok &= _check(bool(_wait(lambda: _boxes(c).get(bid, {}).get("hidden"), 5, 0.1)), f"the host's robot takes it, out of sight for the client: {took}")
         c.call("mp_leave")
         time.sleep(1)
         e = _robots(c)[1]
         ok &= _check(e["robots_puppeted"] == 0 and not e["net_boxes"], "after leaving nothing waits for the host any more")
+        ok &= _check(e["boxes_hidden"] == 0, f"and the box is back in sight in the friend's copy ({e['boxes_hidden']} hidden)")
         before = _robots(c)[0][rid]["pos"]
-        ok &= _check(bool(_wait(lambda: _dist(_robots(c)[0][rid]["pos"], before) > 0.5, 40)), "the robot works on in the friend's copy")
+        ok &= _check(bool(_wait(lambda: _dist(_robots(c)[0][rid]["pos"], before) > 0.5, 40)), f"the robot works on in the friend's copy ({_robots(c)[0][rid]['state']})")
     except Exception as e:  # noqa: BLE001
         _log(f"FAIL: {e!r}")
         ok = False

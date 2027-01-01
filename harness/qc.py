@@ -236,6 +236,7 @@ def launch(role: str, ctrl: int, tag: str, width: int = 960, height: int = 540, 
         "QCMP_TAG": tag,
         "QCMP_NAME": tag,
         "QCMP_LANG": "en",  # the tests look for the English texts, whatever the game's language is
+        "QCMP_SKIP_INTRO": "1",  # 20 s of every new game
         "QCMP_LOG_DIR": str(run_dir),
         "QCMP_WINDOW": f"{width}x{height}",
         "QCMP_SAVE_DIR": str(run_dir / "saves"),
@@ -420,11 +421,11 @@ def _common_lock_path() -> str:
 # One host and one client are launched once and every test in SHARED_TESTS runs on them, each from a fresh world
 # (tests.py, QC_SHARED=1). OWN_LAUNCH_TESTS start the game with broken settings, so they launch their own copies
 # afterwards; OFFLINE_TESTS need no game at all.
-SHARED_TESTS = ["presence", "economy", "carrots", "tool", "join", "world", "popup", "interactables", "avatar", "inventory",
+SHARED_TESTS = ["presence", "economy", "carrots", "tool", "join", "world", "popup", "interactables", "paytwice", "avatar", "inventory",
                 "purchases", "flight", "boxes", "boxjoin", "robots", "robotcarry", "robotcollect", "propeller", "beacon",
-                "elevator", "hatch", "explosion", "blastpickup", "drops", "fieldsettle", "settlebig", "pause",
+                "elevator", "elevatorjoin", "hatch", "explosion", "blastpickup", "drops", "fieldsettle", "settlebig", "pause",
                 "robotbox", "creatures", "creaturesfar", "expansion", "objectives", "boss", "chat", "tweaks", "emotes", "bigjoin", "reconnect"]  # reconnect stops the hosting: keep it last
-OWN_LAUNCH_TESTS = ["trio", "safety", "ipjoin", "menu", "looks", "toughness", "ownbody", "mods", "modemotes", "content", "worlds", "race", "handover", "alone", "bossjoin", "lang"]
+OWN_LAUNCH_TESTS = ["trio", "safety", "ipjoin", "door", "menu", "looks", "toughness", "ownbody", "mods", "modemotes", "content", "worlds", "race", "handover", "robotrest", "alone", "bossjoin", "lang"]
 OFFLINE_TESTS = ["install", "setup"]
 GAME_TESTS = SHARED_TESTS + OWN_LAUNCH_TESTS
 

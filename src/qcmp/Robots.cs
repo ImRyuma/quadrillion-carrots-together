@@ -8,8 +8,8 @@ namespace Qcmp;
 /// already syncs through the carrot, box and sale events. The host streams each working robot's pose, animator
 /// states and which carried-box props are showing; clients turn that robot's own AI and navigation off and follow.
 /// Buying a robot is an event, so anyone can buy one. The game's E-key purchase doesn't go through a call to
-/// Robot.Purchase we can hook (it's compiled into Robot.Interact), so purchases are found by watching every robot's
-/// purchased flag; the hook stays for direct calls.
+/// Robot.Purchase we can hook (it's compiled into Robot.Interact), so that one is hooked too: the others must hear of it
+/// in the frame it is paid in (Twice.cs). Any other way is found by watching every robot's purchased flag.
 /// Anyone can carry a robot. A client that picks one up runs it itself while carrying it and streams its pose; the host
 /// (and everyone else) follows that player until the robot is put down, then the host takes over again from there.
 /// Whether a robot with a propeller flies comes with its pose; its blades, hovering and sound are each game's own.
@@ -29,6 +29,9 @@ internal static unsafe partial class Sync
         public uint Props;
         public byte CarriedBy = Nobody;   // a client carrying it (it drives the robot meanwhile)
         public float ReleaseAt;           // carrier: when to hand the put-down robot back to the host
+        // Whoever drives it: what it looked like in the last packet, and when that went out and last was something new.
+        public Vec3 SentPos; public Quat SentRot; public int SentAnim0, SentAnim1; public uint SentProps;
+        public float SentAt = -10f, ChangedAt = -10f;
     }
 
     private static readonly Dictionary<uint, Puppet> RobotsByKey = new();
@@ -36,12 +39,15 @@ internal static unsafe partial class Sync
     private static nint _robotTryCarryOrig, _agentGetEnabled;
     private static int _robotAngryOff;
     public static int PuppetCarriesAllowed, PuppetCarriesRefused;
-    private static nint _robotUpdateOrig, _robotLateUpdateOrig, _robotPurchaseOrig, _robotPurchase, _animGetState, _animPlay,
+    private static nint _robotUpdateOrig, _robotLateUpdateOrig, _robotPurchaseOrig, _robotInteractOrig, _robotPurchase, _animGetState, _animPlay,
         _behaviourSetEnabled, _goActiveSelf;
     private static int _robotAnimatorOff, _robotAgentOff, _robotFakeBoxesOff, _robotFakeInHandsOff, _robotCarriedOff;
     public static int RobotCarriesSent, RobotReleasesSent;
     private static float _nextRobotStream, _nextRobotIndex;
-    public static long RobotPosesApplied;
+    public static long RobotPosesApplied, RobotPosesSent;
+    /// <summary>A robot that stands still is sent at the full rate for this long, as a packet may get lost or be overtaken by
+    /// an older one, and then once a second.</summary>
+    private const float RobotSettles = 0.5f;
 
     private const uint Flying = 1u << 31; // in the props a robot shows
     private static nint _robotStartFlight, _robotStopFlight, _robotSpringWeights, _robotPresent, _robotAudio;
@@ -84,6 +90,8 @@ internal static unsafe partial class Sync
             (nint)(delegate* unmanaged<nint, nint, nint, byte>)&RobotTryCarryHook, "Robot.TryCarry");
         _robotPurchaseOrig = Hooks.Install(_robotPurchase,
             (nint)(delegate* unmanaged<nint, nint, void>)&RobotPurchaseHook, "Robot.Purchase");
+        _robotInteractOrig = Hooks.Install(Il2Cpp.Method(_robotClass, "Interact", 1),
+            (nint)(delegate* unmanaged<nint, nint, nint, void>)&RobotInteractHook, "Robot.Interact");
     }
 
     private static bool IsPuppet(nint robot) => PuppetByPtr.TryGetValue(robot, out var p) && p.Puppeted;
@@ -189,7 +197,7 @@ internal static unsafe partial class Sync
             }
             else
             {
-                if (machine != 0 && *(nint*)(machine + _machineCurrentOff) == 0) *(nint*)(machine + _machineCurrentOff) = state;
+                if (machine != 0 && *(nint*)(machine + _machineCurrentOff) == 0) Il2Cpp.SetRef(machine, _machineCurrentOff, state);
                 *(byte*)(self + _robotSleepingOff) = sleeping;
                 *(byte*)(self + _robotAngryOff) = angry;
                 if (!agentWasOn) SetAgent(self, false);
@@ -213,6 +221,13 @@ internal static unsafe partial class Sync
         }
         catch (Exception e) { Log.Error("Robot.Purchase hook", e); }
     }
+
+    [UnmanagedCallersOnly]
+    private static void RobotInteractHook(nint self, nint data, nint method) =>
+        AroundInteract("Robot.Interact", _robotInteractOrig, self, data, method, s => *(byte*)(s + _robotPurchasedOff), (s, _, bought) =>
+        {
+            if (bought != 0) AnnouncePurchase(s, "Robot.Interact");
+        });
 
     // Robots known to be bought (by key), so each purchase is sent once, and never back to where it came from.
     private static readonly HashSet<uint> _robotsBought = new();
@@ -249,11 +264,12 @@ internal static unsafe partial class Sync
         return h;
     }
 
-    /// <summary>Robots by a hash of their save id, rebuilt when a robot was destroyed (scene change).</summary>
+    /// <summary>Robots by a hash of their save id, rebuilt when a robot was destroyed (scene change). Not before the world is
+    /// loaded: robots that come with the save, not with the scene, would be missing for good.</summary>
     private static Dictionary<uint, Puppet> RobotTable()
     {
         bool stale = RobotsByKey.Count == 0 || RobotsByKey.Values.Any(p => !Unity.Alive(Il2Cpp.Target(p.Handle)));
-        if (stale && Unity.RealTime >= _nextRobotIndex)
+        if (stale && Unity.RealTime >= _nextRobotIndex && !WorldBusy())
         {
             _nextRobotIndex = Unity.RealTime + 2f;
             foreach (var p in RobotsByKey.Values) Il2Cpp.Free(p.Handle);
@@ -313,7 +329,8 @@ internal static unsafe partial class Sync
         }
     }
 
-    /// <summary>Host: stream working robots. Client: move puppets toward the host's poses.</summary>
+    /// <summary>Everyone: move the robots that someone else runs or carries toward the poses they send. The host, and whoever
+    /// carries a robot: stream their own.</summary>
     public static void RobotTick(float dt)
     {
         if (_net == null) return;
@@ -326,6 +343,7 @@ internal static unsafe partial class Sync
             ScanPurchases(table);
         }
         CarryTick(table, now);
+        MovePuppets(table, dt); // every frame, also for those who send: robots that someone else moves go on meanwhile
         if (_net.IsHost || table.Values.Any(p => p.CarriedBy == MyId))
         {
             if (now < _nextRobotStream) return;
@@ -340,17 +358,21 @@ internal static unsafe partial class Sync
                 // The host streams the robots nobody else carries; a carrier streams the ones it carries.
                 if (_net.IsHost ? p.CarriedBy != Nobody : p.CarriedBy != MyId) continue;
                 var t = Unity.ComponentTransform(r);
-                bw.Write(key);
                 var pos = Unity.GetPosition(t); var q = Unity.GetRotation(t);
-                bw.Write(pos.X); bw.Write(pos.Y); bw.Write(pos.Z); bw.Write(q.X); bw.Write(q.Y); bw.Write(q.Z); bw.Write(q.W);
                 var anim = *(nint*)(r + _robotAnimatorOff);
                 int layers = anim != 0 ? LayerCount(anim) : 0;
-                for (int layer = 0; layer < 2; layer++)
-                {
-                    var (h, nt) = layer < layers ? AnimState(anim, layer) : (0, 0f);
-                    bw.Write(h); bw.Write(nt);
-                }
-                bw.Write(PropMask(r));
+                var (h0, t0) = layers > 0 ? AnimState(anim, 0) : (0, 0f);
+                var (h1, t1) = layers > 1 ? AnimState(anim, 1) : (0, 0f);
+                uint props = PropMask(r);
+                if (Moved(pos, q, p.SentPos, p.SentRot) || h0 != p.SentAnim0 || h1 != p.SentAnim1 || props != p.SentProps) p.ChangedAt = now;
+                // A newcomer's robots run by themselves until a packet says where they are.
+                else if (now - p.ChangedAt > RobotSettles && now - p.SentAt < 1f && now >= _newcomerUntil) continue;
+                (p.SentPos, p.SentRot, p.SentAnim0, p.SentAnim1, p.SentProps, p.SentAt) = (pos, q, h0, h1, props, now);
+                RobotPosesSent++;
+                bw.Write(key);
+                bw.Write(pos.X); bw.Write(pos.Y); bw.Write(pos.Z); bw.Write(q.X); bw.Write(q.Y); bw.Write(q.Z); bw.Write(q.W);
+                bw.Write(h0); bw.Write(t0); bw.Write(h1); bw.Write(t1);
+                bw.Write(props);
             }
             int robots = (int)batch.Length / entry;
             for (int start = 0; start < robots; start += 20)
@@ -365,10 +387,7 @@ internal static unsafe partial class Sync
                 }
                 _net.SendStream(ms.ToArray());
             }
-            if (_net.IsHost) MovePuppets(table, dt);
-            return;
         }
-        MovePuppets(table, dt);
     }
 
     private static void MovePuppets(Dictionary<uint, Puppet> table, float dt)
@@ -572,6 +591,7 @@ internal static unsafe partial class Sync
     {
         w.WriteNumber("robots_puppeted", RobotsByKey.Values.Count(p => p.Puppeted));
         w.WriteNumber("robot_poses_applied", RobotPosesApplied);
+        w.WriteNumber("robot_poses_sent", RobotPosesSent);
         w.WriteNumber("robot_purchases_sent", RobotPurchasesSent);
         w.WriteNumber("robot_carries_sent", RobotCarriesSent);
         w.WriteNumber("robot_releases_sent", RobotReleasesSent);

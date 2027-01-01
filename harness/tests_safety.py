@@ -217,7 +217,7 @@ def qc_kill(proc) -> None:
 
 
 def _mod_log(tag: str) -> str:
-    return "\n".join(p.read_text(errors="replace") for p in (qc.RUNS / tag).glob("qcmp-*.log"))
+    return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (qc.RUNS / tag).glob("qcmp-*.log"))
 
 
 def test_safety(keep: bool = False) -> bool:
@@ -304,8 +304,8 @@ def test_tweaks(keep: bool = False) -> bool:
     import tests
     ok = True
     defaults = {"tweaks": 0, "coin_multiplier": 1, "price_multiplier": 1, "tool_damage": 1, "creature_toughness": 1,
-                "player_speed": 1, "robot_speed": 1, "max_players": 17, "name_tags": 1, "chat": 1, "emotes": 1, "own_body": 1}
-    gameplay = [k for k in defaults if k not in ("tweaks", "max_players", "name_tags", "chat", "emotes", "own_body")]
+                "player_speed": 1, "robot_speed": 1, "max_players": 17, "boss_players": 17, "name_tags": 1, "chat": 1, "emotes": 1, "own_body": 1}
+    gameplay = [k for k in defaults if k not in ("tweaks", "max_players", "boss_players", "name_tags", "chat", "emotes", "own_body")]
     h = c = None
 
     def active(ctl) -> dict:
@@ -338,6 +338,10 @@ def test_tweaks(keep: bool = False) -> bool:
                 if isinstance(t, dict) and (not t["available"] or "bypassed_by" in t):
                     _log(f"{name}: {key}: {t}")
         ok &= _check(all(t["available"] for t in _tweaks(h).values() if isinstance(t, dict)), "every option works in this build")
+        for name, ctl in (("host", h), ("client", c)):
+            r = ctl.call("game_error")
+            ok &= _check("NullReference" in r.get("threw", "") and r["price_depth"] == 0,
+                         f"{name}: an error in the game's code lets the hook finish and reaches the game ({r})")
         vanilla = {k: 1 for k in gameplay}
         ok &= reaches(vanilla, "off")
         ok &= earns(h, "host (off)", 10, 10)
@@ -458,6 +462,7 @@ def test_setup(keep: bool = False) -> bool:
     settings file, update, uninstall with the copy it leaves in QCMP (keeping player data), and the Steam lookup."""
     ok = True
     tmp = Path(tempfile.mkdtemp(prefix="qcmp-setup-"))
+    outside = Path(tempfile.mkdtemp(prefix="qcmp-outside-"))
     log = qc.RUNS / "setup.log"
     log.parent.mkdir(exist_ok=True)
     log.unlink(missing_ok=True)
@@ -511,6 +516,14 @@ def test_setup(keep: bool = False) -> bool:
         (tmp / "QCMP" / "logs").mkdir()
         (tmp / "QCMP" / "logs" / "qcmp-game-1.log").write_text("log")
         (tmp / "QCMP" / "boot.log").write_text("boot")
+        # A changed list of installed files can't make the setup delete or move anything that isn't the mod's.
+        (outside / "keep.txt").write_bytes(b"not ours")
+        manifest = tmp / "QCMP" / qc.INSTALL_MANIFEST
+        listed = json.loads(manifest.read_text())
+        listed["created"] += [rf"..\{outside.name}\keep.txt", rf"QCMP\..\..\{outside.name}\keep.txt", str(outside / "keep.txt"),
+                              f"../{outside.name}/keep.txt", "Quadrillion_Carrots.exe"]
+        listed["backups"]["Quadrillion_Carrots.exe"] = rf"..\{outside.name}\keep.txt"
+        manifest.write_text(json.dumps(listed))
         import subprocess
         rc = subprocess.run([str(tmp / "QCMP" / "QCMP-Setup.exe"), "/uninstall", *base, f"/log={log}"], timeout=120).returncode
         ok &= _check(rc == 0, "uninstall with the copy in QCMP exits 0")
@@ -520,6 +533,7 @@ def test_setup(keep: bool = False) -> bool:
         ok &= _check({k: v for k, v in after.items() if k not in player} == before,
                      f"uninstall puts the folder back (diff: {sorted(map(str, (set(after) - player) ^ set(before)))})")
         ok &= _check(player == {Path("QCMP/client-save/Game/World.bin")}, f"only player data is left in QCMP: {sorted(map(str, player))}")
+        ok &= _check((outside / "keep.txt").exists() and log.read_text().count(": ignoring '") >= 6, "files outside of the mod stay, whatever the list says")
 
         # Another mod takes version.dll over after the install: it stays when ours goes, and an update keeps it aside.
         proxy = tmp / "version.dll"
@@ -550,5 +564,6 @@ def test_setup(keep: bool = False) -> bool:
         ok = False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(outside, ignore_errors=True)
     _log("PASS" if ok else "FAIL")
     return bool(ok)
