@@ -76,6 +76,7 @@ internal static unsafe partial class Sync
         InitFields();
         InitInteractables();
         InitPlayers();
+        InitLoot();
         InitToolPurchase();
         InitPause();
         InitTweaks();
@@ -107,6 +108,7 @@ internal static unsafe partial class Sync
         ForgetDeeds();
         try { HostWorldChanged(); } catch (Exception e) { Log.Error("RegenerateWorld hook", e); }
         OnWorldLoading(save);
+        try { LeaveOutLoot(save); } catch (Exception e) { Log.Error("loot of the host's world", e); }
         try { ((delegate* unmanaged<nint, nint, nint, nint, void>)_regenerateOrig)(managers, fields, save, method); }
         finally { _loadingDepth--; }
     }
@@ -115,6 +117,7 @@ internal static unsafe partial class Sync
     {
         _net = net;
         _fieldWatch.Clear(); // nobody looked since the last session
+        ForgetLootSession();
         net.OnEvent = OnEvent;
         net.ShouldRelay = p => !NotRelayed(p) && p[0] is not (Tweaks.EvTweaks or EmoteNode.Event or Mods.Event); // these only ever come from the host itself
         net.OnStream = OnStream;
@@ -469,7 +472,7 @@ internal static unsafe partial class Sync
             {
                 // {"cmd":"dig","pos":[..],"radius":3,"tool":2}: an explosion-style dig; with "tool" (a Tool type) that
                 // tool picks up what it can, as a grenade does with the launcher. "replay":true: one that every game
-                // plays for itself, like the boss's.
+                // plays for itself, like the boss's. "ask":true: all others ask for the boss's carrots just then.
                 nint pickup = 0;
                 if (req.TryGetProperty("tool", out var tt))
                 {
@@ -481,6 +484,8 @@ internal static unsafe partial class Sync
                 _applyingRemote |= req.TryGetProperty("replay", out var replay) && replay.GetBoolean();
                 try { Dig(req.GetProperty("pos").ReadVec(), req.GetProperty("radius").GetSingle(), pickup, req.TryGetProperty("impulse", out var push) ? push.GetSingle() : 2f); }
                 finally { _applyingRemote = was; }
+                if (req.TryGetProperty("ask", out var ask) && ask.GetBoolean()) ShareLoot(Loot.Keys, LootSharers());
+                w.WriteNumber("untold", LootUntold.Count);
                 _nextFollow = _nextLootLook = 0; // whoever looks after the carrots does it at the worst moment: none is in the air yet
                 w.WriteNumber("waiting", Managers().Sum(m => WaitingToLaunch(m).Count));
                 w.WriteNumber("harvests_sent", HarvestsSent);

@@ -436,7 +436,7 @@ internal static unsafe partial class Sync
                 if (_net!.IsHost && _net.Peers.TryGetValue(origin, out var peer))
                 {
                     peer.AsksWorld = true;
-                    peer.HasWorld = false; // it left the one it had
+                    peer.HasWorld = peer.SharesLoot = false; // it left the one it had
                     if (WorldReady()) ReleaseHeldBy(id => id == origin);
                     if (r.BaseStream.Position < r.BaseStream.Length)
                     {

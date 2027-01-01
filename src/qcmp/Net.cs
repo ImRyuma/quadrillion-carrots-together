@@ -46,6 +46,7 @@ internal sealed class Peer
     public bool AwaitsFile;           // it has the marker, the world file is being written
     public bool HasWorld;             // it was sent this world
     public string? PlayerId;          // whose inventory is its own (Players.cs)
+    public bool SharesLoot;           // host side: it asked for the boss's shared carrots (Loot.cs)
 }
 
 /// <summary>

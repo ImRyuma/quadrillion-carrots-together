@@ -230,7 +230,9 @@ it by 1.5. The host can end that at any number of players: **Options**, Players 
 | --- | :-: | :-: | :-: | :-: | :-: |
 | Health | x1 | x1.5 | x2.25 | x3.38 | x5.06 |
 
-The carrots your hits knock out of it are yours to pick up; the others don't see them. Its reward is there for everyone.
+The carrots knocked out of it are for everyone: all see the same ones, whoever hit, and each can be picked up once. If two
+players grab one at the same moment, the host's game decides who keeps it. A player on 1.0.2 or older still only sees those
+of their own hits. The boss's reward is there for everyone.
 
 ## Your own inventory
 
