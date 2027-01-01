@@ -42,6 +42,9 @@ uninstalls with QCMP-Setup.exe in a scratch folder.
 `python harness/setupshot.py FOLDER` drives the setup's window (install, repair, update, a damaged download) on a hidden
 desktop and photographs it. `python harness/film.py movie out.webp 4 walk run wave hug` draws the players' animations
 without the game, with the code and the meshes that the mod uses; harness/avatarcheck checks them.
+`harness\hookcheck\check.cmd <dotnet.exe>` checks the hooks of `build\version.dll` without the game: every kind of argument, and
+errors of the game (C++ exceptions) that must get through hooks written in C#. With the game's folder as second argument it
+also hooks a method of the game's own code. Run it after any change to `src/proxy`.
 `test chat` sends chat both ways, types into the real game window (typing doesn't move the player, Esc doesn't
 open the pause menu), checks the join/leave lines and the version handshake, and that an older mod is turned away.
 `test tweaks` checks that the host's gameplay options reach the client, that coins are multiplied once, and that nothing
@@ -53,5 +56,10 @@ the emotes that mods bring. `test modemotes` plays those with two players: the w
 `test worlds` has the host change worlds under a friend and a friend start one of their own while waiting, `test handover`
 has players leave with a robot and a box in their hands, and `test alone` goes on without the host.
 `harness\modcheck\check.cmd <dotnet.exe>` checks the mod loader without the game.
+`dotnet run -c Release --project harness/linkcheck` checks the connection without the game: events over a network that loses and
+reorders packets, how late they are, who knows whom after joining.
+`dotnet run -c Release --project harness/guardcheck [World.bin ...]` checks what the mod lets through from other PCs, without the
+game: a new event or stream needs a rule in `Guard.cs` and an example in the check, or everyone refuses it. `WorldCheck.cs` looks
+through the host's world before the game loads it; if a game update adds a new kind of class to the save, it has to be allowed there.
 `eyes-wave`, `eyes-pull` or `eyes-carry` draws a clip as the player sees their own arms (`AvatarView.cs`); `eyes-tool1` and
 `eyes-use1` need the game's tools, which are not in this repository (`QCMP_FILM_TOOLS`, read in `Film.cs`).

@@ -85,7 +85,8 @@ internal sealed record Gift(ulong Id, Gift.State Is, int[] Fields)
 }
 
 /// <summary>The host's record of a gift. It decides once how many carrots went over (Taken) and keeps that until both
-/// players have it in their saved inventory. From and To are player ids that last ("" = the host).</summary>
+/// players have it in their inventory. From and To are player ids that last ("" = the host). It is saved with the world
+/// and the inventories of that moment, never alone: whoever goes back to a save has them all from then.</summary>
 internal sealed class Deal
 {
     public ulong Id;
@@ -94,6 +95,8 @@ internal sealed class Deal
     public int Taken = -1;      // -1: the receiver hasn't answered yet
     public bool FromDone, ToDone;
     public long SinceMs;
+
+    public Deal Copy() => (Deal)MemberwiseClone();
 
     public void WriteJson(Utf8JsonWriter w)
     {
@@ -146,8 +149,6 @@ internal interface IEmoteGame
     int[] Undo(int[] fields);
     /// <summary>Saves the inventory with its gifts, and sends the host its copy, before anything sent after this.</summary>
     void Commit();
-    /// <summary>Host: saves Deals.</summary>
-    void SaveDeals();
 
     void Show(byte player, byte emote);
     /// <summary>Someone's emote started, with that other player or Nobody: for the mods.</summary>
@@ -395,7 +396,7 @@ internal sealed class EmoteNode(IEmoteGame game)
 
     // ---------------------------------------------------------------- the host
 
-    /// <summary>Host: gifts that aren't finished for both players; saved with their inventories.</summary>
+    /// <summary>Host: gifts that aren't finished for both players; saved with their inventories and the world.</summary>
     public List<Deal> Deals = [];
 
     private readonly Dictionary<byte, (object link, string key, bool enabled)> _here = new();
@@ -471,7 +472,6 @@ internal sealed class EmoteNode(IEmoteGame game)
         }
         Here(to, out var toKey);
         Deals.Add(new Deal { Id = id, From = key, To = toKey, Fields = fields, SinceMs = game.NowMs });
-        game.SaveDeals();
         To(to, Msg.Offer, w => { w.Write(id); w.Write(from); Gift.WriteFields(w, fields); });
     }
 
@@ -487,7 +487,6 @@ internal sealed class EmoteNode(IEmoteGame game)
     private void Finish(Deal deal, int taken)
     {
         deal.Taken = taken;
-        game.SaveDeals();
         byte giver = Emote.Nobody, getter = Emote.Nobody;
         foreach (var id in _here.Keys.ToList())
         {
@@ -504,7 +503,6 @@ internal sealed class EmoteNode(IEmoteGame game)
         if (key == deal.From) deal.FromDone = true;
         else if (key == deal.To) deal.ToDone = true;
         if (deal.FromDone && deal.ToDone) { Deals.Remove(deal); _closed.Add(id); }
-        game.SaveDeals();
     }
 
     private void HostHello(byte from, string key, bool enabled, List<ulong> notes)
@@ -533,6 +531,16 @@ internal sealed class EmoteNode(IEmoteGame game)
         var here = _here.Keys.Where(id => Here(id, out _)).Select(id => _here[id].key).ToHashSet();
         foreach (var deal in Deals.Where(d => d.Taken < 0 && (!here.Contains(d.To) || game.NowMs - d.SinceMs > DealMs)).ToList())
             Finish(deal, 0);
+    }
+
+    /// <summary>Host: the field of every carrot that is in no inventory, but on its way to another player or back. notes: those
+    /// in the others' inventories. Of a gift that fell through, what the receiver still has to give back counts for both.</summary>
+    public IEnumerable<int> Underway(IEnumerable<Gift> notes)
+    {
+        var all = notes.Concat(Gifts).ToList();
+        int Arrived(ulong id) => Deals.Find(d => d.Id == id) is { Taken: >= 0 } deal ? deal.Taken
+            : all.Find(g => g.Id == id && g.Is == Gift.State.In)?.Fields.Length ?? 0;
+        return all.Where(g => g.Is is Gift.State.Out or Gift.State.Back).SelectMany(g => g.Fields.Skip(g.Is == Gift.State.Out ? Arrived(g.Id) : 0));
     }
 
     /// <summary>The last gift ids of some kind.</summary>
