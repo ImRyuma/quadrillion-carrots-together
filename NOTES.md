@@ -94,3 +94,5 @@ is game-derived and stays out of the repository.
   `ReadBitSet` compares what it reads with the set's count and turns the check off when they differ.
 - Not handled: a carrot that rolls into a sell point in one game only is put back there by the check (and can be sold
   again), as each game simulates the rolling itself.
+- Making a hook live stops all threads of the game, 45 ms each time: at the start they all wait for `Hooks.GoLive`,
+  and then those of each player mod. The hooks of a mod that failed are removed, not just off: "all" would turn them on.
